@@ -346,6 +346,31 @@ const errorsOf = (response: { data?: { errors?: { extensions?: { code?: unknown 
 	(response.data?.errors ?? []).map(({ extensions, message }) => [extensions?.code, message]);
 
 /**
+ * The facet is on the resource field, and each bucket's `top_hits` asks for as many record names as the index holds.
+ * The GraphQL router returns only the first.
+ */
+const TOP_HITS_QUERY = `query ($filters: JSON) { ${DOCUMENT_TYPE} { aggregations(filters: $filters, aggregations_filter_themselves: false) { ${RESOURCE_FIELD} { buckets { key top_hits(_source: ["${ID_FIELD}"], size: ${EVERY_RECORD.length}) } } } } }`;
+
+/** Each resource bucket's key and the record name its `top_hits` returns, under `filters`. */
+const topHitsOf = async (target: Target, filters: Sqon | null): Promise<{ key: string; name: string }[]> => {
+	const response = await postGraphql(target, TOP_HITS_QUERY, { filters });
+	assert.deepEqual(errorsOf(response), []);
+	const buckets: { key: string; top_hits: Record<string, unknown> }[] =
+		response.data?.data?.[DOCUMENT_TYPE]?.aggregations?.[RESOURCE_FIELD]?.buckets ?? [];
+
+	return buckets.map(({ key, top_hits }) => ({ key, name: String(top_hits[ID_FIELD]) }));
+};
+
+/** The resource each record belongs to. */
+const RESOURCE_OF: Readonly<Record<string, string>> = Object.fromEntries(
+	RECORDS.map((record) => [String(record[ID_FIELD]), String(record[RESOURCE_FIELD])]),
+);
+
+/** The resources holding at least one of `names`, sorted. */
+const resourcesOf = (names: readonly string[]): string[] =>
+	sorted([...new Set(names.map((name) => RESOURCE_OF[name]))]);
+
+/**
  * How each endpoint answers a request: the GraphQL errors of hits, facets and saving a set, and the export's
  * status and text.
  */
@@ -619,6 +644,113 @@ suite('the Usher adapter through the GraphQL router', { concurrency: false }, ()
 				// Then the hits, the saved set and the export each hold exactly the records both permit
 				assertRecordsAre(answer, permitted);
 			});
+		}
+	});
+
+	suite("a facet's top_hits under a principal's access", () => {
+		const topHitsIndex = 'testing-usher-adapter-top-hits';
+		const topHitsSetsIndex = 'testing-usher-adapter-top-hits-sets';
+		const PRINCIPALS_TESTED = ['heartControlledGrant', 'reefControlledAlone'] as const;
+		/**
+		 * Withheld from both principals, and indexed first in one shard so each leads its resource among equal
+		 * scores, so a `top_hits` that ignored the access filter would return it, and the test would see the leak.
+		 */
+		const LEADING = ['h1', 'r2'];
+		let topHitsHost: UsherHost;
+		let topHitsUnrestricted: Served;
+
+		/** The resources holding both records in `visible` and records outside it. */
+		const mixedFor = (visible: readonly string[]): string[] =>
+			resourcesOf(visible).filter((resource) =>
+				EVERY_RECORD.some((name) => RESOURCE_OF[name] === resource && !visible.includes(name)),
+			);
+
+		before(async () => {
+			await seedIndex({
+				esClient,
+				esIndex: topHitsIndex,
+				idField: ID_FIELD,
+				mappings: {
+					mappings: { properties: structuredClone(INDEX_MAPPING) },
+					settings: { number_of_shards: 1 },
+				},
+				records: RECORDS.filter(({ name }) => !LEADING.includes(String(name))).map(
+					(record) => structuredClone(record) as Record<string, unknown>,
+				),
+				recordsFirst: RECORDS.filter(({ name }) => LEADING.includes(String(name))).map(
+					(record) => structuredClone(record) as Record<string, unknown>,
+				),
+			});
+			topHitsHost = await startUsherHost({
+				catalogues: {
+					records: { esIndex: topHitsIndex, registration: RECORDS_REGISTRATION, setsIndex: topHitsSetsIndex },
+				},
+				table: TABLE,
+			});
+			topHitsUnrestricted = await startRouter({
+				documentType: DOCUMENT_TYPE,
+				esClient,
+				esIndex: topHitsIndex,
+				setsIndex: topHitsSetsIndex,
+			});
+		});
+
+		after(async () => {
+			await closeAll(topHitsHost, topHitsUnrestricted);
+			await dropIndices(esClient, topHitsIndex, topHitsSetsIndex);
+		});
+
+		test("returns a record from every resource with no access control, and in each resource mixing a principal's records, one withheld from that principal first", async () => {
+			// Given no access control, When the resource facet returns its top_hits
+			const buckets = await topHitsOf(topHitsUnrestricted, null);
+
+			// Then every resource has a bucket, each carrying a record of its own
+			assert.deepEqual(sorted(buckets.map(({ key }) => key)), resourcesOf(EVERY_RECORD));
+			assert.ok(
+				buckets.every(({ key, name }) => RESOURCE_OF[name] === key),
+				JSON.stringify(buckets),
+			);
+
+			// And each resource mixing a principal's records leads with one withheld from it. This ordering is what lets the principal cases fail
+			for (const principal of PRINCIPALS_TESTED) {
+				const { visible } = ROWS[principal];
+				assert.ok(
+					buckets
+						.filter(({ key }) => mixedFor(visible).includes(key))
+						.every(({ name }) => !visible.includes(name)),
+					`a resource mixing ${principal}'s records no longer leads with a withheld one, so the top_hits cases for ${principal} test nothing: ${JSON.stringify(buckets)}`,
+				);
+			}
+		});
+
+		for (const principal of PRINCIPALS_TESTED) {
+			const { visible } = ROWS[principal];
+
+			for (const [circumstance, filters] of [
+				['with no client filter', null],
+				[
+					'when a client filter on the faceted field, which the facet sets aside, names every resource',
+					asUisSend(clause('in', RESOURCE_FIELD, resourcesOf(EVERY_RECORD))),
+				],
+			] as const) {
+				test(`${principal}: each bucket's top_hits is a record it may see, ${circumstance}`, async () => {
+					// Given a principal sharing a resource with a record withheld from it
+					assert.ok(
+						mixedFor(visible).length > 0,
+						'no resource mixes visible and withheld records, so top_hits has nothing to pick wrongly',
+					);
+
+					// When the resource facet returns its top_hits
+					const buckets = await topHitsOf(topHitsHost.targetFor('records', principal), filters);
+
+					// Then each bucket carries a visible record of its own, and the buckets are the resources the principal sees
+					assert.ok(
+						buckets.every(({ key, name }) => visible.includes(name) && RESOURCE_OF[name] === key),
+						JSON.stringify(buckets),
+					);
+					assert.deepEqual(sorted(buckets.map(({ key }) => key)), resourcesOf(visible));
+				});
+			}
 		}
 	});
 
