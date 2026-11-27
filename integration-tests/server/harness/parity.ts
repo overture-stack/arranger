@@ -193,7 +193,8 @@ export const searchClientFromEnv = (): Promise<SearchClient> =>
 
 /**
  * Creates `esIndex` afresh with `mappings`, and indexes each record under its `idField` value, searchable once this
- * settles.
+ * settles. Records in `recordsFirst` are indexed and refreshed before `records`, so in a single shard they come
+ * first among equal scores.
  */
 export const seedIndex = async ({
 	esClient,
@@ -201,25 +202,24 @@ export const seedIndex = async ({
 	idField,
 	mappings,
 	records,
+	recordsFirst = [],
 }: {
 	esClient: SearchClient;
 	esIndex: string;
 	idField: string;
 	mappings: object;
 	records: Record<string, unknown>[];
+	recordsFirst?: Record<string, unknown>[];
 }): Promise<void> => {
 	await esClient.indices.delete({ index: esIndex }).catch(() => undefined);
 	await esClient.indices.create({ body: mappings, index: esIndex });
-	await Promise.all(
-		records.map((record) =>
-			esClient.index({
-				body: record,
-				id: String(record[idField]),
-				index: esIndex,
-				refresh: 'wait_for',
-			}),
-		),
-	);
+
+	for (const batch of [recordsFirst, records]) {
+		await Promise.all(
+			batch.map((record) => esClient.create({ body: record, id: String(record[idField]), index: esIndex })),
+		);
+		await esClient.indices.refresh({ index: esIndex });
+	}
 };
 
 /** Deletes each index, passing over one that does not exist. */
