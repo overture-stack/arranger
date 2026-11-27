@@ -6,9 +6,21 @@ import type { BridgeEventData, BridgeLogger } from '@overture-stack/usher-bridge
 import { createBridgeLogger } from './index.js';
 
 /**
- * The logger shim writes each line in the repository's envelope, one JSON object per line holding the
- * level, the fixed message, and the event's own fields unchanged.
+ * The logger shim writes each line in the GraphQL router's line shape: one JSON object per line holding
+ * the event's own fields unchanged, then the event's name, the level and the write time.
  */
+
+/**
+ * Asserts `line` is `fields` as logged at `level` under `event`: every field unchanged except `time`, which is the
+ * line's write time, an ISO timestamp.
+ */
+const assertLineOf = (line: string | undefined, fields: Record<string, unknown>, event: string, level: string) => {
+	const { time, ...logged } = JSON.parse(line ?? 'null') as Record<string, unknown>;
+	const expected = Object.fromEntries(Object.entries(fields).filter(([field]) => field !== 'time'));
+
+	assert.equal(new Date(String(time)).toISOString(), time);
+	assert.deepEqual(logged, { ...expected, event, level });
+};
 
 /** A Bridge event as the Bridge hands its logger: a CloudEvents envelope, and its type as the message. */
 const bridgeEvent = (type: string) => ({
@@ -57,9 +69,9 @@ suite('the logger shim', () => {
 			// When the Bridge logs an event at this level
 			logger[level](event, event.type);
 
-			// Then one line holds the level, the message and the event's fields exactly
+			// Then one line holds the envelope's fields, with the event's name, the level and the write time replacing any of the same name
 			assert.equal(written.length, 1);
-			assert.deepEqual(JSON.parse(written[0] ?? 'null'), { ...event, level, message: event.type });
+			assertLineOf(written[0], event, event.type, level);
 		});
 	}
 
@@ -102,27 +114,28 @@ suite('the logger shim', () => {
 
 			// Then one line holds the event whole, its data and resource included, at that level
 			assert.equal(written.length, 1);
-			assert.deepEqual(JSON.parse(written[0] ?? 'null'), { ...event, level, message: event.type });
+			assertLineOf(written[0], event, event.type, level);
 		});
 	}
 
-	test("keeps the line's own level and message when an event carries fields of those names", () => {
-		// Given the shim, and an event whose own fields are named level and message
+	test("keeps the line's own event, level and time when an event carries fields of those names", () => {
+		// Given the shim, and an event whose own fields are named event, level, message and time
 		const written: string[] = [];
 		const logger = createBridgeLogger({ write: (line: string) => written.push(line) });
 
 		// When the event is logged at warn
 		logger.warn(
-			{ level: 'error', message: 'a field, not the message', reason: 'kept' },
+			{ event: 'forged', level: 'error', message: 'a field of its own', reason: 'kept', time: 'never' },
 			'access_enforcement.unavailable',
 		);
 
-		// Then the line's level and message are the ones given, and the event's other fields are kept
+		// Then the line's event, level and time are its own, and the event's other fields are kept
 		const line = JSON.parse(written[0] ?? 'null') as Record<string, unknown>;
 		assert.deepEqual(
-			[line['level'], line['message'], line['reason']],
-			['warn', 'access_enforcement.unavailable', 'kept'],
+			[line['event'], line['level'], line['message'], line['reason']],
+			['access_enforcement.unavailable', 'warn', 'a field of its own', 'kept'],
 		);
+		assert.notEqual(line['time'], 'never');
 	});
 
 	test('writes each line as one line, so a log collector never splits an event', () => {

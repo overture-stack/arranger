@@ -1,3 +1,4 @@
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 import { configFeatureFlagProperties, configRootProperties } from '@overture-stack/arranger-types/configs/constants';
 import { z as zod } from 'zod';
 
@@ -25,10 +26,11 @@ const catalogueFileRefusal = ({
 	key: string;
 	reason: string;
 }): Error => {
-	console.error(CONFIGS_REFUSAL_EVENT, reason, {
+	logEvent('error', CONFIGS_REFUSAL_EVENT, {
 		catalogue: catalogueFolder,
 		...(file === undefined ? {} : { file }),
 		key,
+		message: reason,
 	});
 
 	return Object.assign(new Error(reason), { name: CATALOGUE_FILE_REFUSAL });

@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, mock, suite, test } from 'node:test';
 
+import { parsedEventLine, eventNameOf } from '../eventLines.fixture.js';
+
 import { CATALOGUE_FILE_REFUSAL } from './catalogueFileSchema.js';
 
 import loadAllConfigs, { describeUnreadableEntry } from './index.js';
@@ -209,23 +211,22 @@ suite('loadAllConfigs', () => {
 		/** Running as root, a directory with no permissions is still searchable, so the permission case cannot fail. */
 		const runsAsRoot = process.getuid?.() === 0;
 
-		/** Each skip warning's event, message and structured details, ordered by the entry it names. */
+		/** Each skip warning's event, message and structured details at warn, ordered by the entry it names. */
 		type SkipWarning = { code?: string; entry: string; event: unknown; message: unknown; reason: string };
-		const sortedByEntry = (warnings: unknown[][]): SkipWarning[] =>
+		const sortedByEntry = (warnings: Record<string, unknown>[]): SkipWarning[] =>
 			warnings
-				.map(([event, message, details]) => ({
-					event,
-					message,
-					...(details as Omit<SkipWarning, 'event' | 'message'>),
-				}))
+				.map(({ level, ...warning }) => {
+					assert.equal(level, 'warn');
+					return warning as SkipWarning;
+				})
 				.sort((a, b) => a.entry.localeCompare(b.entry));
 
-		/** Runs `run` with console.warn captured, returning its result and each warning's arguments. */
+		/** Runs `run` with console.warn captured, returning `run`'s result and each warning's JSON line minus `time`. */
 		const warningsDuring = async <T>(run: () => Promise<T>) => {
 			const warn = mock.method(console, 'warn', () => undefined);
 			try {
 				const result = await run();
-				return { result, warnings: warn.mock.calls.map((call) => call.arguments) };
+				return { result, warnings: warn.mock.calls.map((call) => parsedEventLine(call.arguments)) };
 			} finally {
 				warn.mock.restore();
 			}
@@ -245,11 +246,13 @@ suite('loadAllConfigs', () => {
 			assert.deepEqual(Object.keys(result.catalogs ?? {}), ['real']);
 			assert.deepEqual(documentTypesOf(result), ['real-catalogue']);
 			assert.deepEqual(warnings, [
-				[
-					'configs.entry_skipped',
-					`Skipped ".hidden" in the configs folder: a catalogue folder's name cannot start with a dot.`,
-					{ entry: '.hidden', reason: 'dot_prefixed_folder' },
-				],
+				{
+					entry: '.hidden',
+					event: 'configs.entry_skipped',
+					level: 'warn',
+					message: `Skipped ".hidden" in the configs folder: a catalogue folder's name cannot start with a dot.`,
+					reason: 'dot_prefixed_folder',
+				},
 			]);
 		});
 
@@ -460,7 +463,7 @@ suite("validating a catalogue's configuration files at load", () => {
 		await refusalNameOf(loadAllConfigs({ catalogueConfigsPath: root, currentDirectory: '' }));
 		consoleError.mock.restore();
 
-		const events = consoleError.mock.calls.map((call) => call.arguments[0]);
+		const events = consoleError.mock.calls.map((call) => eventNameOf(call.arguments));
 		assert.ok(events.includes('configs.startup_refused'));
 		assert.ok(!events.includes('access_enforcement.startup_refused'));
 	});

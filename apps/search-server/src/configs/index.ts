@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
+
 import { CATALOGUE_FILE_REFUSAL } from './catalogueFileSchema.js';
 import { resolveCatalogueId } from './catalogueId.js';
 import { resolveConfigsLocation } from './configsLocation.js';
@@ -56,7 +58,7 @@ const resolveEntry = async (folderPath: string, name: string): Promise<ResolvedE
 		(found) => found,
 		(error: NodeJS.ErrnoException) => {
 			const { details, message } = describeUnreadableEntry(name, error);
-			console.warn('configs.entry_skipped', message, details);
+			logEvent('warn', 'configs.entry_skipped', { ...details, message });
 			return undefined;
 		},
 	);
@@ -66,11 +68,11 @@ const resolveEntry = async (folderPath: string, name: string): Promise<ResolvedE
 	}
 
 	if (stats.isDirectory() && name.startsWith('.')) {
-		console.warn(
-			'configs.entry_skipped',
-			`Skipped "${name}" in the configs folder: a catalogue folder's name cannot start with a dot.`,
-			{ entry: name, reason: 'dot_prefixed_folder' },
-		);
+		logEvent('warn', 'configs.entry_skipped', {
+			entry: name,
+			message: `Skipped "${name}" in the configs folder: a catalogue folder's name cannot start with a dot.`,
+			reason: 'dot_prefixed_folder',
+		});
 		return undefined;
 	}
 

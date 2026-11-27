@@ -1,31 +1,24 @@
+import { eventLineOf } from '@overture-stack/arranger-graphql-router/utils';
 import type { BridgeLogger } from '@overture-stack/usher-bridge--express';
 
 import type { LineWriter } from './types.js';
 
 type Level = keyof BridgeLogger;
 
-const lineOf = (fields: object, level: Level, message: string): string => {
-	try {
-		return JSON.stringify({ ...fields, level, message });
-	} catch {
-		// A field the serializer refuses, such as a cycle, costs the line its fields rather than the event.
-		return JSON.stringify({ fieldsUnserializable: true, level, message });
-	}
-};
-
 /**
- * A `BridgeLogger` writing each event as one JSON line: the event's own fields, then the level it was
- * logged at and its fixed message, which a field of the same name never replaces. It never throws, as
- * the Bridge requires of its logger, so a writer that fails loses its line.
+ * A `BridgeLogger` writing each event as one JSON line in the GraphQL router's line shape: the event's
+ * fields, then the logger's message argument as `event`, the level and the time, which override any field
+ * of the same name. The line's write time therefore replaces a Bridge envelope's own `time`. It never throws, as the
+ * Bridge requires of its logger, so a writer that fails loses its line.
  *
  * @param options `write`, called once with each line.
  */
 export const createBridgeLogger = ({ write }: { write: LineWriter }): BridgeLogger => {
 	const logAt =
 		(level: Level) =>
-		(fields: object, message: string): void => {
+		(fields: object, event: string): void => {
 			try {
-				write(lineOf(fields, level, message));
+				write(eventLineOf(event, fields, level));
 			} catch {
 				// A logger must not throw, so a failing writer drops the line.
 			}

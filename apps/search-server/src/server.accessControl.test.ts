@@ -9,6 +9,8 @@ import { after, before, suite, test } from 'node:test';
 import type { SearchClient } from '@overture-stack/arranger-graphql-router';
 import type { BridgeCore, BridgeLogger, BridgeMode, KeyRegistration } from '@overture-stack/usher-bridge--express';
 
+import { parsedEventLine, eventNameOf } from './eventLines.fixture.js';
+
 /**
  * The image's startup with access enforcement on, through its seam taking the Bridge and its logger, so a
  * test hands it a recording fake while the environment-reading code builds the real one. In a file of
@@ -314,7 +316,9 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 			assert.deepEqual(bridge.state.registered, [{ [NAMED_CATALOGUE]: RECORD_REGISTRATION }]);
 			assert.equal(bridge.state.started, 1);
 			assert.deepEqual(
-				errors.mock.calls.filter(({ arguments: [event] }) => event === 'access_enforcement.startup_refused'),
+				errors.mock.calls.filter(
+					({ arguments: args }) => eventNameOf(args) === 'access_enforcement.startup_refused',
+				),
 				[],
 			);
 		} finally {
@@ -354,7 +358,9 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 			);
 			assert.equal(bridge.state.started, 1);
 			assert.deepEqual(
-				errors.mock.calls.filter(({ arguments: [event] }) => event === 'access_enforcement.startup_refused'),
+				errors.mock.calls.filter(
+					({ arguments: args }) => eventNameOf(args) === 'access_enforcement.startup_refused',
+				),
 				[],
 			);
 		} finally {
@@ -540,4 +546,55 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 			);
 		});
 	}
+});
+
+suite('search-server image: event lines', { concurrency: false }, () => {
+	let workspace: string;
+
+	before(async () => {
+		workspace = await mkdtemp(path.join(os.tmpdir(), 'arranger-usher-events-'));
+	});
+
+	after(async () => {
+		await rm(workspace, { force: true, recursive: true });
+	});
+
+	test('logs its startup and readiness events as JSON lines, and no named event as plain text', async (context) => {
+		// Given one registered catalogue, a cold Bridge and every console method captured
+		const configs = await writeCatalogues(path.join(workspace, 'events'), {
+			[NAMED_CATALOGUE]: { 'base.json': baseFor(NAMED_CATALOGUE), 'auth.json': { auth: RECORD_REGISTRATION } },
+		});
+		const methods = ['debug', 'error', 'info', 'log', 'warn'] as const;
+		const spies = methods.map((method) => context.mock.method(console, method, () => undefined));
+
+		// When the image starts and readiness is requested
+		const server = await startImage(configs, recordingBridge('cold').core, {
+			engine: ENGINE_UP,
+			readyPath: READINESS_PATH,
+		});
+
+		try {
+			const ready = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${READINESS_PATH}`);
+			assert.equal(ready.status, 503);
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
+
+		// Then no named event was plain text, and each event below is one JSON line at its level
+		const lines = spies.flatMap((spy) =>
+			spy.mock.calls
+				.filter(({ arguments: args }) => eventNameOf(args) !== undefined)
+				.map(({ arguments: args }) => parsedEventLine(args)),
+		);
+		const eventsAt = (event: string) => lines.filter((line) => line['event'] === event);
+
+		assert.deepEqual(
+			eventsAt('access_enforcement.switch').map(({ level, message }) => [level, message]),
+			[['info', 'access enforcement: on (ENABLE_ACCESS_ENFORCEMENT true)']],
+		);
+		assert.deepEqual(
+			eventsAt('readiness.changed').map(({ causes, level, ready }) => [level, ready, causes]),
+			[['warn', false, ['Bridge not yet serving']]],
+		);
+	});
 });

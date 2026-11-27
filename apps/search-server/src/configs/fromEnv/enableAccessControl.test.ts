@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, suite, test } from 'node:test';
 
+import { parsedEventLine } from '../../eventLines.fixture.js';
+
 const CHILD_TIMEOUT_MS = 30_000;
 const FOLDER_CATALOGUE_IDS = ['alpha', 'beta'];
 const RESTRICTED_STUDY = 'STUDY-A';
@@ -713,9 +715,12 @@ suite(`search-server image: the ${STARTUP_REFUSED_EVENT} event`, { concurrency: 
 			const run = await runImage(scenario);
 
 			assertRefusedAtStartup(run);
+			const refusals = run.errorOutput.split('\n').filter((line) => line.includes(STARTUP_REFUSED_EVENT));
+			assert.equal(refusals.length, 1, describeRun(run));
+			const { event, level, message } = parsedEventLine(refusals);
 			assert.deepEqual(
-				run.errorOutput.split('\n').filter((line) => line.includes(STARTUP_REFUSED_EVENT)),
-				[`${STARTUP_REFUSED_EVENT} ${run.messages[0]}`],
+				[event, level, message],
+				[STARTUP_REFUSED_EVENT, 'error', run.messages[0]],
 				describeRun(run),
 			);
 		});

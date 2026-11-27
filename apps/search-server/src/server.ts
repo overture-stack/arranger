@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { IndexProbe } from '@overture-stack/arranger-graphql-router';
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 import type { CatalogueIndex } from '@overture-stack/arranger-usher-adapter';
 import cors from 'cors';
 import express, { json, type RequestHandler, urlencoded } from 'express';
@@ -154,9 +155,12 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 
 			if (readinessChanged(observation)) {
 				if (ready) {
-					console.log('readiness.changed', 'Ready to serve traffic.', observation);
+					logEvent('info', 'readiness.changed', { ...observation, message: 'Ready to serve traffic.' });
 				} else {
-					console.warn('readiness.changed', `Not ready to serve traffic: ${causes.join(', ')}.`, observation);
+					logEvent('warn', 'readiness.changed', {
+						...observation,
+						message: `Not ready to serve traffic: ${causes.join(', ')}.`,
+					});
 				}
 			}
 

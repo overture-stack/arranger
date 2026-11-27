@@ -1,4 +1,5 @@
 import { includeEverything } from '@overture-stack/arranger-graphql-router';
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 
 import type { ExternalConfigs } from '#configs/types/index.js';
 
@@ -69,7 +70,7 @@ export const parseEnableAccessControl = (
  * @param reason fixed text naming what is wrong, never a value it found.
  */
 export const startupRefusal = (reason: string): Error => {
-	console.error('access_enforcement.startup_refused', reason);
+	logEvent('error', 'access_enforcement.startup_refused', { message: reason });
 	return new Error(reason);
 };
 

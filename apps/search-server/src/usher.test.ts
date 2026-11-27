@@ -4,6 +4,7 @@ import { suite, test } from 'node:test';
 import type { CatalogueIndex, UsherAccessControl } from '@overture-stack/arranger-usher-adapter';
 import type { BridgeCore } from '@overture-stack/usher-bridge--express';
 
+import { eventNameOf } from './eventLines.fixture.js';
 import { type ImageUsher, stopUsherBridge, verifyAndStartUsher, withUsherFilters } from './usher.js';
 
 /** What a fake's calls did, in the order they happened. */
@@ -98,7 +99,7 @@ suite('verifying and starting Usher before the image listens', () => {
 		// When Usher is verified and started, Then it rejects with that refusal, logged, and the Bridge never started
 		await assert.rejects(verifyAndStartUsher({ indices: INDICES, usher }), (error: unknown) => error === refusal);
 		assert.deepEqual(
-			errors.mock.calls.map(({ arguments: [event] }) => event),
+			errors.mock.calls.map(({ arguments: args }) => eventNameOf(args)),
 			['access_enforcement.startup_refused'],
 		);
 		assert.deepEqual(steps, []);
@@ -151,7 +152,7 @@ suite('verifying and starting Usher before the image listens', () => {
 			(error: unknown) => error === startFailure,
 		);
 		assert.deepEqual(
-			errors.mock.calls.map(({ arguments: [event] }) => event),
+			errors.mock.calls.map(({ arguments: args }) => eventNameOf(args)),
 			['access_enforcement.bridge_stop_failed'],
 		);
 	});
@@ -181,7 +182,7 @@ suite('stopping the bridge', () => {
 		// When it is stopped, Then stopping resolves, and the failure is logged
 		await stopUsherBridge(bridge);
 		assert.deepEqual(
-			errors.mock.calls.map(({ arguments: [event] }) => event),
+			errors.mock.calls.map(({ arguments: args }) => eventNameOf(args)),
 			['access_enforcement.bridge_stop_failed'],
 		);
 	});

@@ -1,3 +1,4 @@
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 import { configRootProperties, downloadProperties } from '@overture-stack/arranger-types/configs/constants';
 import type { CatalogueIndex, UsherAccessControl } from '@overture-stack/arranger-usher-adapter';
 import type { BridgeCore, KeyRegistration } from '@overture-stack/usher-bridge--express';
@@ -130,10 +131,9 @@ export const stopUsherBridge = async (bridge: Pick<BridgeCore, 'stop'>): Promise
 	await Promise.resolve()
 		.then(() => bridge.stop())
 		.catch((error: unknown) => {
-			console.error(
-				'access_enforcement.bridge_stop_failed',
-				error instanceof Error ? error.message : String(error),
-			);
+			logEvent('error', 'access_enforcement.bridge_stop_failed', {
+				message: error instanceof Error ? error.message : String(error),
+			});
 		});
 };
 
@@ -156,7 +156,9 @@ export const verifyAndStartUsher = async ({
 	try {
 		await usher.accessControl.verify(indices);
 	} catch (error) {
-		console.error('access_enforcement.startup_refused', error instanceof Error ? error.message : String(error));
+		logEvent('error', 'access_enforcement.startup_refused', {
+			message: error instanceof Error ? error.message : String(error),
+		});
 		throw error;
 	}
 

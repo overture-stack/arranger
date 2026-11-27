@@ -8,6 +8,8 @@ import { after, before, suite, test } from 'node:test';
 import type { SearchClient } from '@overture-stack/arranger-graphql-router';
 import type { BridgeCore, BridgeLogger, BridgeMode, KeyRegistration } from '@overture-stack/usher-bridge--express';
 
+import { eventNameOf } from './eventLines.fixture.js';
+
 /**
  * The image's startup with access enforcement on and ENABLE_SETS on, so the flag reaches every catalogue that
  * does not set enableSets itself. In a file of its own because the configuration module reads the environment
@@ -143,7 +145,9 @@ suite('search-server image: saved sets from ENABLE_SETS under access enforcement
 			assert.equal(bridge.state.registered.length, 1);
 			assert.equal(bridge.state.started, 1);
 			assert.deepEqual(
-				errors.mock.calls.filter(({ arguments: [event] }) => event === 'access_enforcement.startup_refused'),
+				errors.mock.calls.filter(
+					({ arguments: args }) => eventNameOf(args) === 'access_enforcement.startup_refused',
+				),
 				[],
 			);
 		} finally {
@@ -179,7 +183,9 @@ suite('search-server image: saved sets from ENABLE_SETS under access enforcement
 			);
 			assert.equal(bridge.state.started, 1);
 			assert.deepEqual(
-				errors.mock.calls.filter(({ arguments: [event] }) => event === 'access_enforcement.startup_refused'),
+				errors.mock.calls.filter(
+					({ arguments: args }) => eventNameOf(args) === 'access_enforcement.startup_refused',
+				),
 				[],
 			);
 		} finally {

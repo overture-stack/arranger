@@ -45,13 +45,21 @@ export function serializeError(error: unknown, { stack = false }: { stack?: bool
 const errorsSerialized = (_key: string, value: unknown): unknown =>
 	value instanceof Error ? serializeError(value) : value;
 
-const lineOf = (event: string, fields: object, level: EventLevel): string => {
+/**
+ * Builds one event's JSON line: the event's own fields, then its name, level and time, which override any field of
+ * the same name. If the serializer refuses any field, the line keeps the event and drops its fields, so this never throws.
+ *
+ * @param event the event's name, such as `graphql.failed`.
+ * @param fields the event's own fields; an Error among them is written as its name and message.
+ * @param level the level the line is written at.
+ */
+export const eventLineOf = (event: string, fields: object, level: EventLevel): string => {
 	const time = new Date().toISOString();
 
 	try {
 		return JSON.stringify({ ...fields, event, level, time }, errorsSerialized);
 	} catch {
-		// A field the serializer refuses (a cycle, a bigint) drops the fields, not the event.
+		// If the serializer refuses a field (a cycle, a bigint), the line keeps the event and drops its fields.
 		return JSON.stringify({ event, fieldsUnserializable: true, level, time });
 	}
 };
@@ -66,5 +74,5 @@ const lineOf = (event: string, fields: object, level: EventLevel): string => {
  * @param fields the event's own fields; an Error among them is written as its name and message.
  */
 export const logEvent = (level: EventLevel, event: string, fields: object = {}): void => {
-	console[level](lineOf(event, fields, level));
+	console[level](eventLineOf(event, fields, level));
 };

@@ -411,6 +411,7 @@ import arrangerRouter, {
 	ACCESS_ENFORCEMENT_UNAVAILABLE_MESSAGE,
 } from '@overture-stack/arranger-graphql-router';
 import { dataStream, InvalidExportRequestError } from '@overture-stack/arranger-graphql-router/download';
+import { logEvent, serializeError } from '@overture-stack/arranger-graphql-router/utils';
 import express from 'express';
 
 const app = express();
@@ -440,13 +441,13 @@ app.post('/export', express.json(), async (req, res) => {
 		res.attachment(responseFileName).set('Content-Type', contentType).set('X-Content-Type-Options', 'nosniff');
 		pipeline(output, res, (error) => {
 			if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
-				console.info('export.client_disconnected');
+				logEvent('info', 'export.client_disconnected');
 			} else if (error) {
-				console.error('export.stream_failed', error);
+				logEvent('error', 'export.stream_failed', { error: serializeError(error, { stack: true }) });
 			}
 		});
 	} catch (error) {
-		console.error('export.failed', error);
+		logEvent('error', 'export.failed', { error: serializeError(error, { stack: true }) });
 		if (error?.name === 'AccessControlUnavailableError') {
 			res.set('Retry-After', String(error.retryAfterSeconds));
 		}

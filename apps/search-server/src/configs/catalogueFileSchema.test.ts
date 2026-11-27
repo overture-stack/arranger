@@ -3,6 +3,8 @@ import { mock, suite, test } from 'node:test';
 
 import { configFeatureFlagProperties } from '@overture-stack/arranger-types/configs/constants';
 
+import { parsedEventLine, eventNameOf } from '../eventLines.fixture.js';
+
 import { CATALOGUE_FILE_REFUSAL, parseCatalogueFiles } from './catalogueFileSchema.js';
 
 const flagNames = Object.values(configFeatureFlagProperties);
@@ -130,11 +132,15 @@ suite('logging a catalogue-file refusal', () => {
 		refusalOf({ enableSets: 'canary-7f3a' }, (key) => (key === 'enableSets' ? 'base.json' : undefined));
 		consoleError.mock.restore();
 
-		const [event, reason, details] = consoleError.mock.calls[0]?.arguments ?? [];
 		assert.equal(consoleError.mock.callCount(), 1);
-		assert.equal(event, 'configs.startup_refused');
-		assert.equal(reason, 'Catalogue "alpha": base.json sets enableSets, which must be true or false.');
-		assert.deepEqual(details, { catalogue: 'alpha', file: 'base.json', key: 'enableSets' });
+		assert.deepEqual(parsedEventLine(consoleError.mock.calls[0]?.arguments ?? []), {
+			catalogue: 'alpha',
+			event: 'configs.startup_refused',
+			file: 'base.json',
+			key: 'enableSets',
+			level: 'error',
+			message: 'Catalogue "alpha": base.json sets enableSets, which must be true or false.',
+		});
 		assert.ok(!JSON.stringify(consoleError.mock.calls[0]?.arguments).includes('canary-7f3a'));
 	});
 
@@ -144,7 +150,8 @@ suite('logging a catalogue-file refusal', () => {
 		refusalOf({ esIndex: 4242424 });
 		consoleError.mock.restore();
 
-		assert.deepEqual(consoleError.mock.calls[0]?.arguments[2], { catalogue: 'alpha', key: 'esIndex' });
+		const { catalogue, file, key } = parsedEventLine(consoleError.mock.calls[0]?.arguments ?? []);
+		assert.deepEqual({ catalogue, file, key }, { catalogue: 'alpha', file: undefined, key: 'esIndex' });
 	});
 
 	test('does not log under access_enforcement.startup_refused', () => {
@@ -153,7 +160,7 @@ suite('logging a catalogue-file refusal', () => {
 		refusalOf({ enableSets: 'true' });
 		consoleError.mock.restore();
 
-		const events = consoleError.mock.calls.map((call) => call.arguments[0]);
-		assert.ok(!events.includes('access_enforcement.startup_refused'));
+		const events = consoleError.mock.calls.map((call) => eventNameOf(call.arguments));
+		assert.deepEqual(events, ['configs.startup_refused']);
 	});
 });

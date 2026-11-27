@@ -1,3 +1,4 @@
+import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 import { merge } from 'lodash-es';
 
 import type { LegacyNetworkEnv } from '#configs/legacyNetwork.js';
@@ -45,8 +46,8 @@ const configsAggregator = (
 		getRequester,
 	});
 
-	console.log('access_enforcement.switch', `access enforcement: ${enforcement}`);
-	console.log('server_side_filter.image_source', `server-side filter source: ${filterSource}`);
+	logEvent('info', 'access_enforcement.switch', { message: `access enforcement: ${enforcement}` });
+	logEvent('info', 'server_side_filter.image_source', { message: `server-side filter source: ${filterSource}` });
 
 	// lodash merge skips missing externalConfigs values, falling back to the localEnvs default.
 	// and first empty {} prevents mutating the configsFromLocalEnv module singleton.
