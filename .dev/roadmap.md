@@ -86,6 +86,14 @@ Arranger has no notion of who is querying or what they may see; server-side filt
 
 [Detail: the open design questions, the Usher-owned decisions, and the `nestingPrefix` field-level incompatibility](docs/atlas/roadmap/auth-and-access-control.md#auth-and-fieldrecord-level-access-control)
 
+### Startup listing of each category's condition per catalogue
+
+_Priority: high. Before iMicroSeq's cutover to access enforcement; estimated at 4.5 days, with 2.25 more for a read-only command and a diff, after the cutover._
+
+At startup, the Usher adapter lists each category's condition per catalogue, side by side, with the records it matches and each resource's unmarked records, as structured log lines and a pass or fail summary; a count from 1 to 4 is written as `<5`. It refuses startup on a global category missing from a catalogue holding records, and warns on a resource's own category missing from a catalogue serving that resource. The lines stay in the server's log, since they reveal classification rules and counts.
+
+[Detail: readers, design, refusals and estimate](docs/arranger-auth/startup-listing.md)
+
 ### Browser portals and token custody for controlled-data deployments
 
 _Priority: not yet set. Team decision needed; no code written._
@@ -510,6 +518,14 @@ The `displayValues` feature maps raw field values to human-readable labels (e.g.
 TermAggs remains the correct next target given their frequency of use, then RangeAgg/DatesAgg, then the table column display, in that order.
 
 _Relatively self-contained. Good TDD candidate. Start with TermAggs._
+
+### Typed `top_hits`: the top records per facet bucket
+
+_Priority: medium. A breaking change, built from `main` once the Usher integration merges. Built with a model at least as capable as the one that planned it, since it changes the path that carries the access filter._
+
+Each facet bucket returns its top N records, typed and sorted as `hits` returns them: `top_hits(first, sort): [Node]` on the shared `Bucket`, selected through `... on <DocumentType>Node`, in place of today's `_source` and `size` arguments and `JSON` result. It answers "the top two records of each group, by a field's value" in one request. Records leave the GraphQL router only under the `record.view` filter, so `top_hits` is refused where the aggregation filter differs from it, and on network search.
+
+[Detail: design, access rules, tests, ordering](docs/atlas/roadmap/top-hits.md)
 
 ### Facet field groups: user-defined sort order
 

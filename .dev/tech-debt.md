@@ -1484,6 +1484,15 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Fix:** See [#1107](https://github.com/overture-stack/arranger/issues/1107).
 **Standalone:** yes
 
+### `mapping/resolveHitsFromAggs.ts` is dead, and imports the deleted masking module
+
+**File:** `modules/graphql-router/src/mapping/resolveHitsFromAggs.ts`
+**Severity:** low
+**Kind:** dead code
+**Issue:** Nothing imports the file, and it imports `./masking.js`, removed with data masking in #944.
+**Fix:** Delete the file.
+**Standalone:** yes
+
 ## modules/charts
 
 ### `esToAggTypeMap` duplicated from `modules/types`: the divergence risk has already materialized as a real bug
@@ -1653,6 +1662,15 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Standalone:** yes
 
 ## modules/components
+
+### Facets, and the SQONViewer's value bubbles, spread a `key` into JSX
+
+**File:** `modules/components/src/aggregations/Aggregations.jsx:55,67` with `aggComponentsMap.jsx:16,44,71,98`; `modules/components/src/SQONViewer/index.jsx:98-101` with `helpers.tsx:172` (`ValueCrumb`)
+**Severity:** low
+**Kind:** React deprecation
+**Issue:** Both call a component as a plain function with `key` among its props, and the function spreads those props into JSX, so React 18.3 warns "A props object containing a 'key' prop is being spread into JSX". The key also never reaches React as a key, since a function call creates no element of its own.
+**Fix:** Render each as an element, with `key` passed directly and left out of the spread: `<Facet key={agg.fieldName} {...rest} />` and `<ValueCrumb key={value} {...rest} />`.
+**Standalone:** yes
 
 ### A date facet's day and a typed date's day must be the same day
 
