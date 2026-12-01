@@ -16,19 +16,14 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 **Fix:** Remove a filter when the call takes away every value it held. A filter with no values before the call is a `matchNothing` deny. A call naming values never removes it, even with an empty list. Only `removeFilter(fieldName)` or `removeFilter(fieldName, op)` does. Test both the superset case and an untouched `matchNothing`.
 **Standalone:** yes
 
-### `setFilter` under a top-level `or` must narrow, or say that it widens
+### `reduceSqon` reads a `null` pivot as a pivot
 
-**File:** `modules/sqon/src/builder/index.ts` (`setFilter`)
+**File:** `modules/sqon/src/builder/reduce.ts` (unwrapping a one-member group; comparing pivots when merging and flattening)
 **Severity:** low
-**Kind:** design decision
-**Issue:** When no matching filter exists, `setFilter` appends one to the top level. Under a top-level `or`, that adds an alternative, so `setFilter('x', 'in', ['M'])` on `or[A, B]` gives `or[A, B, x in M]` and matches more. Setting a filter reads as narrowing.
-**Fix:** Decide whether `setFilter` wraps a top-level `or` in an `and` before appending, or keeps appending; then align its TSDoc and the README's "Changing an existing filter" table.
+**Kind:** consistency
+**Issue:** The schema, the GraphQL router's compiler, the reader and `setFilter` read `pivot: null` as no pivot, and the router's `normalizeFilters` sets it by default. `reduceSqon` unwraps a one-member group only when its `pivot` is `undefined`, and compares pivots with `===` when merging and flattening, so a group holding `pivot: null` keeps structure that the same group without the key loses. The meaning is unchanged; only the shape differs.
+**Fix:** Read `null` as no pivot there too, through the same helper `setFilter` uses, and pin the reduced shape in its tests.
 **Standalone:** yes
-
-### Relocate remaining `__tests__/` test files to co-located positions
-
-standalone: yes
-context: `modules/sqon/src/__tests__/jsonSchema.test.ts` and `schema.test.ts` are the remaining files in a `__tests__/` directory after `operators.test.ts` was moved to `src/operators/index.test.ts`. Move `jsonSchema.test.ts` alongside its source and `schema.test.ts` alongside `src/schema/index.ts` (or equivalent source file) to follow the co-location convention. The `__tests__/` directory can then be removed.
 
 ### Remove the "no stable release yet" warning once 1.0.0 ships
 

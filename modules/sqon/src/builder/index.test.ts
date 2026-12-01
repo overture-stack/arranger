@@ -4,7 +4,9 @@ import { suite, test } from 'node:test';
 import { SqonBuilder } from '#builder/index.js';
 import type { SqonBuilderHandle } from '#builder/index.js';
 import { reduceSqon } from '#builder/reduce.js';
+import { isGroupNode } from '#builder/utils.js';
 import { SqonSchema } from '#schema/index.js';
+import type { SqonNode } from '#schema/index.js';
 
 suite('SQON builder', () => {
 	suite('SqonBuilder.empty()', () => {
@@ -1020,14 +1022,165 @@ suite('SQON builder', () => {
 			});
 		});
 
-		test('throws rather than silently invert the sign when a matching filter is inside a top-level not', () => {
-			const base = { op: 'not', content: [{ op: 'in', content: { fieldName: 'a', value: ['x'] } }] };
-			assert.throws(() => SqonBuilder.from(base).setFilter('a', 'in', ['z']), /top-level 'not'/);
+		suite('a null pivot is no pivot', () => {
+			test('replaces the only filter of an and root whose pivot is null', () => {
+				// Given an and root with a null pivot, holding gender F alone
+				const sqon = {
+					content: [{ content: { fieldName: 'gender', value: ['F'] }, op: 'in' }],
+					op: 'and',
+					pivot: null,
+				};
+
+				// When gender is set to F or M
+				const result = SqonBuilder.from(sqon).setFilter('gender', 'in', ['F', 'M']).toValue();
+
+				// Then one condition remains, on gender, matching either value: F alone no longer has to hold
+				const conditionsOf = (node: SqonNode): SqonNode[] =>
+					isGroupNode(node) ? node.content.flatMap(conditionsOf) : [node];
+				assert.deepEqual(
+					conditionsOf(result).map(({ content, op }) => ({ content, op })),
+					[{ content: { fieldName: 'gender', value: ['F', 'M'] }, op: 'in' }],
+				);
+			});
+
+			test('replaces the filter on the field inside an and root whose pivot is null', () => {
+				// Given an and root with a null pivot, holding gender F and study A
+				const sqon = {
+					content: [
+						{ content: { fieldName: 'gender', value: ['F'] }, op: 'in' },
+						{ content: { fieldName: 'study', value: ['A'] }, op: 'in' },
+					],
+					op: 'and',
+					pivot: null,
+				};
+
+				// When gender is set to F or M
+				const result = SqonBuilder.from(sqon).setFilter('gender', 'in', ['F', 'M']).toValue();
+
+				// Then the gender filter is replaced in place, so either value matches
+				assert.deepEqual(result, {
+					content: [
+						{ content: { fieldName: 'gender', value: ['F', 'M'] }, op: 'in' },
+						{ content: { fieldName: 'study', value: ['A'] }, op: 'in' },
+					],
+					op: 'and',
+					pivot: null,
+				});
+			});
+
+			test('replaces a filter whose own pivot is null inside an and root', () => {
+				// Given an and root holding a gender F filter with a null pivot, and study A
+				const sqon = {
+					content: [
+						{ content: { fieldName: 'gender', value: ['F'] }, op: 'in', pivot: null },
+						{ content: { fieldName: 'study', value: ['A'] }, op: 'in' },
+					],
+					op: 'and',
+				};
+
+				// When gender is set to F or M
+				const result = SqonBuilder.from(sqon).setFilter('gender', 'in', ['F', 'M']).toValue();
+
+				// Then that filter is the one replaced, rather than kept beside the new one
+				assert.deepEqual(result, {
+					content: [
+						{ content: { fieldName: 'gender', value: ['F', 'M'] }, op: 'in' },
+						{ content: { fieldName: 'study', value: ['A'] }, op: 'in' },
+					],
+					op: 'and',
+				});
+			});
+
+			test('replaces a root filter whose pivot is null', () => {
+				// Given a root that is one gender F filter with a null pivot
+				const sqon = { content: { fieldName: 'gender', value: ['F'] }, op: 'in', pivot: null };
+
+				// When gender is set to F or M
+				const result = SqonBuilder.from(sqon).setFilter('gender', 'in', ['F', 'M']).toValue();
+
+				// Then the root is the new filter alone
+				assert.deepEqual(result, { content: { fieldName: 'gender', value: ['F', 'M'] }, op: 'in' });
+			});
 		});
 
-		test('throws rather than silently invert the sign when no filter matches inside a top-level not', () => {
-			const base = { op: 'not', content: [{ op: 'in', content: { fieldName: 'a', value: ['x'] } }] };
-			assert.throws(() => SqonBuilder.from(base).setFilter('b', 'in', ['q']), /top-level 'not'/);
+		suite('a root other than an unpivoted and is one condition beside the new filter', () => {
+			const leaf = (fieldName: string, value: (number | string)[]) => ({
+				op: 'in',
+				content: { fieldName, value },
+			});
+			const studyOrTier = { op: 'or', content: [leaf('study', ['A']), leaf('tier', ['1'])] };
+			const notStudy = { op: 'not', content: [leaf('study', ['A'])] };
+
+			test('narrows a top-level or, requiring the new filter as well', () => {
+				// Given a root matching study A or tier 1
+				// When a filter on another field is set
+				const result = SqonBuilder.from(studyOrTier).setFilter('sex', 'in', ['F']).toValue();
+
+				// Then both the or and the new filter must hold
+				assert.deepEqual(result, { op: 'and', content: [studyOrTier, leaf('sex', ['F'])] });
+			});
+
+			test('keeps a same-field filter inside a top-level or, and requires the new value beside it', () => {
+				// Given a root whose or holds a study filter
+				// When the study filter is set
+				const result = SqonBuilder.from(studyOrTier).setFilter('study', 'in', ['B']).toValue();
+
+				// Then the or is kept whole, and study B must hold as well
+				assert.deepEqual(result, { op: 'and', content: [studyOrTier, leaf('study', ['B'])] });
+			});
+
+			test('narrows the or a one-group and reduces to', () => {
+				// Given a filter holding one or group and nothing else, which the builder reduces to an or root
+				const handle = SqonBuilder.from({ op: 'and', content: [studyOrTier] });
+
+				// When a filter on another field is set
+				const result = handle.setFilter('sex', 'in', ['F']).toValue();
+
+				// Then both the or and the new filter must hold
+				assert.deepEqual(result, { op: 'and', content: [studyOrTier, leaf('sex', ['F'])] });
+			});
+
+			test('narrows a top-level not, keeping its negation', () => {
+				// Given a root excluding study A
+				// When a filter on another field is set
+				const result = SqonBuilder.from(notStudy).setFilter('sex', 'in', ['F']).toValue();
+
+				// Then the exclusion and the new filter must both hold
+				assert.deepEqual(result, { op: 'and', content: [notStudy, leaf('sex', ['F'])] });
+			});
+
+			test('keeps a same-field filter inside a top-level not negated, and requires the new value beside it', () => {
+				// Given a root excluding study A
+				// When the study filter is set
+				const result = SqonBuilder.from(notStudy).setFilter('study', 'in', ['B']).toValue();
+
+				// Then study A stays excluded, and study B must hold
+				assert.deepEqual(result, { op: 'and', content: [notStudy, leaf('study', ['B'])] });
+			});
+
+			test('keeps a pivoted and whole, adding the new filter outside its nested scope', () => {
+				// Given a root that is an and pivoted on donors
+				const pivotedAnd = {
+					op: 'and',
+					pivot: 'donors',
+					content: [leaf('donors.age', [10]), leaf('donors.sex', ['F'])],
+				};
+
+				// When a filter on a field inside it is set
+				const result = SqonBuilder.from(pivotedAnd).setFilter('donors.age', 'in', [20]).toValue();
+
+				// Then the pivoted and is kept whole, and the new filter sits beside it, unpivoted
+				assert.deepEqual(result, { op: 'and', content: [pivotedAnd, leaf('donors.age', [20])] });
+			});
+
+			test('gives just the new filter for an or with no clauses', () => {
+				// Given an or root whose clauses were all removed
+				// When a filter is set
+				const result = SqonBuilder.from({ op: 'or', content: [] }).setFilter('sex', 'in', ['F']).toValue();
+
+				// Then the filter is the whole result
+				assert.deepEqual(result, leaf('sex', ['F']));
+			});
 		});
 	});
 

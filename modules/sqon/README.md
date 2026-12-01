@@ -133,15 +133,17 @@ touched. Pivot affects each one differently:
 | `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                     | Matches pivoted and unpivoted filters. |
 | `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter whose values are exactly those listed is removed; listing all its values plus others leaves an `in` with no values, which matches nothing; listing only values it does not hold leaves it unchanged. | Matches pivoted and unpivoted filters. |
 | `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored.                                                                                                                                                                    | Must match the given `pivot`.          |
-| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName`, or adds one to the top level if there is none. Under a top-level `or`, the added filter is one more alternative, so it widens the match.                                                                                   | Never touches a pivoted filter.        |
+| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one condition, and the new filter must hold beside it.                                                                            | Never touches a pivoted filter.        |
+
+Only the conditions of an unpivoted `and` must all hold, so only they can be replaced. A root that is an
+`or`, a `not`, a pivoted group or a filter on another field is one condition: `setFilter` keeps it whole and
+puts it in an `and` with the new filter, so setting a filter always narrows the match. Setting `sex` to `F` on
+a root matching study `A` or tier `1` gives `and[or[study A, tier 1], sex F]`. Such a root comes from the
+builder too, since it reduces an `and` holding one group to that group.
 
 `setFilter` always builds an unpivoted filter, so replacing a pivoted one would silently drop its nested
-scope. It throws in two cases:
-
-- An `Error` when the top level is a `not` combination. Each child of a `not` is negated, so a new child
-  there would assert the opposite of the requested condition. Rebuild the SQON without a top-level `not` first.
-- A `RangeError` when `op` is `gt`, `gte`, `lt`, `lte` or `between` and `value` cannot bound a range. See
-  [Building filters](#building-filters).
+scope. It throws a `RangeError` when `op` is `gt`, `gte`, `lt`, `lte` or `between` and `value` cannot bound a
+range. See [Building filters](#building-filters).
 
 ### Toggling one value of a facet
 

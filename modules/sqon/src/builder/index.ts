@@ -37,6 +37,9 @@ const ARRAY_VALUE_OPS = new Set<string>(['all', 'in', 'not-in', 'some-not-in']);
 
 const RANGE_BOUND_OPS = new Set<string>(['between', 'gt', 'gte', 'lt', 'lte']);
 
+/** Whether `node` has no pivot. A `null` pivot is none, as it is to the schema and to the query compiler. */
+const isUnpivoted = (node: SqonNode): boolean => node.pivot === undefined || node.pivot === null;
+
 /** Whether `value` can bound a range: a finite number, a non-empty string such as a date, or a valid `Date`. */
 const isBound = (value: unknown): boolean =>
 	(typeof value === 'number' && Number.isFinite(value)) ||
@@ -171,15 +174,12 @@ export type SqonBuilderHandle = {
 	removeExactFilter: (filter: SqonFieldFilter) => SqonBuilderHandle;
 
 	/**
-	 * Add or replace an unpivoted field filter. If an unpivoted filter with the same `fieldName` and
-	 * `op` already exists at the top level of the current SQON, it is replaced; otherwise the new
-	 * filter is appended. Never touches a pivoted filter on the same field and op: this always
-	 * constructs an unpivoted leaf, so replacing a pivoted one would silently drop its nested scope.
-	 *
-	 * Throws if the current SQON's top level is a `not` combination. A `not`'s children are each
-	 * independently negated, so replacing or adding a child there would silently assert the opposite
-	 * of the requested condition instead of setting it. Reconstruct the SQON without a top-level `not`
-	 * before calling `setFilter`.
+	 * Add or replace an unpivoted field filter, always narrowing the match. When the current SQON is an
+	 * unpivoted `and`, an unpivoted filter among its conditions with the same `fieldName` and `op` is
+	 * replaced; otherwise the new filter is appended to it. Any other root, such as an `or`, a `not`, a
+	 * pivoted group or a filter on another field, is one condition: it is kept whole, in an `and` with
+	 * the new filter. Never touches a pivoted filter on the same field and op: this always constructs
+	 * an unpivoted leaf, so replacing a pivoted one would silently drop its nested scope.
 	 *
 	 * @throws {RangeError} when `op` is `gt`, `gte`, `lt`, `lte` or `between` and `value` cannot bound
 	 *   it: a boolean, an empty string, or a number that is not finite, or for `between` anything but a pair of bounds.
@@ -323,38 +323,26 @@ const createBuilder = (sqon: SqonNode): SqonBuilderHandle => {
 		op: K,
 		value: SqonFieldFilterTypeMap[K],
 	): SqonBuilderHandle => {
-		if (isGroupNode(_sqon) && _sqon.op === 'not') {
-			throw new Error(
-				`setFilter cannot target field "${fieldName}" while the current SQON's top level is a ` +
-					`'not' combination: its children are each independently negated, so replacing or adding ` +
-					`a child there would assert the opposite of the requested condition. Reconstruct the ` +
-					`SQON without a top-level 'not' before calling setFilter.`,
-			);
-		}
-
 		const normalizedValue = ARRAY_VALUE_OPS.has(op) ? asArray(value as SqonScalar[]) : value;
 		const newLeaf = makeFieldLeaf(op, fieldName, normalizedValue);
 
 		// newLeaf is always unpivoted, so only an equally-unpivoted existing filter is the same target.
-		if (isFieldFilter(_sqon) && _sqon.op === op && _sqon.content.fieldName === fieldName && _sqon.pivot === undefined) {
-			// Current node is the target filter: replace it
-			return createBuilder(newLeaf);
-		}
+		const matchesTarget = (node: SqonNode): boolean =>
+			isFieldFilter(node) && node.op === op && node.content.fieldName === fieldName && isUnpivoted(node);
 
-		if (isFieldFilter(_sqon)) {
-			// Current node is a different field filter: wrap both in an and
-			return createBuilder(combine('and', _sqon, newLeaf));
-		}
-
-		if (isGroupNode(_sqon)) {
-			const matchesTarget = (child: SqonNode): boolean =>
-				isFieldFilter(child) && child.op === op && child.content.fieldName === fieldName && child.pivot === undefined;
-
+		// Only an unpivoted and's children are conditions that all must hold, so only they can be replaced. Any
+		// other root, such as an or, a not, a pivoted group or a filter on another field, is one condition kept whole
+		// beside the new filter.
+		if (isGroupNode(_sqon) && _sqon.op === 'and' && isUnpivoted(_sqon)) {
 			const content = _sqon.content.some(matchesTarget)
 				? _sqon.content.map((child) => (matchesTarget(child) ? newLeaf : child))
 				: [..._sqon.content, newLeaf];
 
 			return createBuilder({ ..._sqon, content });
+		}
+
+		if (matchesTarget(_sqon)) {
+			return createBuilder(newLeaf);
 		}
 
 		return createBuilder(combine('and', _sqon, newLeaf));
