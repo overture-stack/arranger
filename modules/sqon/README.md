@@ -49,8 +49,8 @@ callers are not forced to depend on the builder.
 ### Parsing and validating an incoming SQON
 
 `SqonBuilder.from()` parses and validates an unknown value (object or JSON string). It throws a
-`ZodError` if the input is not a valid SQON, making it suitable for use at service boundaries
-where input must be validated.
+`ZodError` if the input is not a valid SQON, and a `SyntaxError` for a string that is not JSON. Both make it
+suitable for service boundaries, where input must be validated.
 
 ```ts
 import { SqonBuilder, type SqonNode } from '@overture-stack/sqon';
@@ -79,19 +79,19 @@ SqonBuilder.between('score', [50, 100]);
 SqonBuilder.wildcard(['donor.name', 'donor.alias'], 'jo*');
 ```
 
-| Builder method                    | Op produced                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------------ |
-| `in(fieldName, value)`             | `in`                                                                                  |
-| `notIn(fieldName, value)`          | `not-in`                                                                              |
-| `someNotIn(fieldName, value)`      | `some-not-in`                                                                        |
-| `all(fieldName, value)`            | `all`                                                                                 |
-| `gt(fieldName, value)`             | `gt`                                                                                  |
-| `gte(fieldName, value)`            | `gte`                                                                                 |
-| `lt(fieldName, value)`             | `lt`                                                                                  |
-| `lte(fieldName, value)`            | `lte`                                                                                 |
-| `between(fieldName, [min, max])`   | `between`                                                                             |
-| `wildcard(fieldNames, value)`      | `wildcard`                                                                            |
-| `matchNothing(fieldName)`          | `in`, with an empty value list; see [Match-none filters](#match-none-filters) below   |
+| Builder method                   | Op produced                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| `in(fieldName, value)`           | `in`                                                                                |
+| `notIn(fieldName, value)`        | `not-in`                                                                            |
+| `someNotIn(fieldName, value)`    | `some-not-in`                                                                       |
+| `all(fieldName, value)`          | `all`                                                                               |
+| `gt(fieldName, value)`           | `gt`                                                                                |
+| `gte(fieldName, value)`          | `gte`                                                                               |
+| `lt(fieldName, value)`           | `lt`                                                                                |
+| `lte(fieldName, value)`          | `lte`                                                                               |
+| `between(fieldName, [min, max])` | `between`                                                                           |
+| `wildcard(fieldNames, value)`    | `wildcard`                                                                          |
+| `matchNothing(fieldName)`        | `in`, with an empty value list; see [Match-none filters](#match-none-filters) below |
 
 The range methods `gt`, `gte`, `lt`, `lte` and `between` throw a `RangeError` for a value that cannot
 bound a range, and so does `setFilter` given one of those operators. A bound is a finite number, a
@@ -108,6 +108,86 @@ SqonBuilder.in('status', ['active'])
 	.not(SqonBuilder.in('type', ['internal']).toValue())
 	.toValue();
 ```
+
+### Changing an existing filter
+
+`SqonBuilder.from(sqon)` starts a handle from an existing SQON, validated as in [Parsing and validating an incoming SQON](#parsing-and-validating-an-incoming-sqon); `null` is refused. When a query has no filter yet, start from `SqonBuilder.empty()` instead.
+
+Three methods return a new handle with the SQON changed, so they chain like the builder methods above.
+
+```ts
+removeFilter(fieldName: string, op?: SqonFieldFilterKey, value?: SqonScalarOrArray): SqonBuilderHandle;
+removeExactFilter(filter: SqonFieldFilter): SqonBuilderHandle;
+setFilter<K extends SqonFieldFilterKey>(fieldName: string, op: K, value: SqonFieldFilterTypeMap[K]): SqonBuilderHandle;
+```
+
+The type of `value` for `setFilter` depends on `op`: `between` takes a pair of bounds, and `in`, `not-in`,
+`some-not-in` and `all` take a value or a list.
+
+All three look only at the top level of the current SQON. A filter nested inside a combination is not
+touched. Pivot affects each one differently:
+
+| Method                               | What it changes                                                                                                                                                                                                                                                               | Pivot                                  |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `removeFilter(fieldName)`            | Removes every field filter on `fieldName`.                                                                                                                                                                                                                                    | Matches pivoted and unpivoted filters. |
+| `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                     | Matches pivoted and unpivoted filters. |
+| `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter whose values are exactly those listed is removed; listing all its values plus others leaves an `in` with no values, which matches nothing; listing only values it does not hold leaves it unchanged. | Matches pivoted and unpivoted filters. |
+| `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored.                                                                                                                                                                    | Must match the given `pivot`.          |
+| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName`, or adds one to the top level if there is none. Under a top-level `or`, the added filter is one more alternative, so it widens the match.                                                                                   | Never touches a pivoted filter.        |
+
+`setFilter` always builds an unpivoted filter, so replacing a pivoted one would silently drop its nested
+scope. It throws in two cases:
+
+- An `Error` when the top level is a `not` combination. Each child of a `not` is negated, so a new child
+  there would assert the opposite of the requested condition. Rebuild the SQON without a top-level `not` first.
+- A `RangeError` when `op` is `gt`, `gte`, `lt`, `lte` or `between` and `value` cannot bound a range. See
+  [Building filters](#building-filters).
+
+### Toggling one value of a facet
+
+A facet checkbox adds or removes one value of one field. Under `and`, two `in` filters on one field mean
+their intersection, so the helper below keeps a field's selected values in one `in` filter (see
+[Same-field merge rules](#same-field-merge-rules)). It reads them through `asCombination`, since the root may be a
+single filter, and as a list, since an `in` filter's value may be a single value.
+
+```ts
+import { asCombination, isFieldFilter, SqonBuilder, type SqonNode } from '@overture-stack/sqon';
+
+const selectedValues = (sqon: SqonNode | null, fieldName: string) => {
+	const values = sqon
+		? asCombination(sqon).content.find(
+				(node) =>
+					isFieldFilter(node) &&
+					node.op === 'in' &&
+					node.content.fieldName === fieldName &&
+					node.pivot === undefined,
+			)?.content.value
+		: undefined;
+
+	return values === undefined ? [] : Array.isArray(values) ? values : [values];
+};
+
+const toggleValue = (sqon: SqonNode | null, fieldName: string, value: string): SqonNode => {
+	const current = selectedValues(sqon, fieldName);
+	const handle = sqon ? SqonBuilder.from(sqon) : SqonBuilder.empty();
+	return current.includes(value)
+		? handle.removeFilter(fieldName, 'in', [value]).toValue()
+		: handle.setFilter(fieldName, 'in', [...current, value]).toValue();
+};
+```
+
+Toggling values on, in order, gives these results:
+
+| Step | Action                                | Result                                                                                                                                              |
+| ---- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Toggle `gender` `F` on, no filter yet | `{"op":"in","content":{"fieldName":"gender","value":["F"]}}`                                                                                        |
+| 2    | Toggle `gender` `M` on                | `{"op":"in","content":{"fieldName":"gender","value":["F","M"]}}`                                                                                    |
+| 3    | Toggle `study` `A` on                 | `{"op":"and","content":[{"op":"in","content":{"fieldName":"gender","value":["F","M"]}},{"op":"in","content":{"fieldName":"study","value":["A"]}}]}` |
+
+Removing every gender value gives different results depending on what else is in the query. From step 2,
+where gender is the only filter, removing `F` and then `M` gives `{"op":"and","content":[]}`, the canonical
+"no filter". From step 3, the same removals leave `{"op":"in","content":{"fieldName":"study","value":["A"]}}`,
+because the `and` collapses to its one remaining clause.
 
 ### Empty groups
 
@@ -214,13 +294,23 @@ function addFirstFilter(newFilter: SqonNode): SqonNode {
 
 ### Type guards
 
-| Function                | What it checks                                                                     |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `isGroupNode(node)`     | Narrows to `SqonCombination`: true for `and`/`or`/`not` nodes.                      |
-| `isFieldFilter(node)`   | Narrows to `SqonFieldFilter`: true for a field-based leaf (has `content.fieldName`, excludes `wildcard`). |
+| Function              | What it checks                                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `isGroupNode(node)`   | Narrows to `SqonCombination`: true for `and`/`or`/`not` nodes.                                            |
+| `isFieldFilter(node)` | Narrows to `SqonFieldFilter`: true for a field-based leaf (has `content.fieldName`, excludes `wildcard`). |
 
 Use these to discriminate a `SqonNode` by shape (combination vs. field filter) instead of
 hand-rolling the same check against `node.op`.
+
+### Utility exports
+
+The package also exports these helpers for comparing SQON values. They are plain functions, not builder methods.
+
+| Export                | Signature                                                              | What it does                                                                                                             |
+| --------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `emptySqon`           | `emptySqon(): SqonNode`                                                | Returns `{ op: 'and', content: [] }`, the canonical "no filter".                                                         |
+| `checkMatchingArrays` | `checkMatchingArrays<T>(a: T[], b: T[]): boolean`                      | Set equality: true when both arrays hold the same values, ignoring order and duplicates. Compares primitive values only. |
+| `checkMatchingFilter` | `checkMatchingFilter(a: SqonFieldFilter, b: SqonFieldFilter): boolean` | True when `op`, `fieldName` and `pivot` are equal and the value sets match, ignoring value order.                        |
 
 ## Notes
 

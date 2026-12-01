@@ -7,6 +7,24 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 
 ## modules/sqon
 
+### `removeFilter` given more values than a filter holds leaves it empty instead of removing it
+
+**File:** `modules/sqon/src/builder/index.ts` (`removeFilter`)
+**Severity:** high
+**Kind:** correctness
+**Issue:** `removeFilter(fieldName, 'in', values)` with `values` covering the filter's own and more leaves an `in` with no values, which matches nothing.
+**Fix:** Remove a filter when the call takes away every value it held. A filter with no values before the call is a `matchNothing` deny. A call naming values never removes it, even with an empty list. Only `removeFilter(fieldName)` or `removeFilter(fieldName, op)` does. Test both the superset case and an untouched `matchNothing`.
+**Standalone:** yes
+
+### `setFilter` under a top-level `or` must narrow, or say that it widens
+
+**File:** `modules/sqon/src/builder/index.ts` (`setFilter`)
+**Severity:** low
+**Kind:** design decision
+**Issue:** When no matching filter exists, `setFilter` appends one to the top level. Under a top-level `or`, that adds an alternative, so `setFilter('x', 'in', ['M'])` on `or[A, B]` gives `or[A, B, x in M]` and matches more. Setting a filter reads as narrowing.
+**Fix:** Decide whether `setFilter` wraps a top-level `or` in an `and` before appending, or keeps appending; then align its TSDoc and the README's "Changing an existing filter" table.
+**Standalone:** yes
+
 ### Relocate remaining `__tests__/` test files to co-located positions
 
 standalone: yes
