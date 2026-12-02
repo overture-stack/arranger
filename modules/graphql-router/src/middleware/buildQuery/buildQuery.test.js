@@ -1262,3 +1262,34 @@ suite('buildQuery error messages', () => {
 		assertRefusedWithoutQuoting(() => buildQuery({ filters }), CLIENT_TEXT);
 	});
 });
+
+suite('buildQuery with root fields', () => {
+	test('keeps a filter on _id unprefixed under a prefix, as the engine id', () => {
+		// Given a filter on the engine's _id, under the data prefix
+		const output = buildQuery({
+			nestingPrefix: 'data',
+			rootFieldNames: ['systemId'],
+			filters: { op: 'and', content: [{ op: '=', content: { fieldName: '_id', value: ['DO_1'] } }] },
+		});
+
+		// Then the query terms on _id, not data._id
+		const query = JSON.stringify(output);
+		assert.ok(query.includes('"_id"'), query);
+		assert.equal(query.includes('data._id'), false, query);
+	});
+
+	test('resolves a dotted root object path, _organization.name, to its engine path without the prefix', () => {
+		// Given a filter on a child of the root object organization
+		const output = buildQuery({
+			nestingPrefix: 'data',
+			rootFieldNames: ['organization'],
+			filters: {
+				op: 'and',
+				content: [{ op: '=', content: { fieldName: '_organization.name', value: ['OICR'] } }],
+			},
+		});
+
+		// Then the query terms on organization.name
+		assert.deepEqual(output, { bool: { must: [{ terms: { 'organization.name': ['OICR'], boost: 0 } }] } });
+	});
+});

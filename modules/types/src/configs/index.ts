@@ -179,6 +179,12 @@ export type ConfigsObject<Context> = {
 		[configOptionalProperties.GRAPHQL_MAX_ALIASES]: number;
 		[configOptionalProperties.GRAPHQL_MAX_DEPTH]: number;
 		[configOptionalProperties.NESTING_PREFIX]: string;
+		/**
+		 * The top-level fields beside a `nestingPrefix` envelope that are exposed as `_name`, by raw name without the
+		 * underscore. Required with `nestingPrefix` and refused without it. A top-level field not listed here is never
+		 * exposed, fetched or queryable. `[]` exposes none.
+		 */
+		[configOptionalProperties.ROOT_FIELDS]: string[];
 		[configOptionalProperties.NETWORK_AGGREGATION]?: NetworkConfig<Context>;
 		[configOptionalProperties.SEARCH_ENGINE]: SearchEngineType;
 		// dependent libraries

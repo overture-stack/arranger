@@ -4,7 +4,15 @@ import { v4 as uuid } from 'uuid';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import { buildQuery } from '#middleware/index.js';
-import { applyNestingPrefix, unwrapHits } from '#middleware/utils/nestingPrefix.js';
+import {
+	applyNestingPrefix,
+	assertListedPath,
+	assertListedRootFields,
+	NESTING_ROOT_FIELD_NAMES,
+	NESTING_UNLISTED_ROOT_FIELD_NAMES,
+	restrictedSourceOf,
+	unwrapHits,
+} from '#middleware/utils/nestingPrefix.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
 
 import compileFilter from './utils/compileFilter.js';
@@ -17,6 +25,8 @@ const retrieveSetIds = async ({
 	path,
 	sort,
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	BULK_SIZE = 1000,
 	trackTotalHits = true,
 }) => {
@@ -25,6 +35,8 @@ const retrieveSetIds = async ({
 	const engineSort = sort.at(-1)?.fieldName === '_id' ? sort : [...sort, { fieldName: '_id', order: 'asc' }];
 
 	const search = async ({ searchAfter } = {}) => {
+		// Under a prefix the engine returns only the envelope and listed root fields (see restrictedSourceOf).
+		const source = restrictedSourceOf(nestingPrefix, rootFieldNames);
 		const body = {
 			...(!isEmpty(query) && { query }),
 			...(searchAfter && {
@@ -34,18 +46,20 @@ const retrieveSetIds = async ({
 
 		const response = await searchCatalogue({
 			index,
-			// `_id` is an ES meta field, never part of the document's own data, so it must never be
-			// prefixed even when the catalogue's real fields live under a nestingPrefix envelope.
+			// `applyNestingPrefix` passes the engine's `_id` through unchanged, so the default sort's `_id` is never
+			// prefixed, even when the catalogue's real fields live under a nestingPrefix envelope.
 			sort: engineSort.map(
 				({ fieldName, order }) =>
-					`${fieldName === '_id' ? fieldName : applyNestingPrefix(fieldName, nestingPrefix)}:${order || 'asc'}`,
+					`${applyNestingPrefix(fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames)}:${order || 'asc'}`,
 			),
 			size: BULK_SIZE,
 			track_total_hits: trackTotalHits,
+			...(source && { _source: source }),
 			body,
 		});
 
-		const hits = unwrapHits(response?.body?.hits, nestingPrefix)?.hits ?? [];
+		const hits =
+			unwrapHits(response?.body?.hits, nestingPrefix, rootFieldNames, unlistedRootFieldNames)?.hits ?? [];
 		const ids = hits.map((x) => get(x, `_source.${path.split('__').join('.')}`, x._id || ''));
 
 		return {
@@ -76,8 +90,21 @@ export const saveSet =
 		const catalogueType = types.find(([, x]) => x.name === type)[1];
 		const { nested_fieldNames: nestedFieldNames, index, config } = catalogueType;
 		const nestingPrefix = config?.[configOptionalProperties.NESTING_PREFIX];
+		const rootFieldNames = config?.[NESTING_ROOT_FIELD_NAMES];
+		const unlistedRootFieldNames = config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES];
 		const { esClient } = context;
 		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
+
+		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertListedRootFields({
+			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
+			nestingPrefix,
+			sqon,
+			unlistedRootFieldNames,
+		});
+
+		// The path is read from each hit, so a path naming an unlisted root field is refused before any search.
+		assertListedPath({ nestingPrefix, path, unlistedRootFieldNames });
 
 		const query = buildQuery({
 			caller: 'resolveSets',
@@ -85,6 +112,8 @@ export const saveSet =
 			legacyDateFieldNames: catalogueType.legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: compileFilter({
 				clientSideFilter: sqon,
 				disableClientFilters: context.disableClientFilters,
@@ -98,6 +127,8 @@ export const saveSet =
 			query,
 			path,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			searchCatalogue: catalogueSearch({
 				catalogue: catalogueType.label ?? catalogueType.name,
 				esClient,

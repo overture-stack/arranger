@@ -13,7 +13,15 @@ import fallbackConfigs from '#config/index.js';
 import compileFilter from '#mapping/utils/compileFilter.js';
 import { isInvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 import { buildQuery, isESValueSafeJSInt } from '#middleware/index.js';
-import { applyNestingPrefix, unwrapSource } from '#middleware/utils/nestingPrefix.js';
+import {
+	applyNestingPrefix,
+	assertListedRootFields,
+	NESTING_ROOT_FIELD_NAMES,
+	NESTING_UNLISTED_ROOT_FIELD_NAMES,
+	ROOT_FIELD_RESOLUTION_ERROR_NAME,
+	restrictedSourceOf,
+	unwrapSource,
+} from '#middleware/utils/nestingPrefix.js';
 import { CLAUSE_LIMIT_RULE, findClauseLimitRefusal } from '#searchClient/clauseLimit.js';
 import { isSetsDisabledError } from '#sets/SetsDisabledError.js';
 import { requestStateOf } from '#utils/context.js';
@@ -77,9 +85,14 @@ const compileQuery = (queryArguments) => {
 			throw cause;
 		}
 
-		// A deployment's own filter compiles on every read path, so one that fails only here is the caller's.
-		// A broken SQON rule is named, since its message never carries the filter's values; anything
-		// else stays unnamed, since its message may describe the compiler's internals.
+		// A root field the deployment's own filter names, which the catalogue does not list, is the server's fault. It
+		// is a plain Error with the cause kept for the log, answered as a server fault.
+		if (cause?.name === ROOT_FIELD_RESOLUTION_ERROR_NAME) {
+			throw new Error('The export filter could not be compiled because of a problem on the server.', { cause });
+		}
+
+		// Every other compile failure is the caller's. A broken SQON rule is named, since its message never carries the
+		// filter's values; anything else stays unnamed, since its message may describe the compiler's internals.
 		throw new InvalidExportRequestError(
 			isInvalidFilterError(cause)
 				? `The export filter could not be compiled: ${cause.message}`
@@ -130,11 +143,13 @@ const searchFailureFor = ({ catalogue, cause, serverSideFilterApplies }) => {
 // sort fields or filter values, so they never become the message. `query` is sent even if it compiled
 // empty, which the engine refuses, where leaving it out would match every document.
 const pageSearcher =
-	({ catalogue, esClient, index, query, serverSideFilterApplies, sort }) =>
+	({ catalogue, esClient, index, query, serverSideFilterApplies, source, sort }) =>
 	async ({ searchAfter, size, trackTotalHits }) => {
 		const { body } = await esClient
 			.search({
 				...(serverSideFilterApplies ? { allow_partial_search_results: false } : {}),
+				// Under a prefix, the page asks for the envelope and listed root fields only (see restrictedSourceOf).
+				...(source && { _source: source }),
 				body: {
 					query,
 					...(searchAfter ? { search_after: searchAfter } : {}),
@@ -159,7 +174,14 @@ const pageSearcher =
 
 // Pulled one page at a time as the stream is read, so a consumer that stops reading stops the
 // searches, and one that destroys the stream ends them after the page already requested.
-async function* exportChunks({ chunkSize, nestingPrefix, rowLimit, searchPage }) {
+async function* exportChunks({
+	aliasedRootFieldNames,
+	chunkSize,
+	nestingPrefix,
+	rowLimit,
+	searchPage,
+	unlistedRootFieldNames,
+}) {
 	const firstSize = Math.min(chunkSize, rowLimit);
 	const firstPage = await searchPage({ size: firstSize, trackTotalHits: true });
 	const matchingTotal = firstPage.total;
@@ -172,7 +194,15 @@ async function* exportChunks({ chunkSize, nestingPrefix, rowLimit, searchPage })
 	let size = firstSize;
 
 	while (hits.length > 0) {
-		yield { hits: hits.map((hit) => unwrapSource(hit?._source, nestingPrefix)), matchingTotal, total, truncated };
+		// A root field's `_name` is added to an exported row only when a requested column reads it.
+		yield {
+			hits: hits.map((hit) =>
+				unwrapSource(hit?._source, nestingPrefix, aliasedRootFieldNames, unlistedRootFieldNames),
+			),
+			matchingTotal,
+			total,
+			truncated,
+		};
 
 		delivered += hits.length;
 		const hasMore = hits.length >= size && delivered < rowLimit;
@@ -210,9 +240,20 @@ async function* exportChunks({ chunkSize, nestingPrefix, rowLimit, searchPage })
  * @throws {AccessControlError} when no filter can be resolved or a callback cannot be evaluated.
  * @throws {SetsDisabledError} when the filter looks up a saved set while saved sets are not enabled.
  * @throws {InvalidExportRequestError} when `chunkSize` is not a positive integer, `sort` is not an array
- *   of such entries, or the filter cannot be compiled.
+ *   of such entries, the client's filter or sort names an unlisted root field, or the filter cannot be compiled
+ *   for a reason of the caller's own, such as a malformed filter.
+ * @throws {Error} when the deployment's own server-side filter names a root field the catalogue does not list. The
+ *   error's cause carries the rule; its message is the server's fixed text.
  */
-export default async ({ chunkSize, ctx: givenContext = {}, getServerSideFilter, maxRows = null, sort = [], sqon }) => {
+export default async ({
+	chunkSize,
+	columns = [],
+	ctx: givenContext = {},
+	getServerSideFilter,
+	maxRows = null,
+	sort = [],
+	sqon,
+}) => {
 	const ctx = requestStateOf(givenContext);
 	const serverSideFilter = resolveServerSideFilter({ context: ctx, getServerSideFilter });
 	const { configs, esClient } = ctx;
@@ -229,6 +270,15 @@ export default async ({ chunkSize, ctx: givenContext = {}, getServerSideFilter, 
 			: requirePageSize(chunkSize);
 	const exportSort = requireSort(sort);
 	const nestingPrefix = configs.config?.[configOptionalProperties.NESTING_PREFIX];
+	// Undefined when the catalogue's root fields are unknown: resolution then fails closed rather than guessing a path.
+	const rootFieldNames = configs.config?.[NESTING_ROOT_FIELD_NAMES];
+	const unlistedRootFieldNames = configs.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES];
+	// A root field's `_name` is added to an exported row only when a requested column reads it, or a field under it
+	// (`_name.child`), so an export without such a column keeps each row as it was stored.
+	const columnNames = columns.flatMap((column) => [column?.accessor, column?.fieldName]);
+	const aliasedRootFieldNames = (rootFieldNames ?? []).filter((name) =>
+		columnNames.some((columnName) => columnName === `_${name}` || columnName?.startsWith(`_${name}.`)),
+	);
 
 	// From the mapping, like every other call site, rather than from `extendedFields`: nesting is an
 	// index-mapping fact, and `extendedFields` falls back to raw file config whenever extending the
@@ -249,6 +299,23 @@ export default async ({ chunkSize, ctx: givenContext = {}, getServerSideFilter, 
 	// Export is a read path like any other, so the access-control filter has to be composed here
 	// too. Without this the caller's SQON reaches Elasticsearch alone and the export returns every
 	// document the query matches, whatever the deployment's filter says.
+	// The export's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+	try {
+		assertListedRootFields({
+			fieldNames: exportSort.map(({ fieldName }) => fieldName),
+			nestingPrefix,
+			sqon,
+			unlistedRootFieldNames,
+		});
+	} catch (cause) {
+		// The client's own mistake answers 400, as every other export refusal does.
+		if (isInvalidFilterError(cause)) {
+			throw new InvalidExportRequestError(cause.message, { cause });
+		}
+
+		throw cause;
+	}
+
 	const query = compileQuery({
 		enableSets: configs.enableSets ?? false,
 		filters: compileFilter({
@@ -259,13 +326,17 @@ export default async ({ chunkSize, ctx: givenContext = {}, getServerSideFilter, 
 		legacyDateFieldNames: configs.legacyDateFieldNames,
 		nestedFieldNames: configs.nested_fieldNames,
 		nestingPrefix,
+		rootFieldNames,
+		unlistedRootFieldNames,
 		// A context the router built carries the catalogue's own sets index; one built elsewhere gets the
 		// index a catalogue with no sets configuration uses.
 		setsIndex: configs.setsIndex ?? fallbackConfigs.sets.index,
 	});
 
 	const esSort = exportSort
-		.map(({ fieldName, order }) => ({ [applyNestingPrefix(fieldName, nestingPrefix)]: order }))
+		.map(({ fieldName, order }) => ({
+			[applyNestingPrefix(fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames)]: order,
+		}))
 		.concat({ _id: 'asc' });
 
 	const searchPage = pageSearcher({
@@ -274,14 +345,17 @@ export default async ({ chunkSize, ctx: givenContext = {}, getServerSideFilter, 
 		index: configs.index,
 		query,
 		serverSideFilterApplies: !isIncludeEverythingFilter(serverSideFilter),
+		source: restrictedSourceOf(nestingPrefix, rootFieldNames),
 		sort: esSort,
 	});
 
 	// A page failing once the consumer has destroyed the stream reaches no reader, so it is logged here.
 	const chunks = Readable.from(
 		exportChunks({
+			aliasedRootFieldNames,
 			chunkSize: pageSize,
 			nestingPrefix,
+			unlistedRootFieldNames,
 			rowLimit: rowLimitFor({ downloads: configs.config[configRootProperties.DOWNLOADS], maxRows }),
 			searchPage: (pageArguments) =>
 				searchPage(pageArguments).catch((error) => {

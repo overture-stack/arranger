@@ -5,6 +5,11 @@ import getFields from 'graphql-fields';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import { buildAggregations, buildQuery, flattenAggregations } from '#middleware/index.js';
+import {
+	assertListedRootFields,
+	NESTING_ROOT_FIELD_NAMES,
+	NESTING_UNLISTED_ROOT_FIELD_NAMES,
+} from '#middleware/utils/nestingPrefix.js';
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext, Resolver, Root } from '#types.js';
 
@@ -83,10 +88,15 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 		const legacyDateFieldNames = type.legacyDateFieldNames;
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
+		const rootFieldNames = type.config?.[NESTING_ROOT_FIELD_NAMES];
+		const unlistedRootFieldNames = type.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES];
 
 		const { esClient } = context;
 
 		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
+
+		// The client's own filter is checked before it is merged or resolved (see assertListedRootFields).
+		assertListedRootFields({ nestingPrefix, sqon: filters, unlistedRootFieldNames });
 
 		const query = buildQuery({
 			caller: 'resolveAggregations',
@@ -94,6 +104,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: compileFilter({
 				clientSideFilter: filters,
 				disableClientFilters: context.disableClientFilters,
@@ -114,6 +126,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: applicableClientFilter({
 				clientSideFilter: filters,
 				disableClientFilters: context.disableClientFilters,
@@ -127,6 +141,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: serverSideFilter,
 			setsIndex: type.setsIndex,
 		});
@@ -148,6 +164,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			// Recovering the ES path from a flattened aggregation name takes the registry, not a
 			// string transform.
 			rawPathsByGraphqlFlatName: type.graphqlNameRegistry?.rawPathsByGraphqlFlatName,
@@ -175,6 +193,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			aggregations: response?.body?.aggregations,
 			includeMissing: include_missing,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 		});
 
 		return aggregations;

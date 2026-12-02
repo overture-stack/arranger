@@ -19,10 +19,10 @@ import fallbackConfigs, { validateConfigs } from '#config/index.js';
 import refuseDisabledDownloads from '#download/disableDownloads.js';
 import downloadRoutes from '#download/index.js';
 import getGraphQLRoutes, { FALLBACK_LABEL, isFallbackLabel, logSeparator } from '#graphqlRoutes.js';
-import { getIndexMapping } from '#searchClient/index.js';
 import { buildCatalogueIntrospectionBody } from '#introspection/buildCatalogueIntrospection.js';
 import resolveCatalogueFields from '#mapping/resolveCatalogueFields.js';
-import buildSearchClient, { type SearchClient } from '#searchClient/index.js';
+import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
+import buildSearchClient, { getIndexMappingWithRootFields, type SearchClient } from '#searchClient/index.js';
 import type { ArrangerBaseContext } from '#types.js';
 import { addArrangerLocals, keepRequestContextView } from '#utils/context.js';
 import { MIGRATION_GUIDE_URL } from '#utils/migrationGuide.js';
@@ -126,7 +126,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			catalogue: label,
 		});
 
-		const { enableAdmin, enableDebug, esHost, esPass, esUser, searchEngine, ...configs } = validateConfigs(
+		const { enableAdmin, enableDebug, esHost, esPass, esUser, searchEngine, ...validatedConfigs } = validateConfigs(
 			aggregatedConfigs,
 			customEsClient,
 		);
@@ -143,12 +143,22 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 				username: esUser,
 			}));
 
-		const mappingFromIndex = await getIndexMapping({
+		const { mapping: mappingFromIndex, rootFieldNames, unlistedRootFieldNames } = await getIndexMappingWithRootFields({
+			catalogue: label,
 			enableDebug,
-			nestingPrefix: configs[configOptionalProperties.NESTING_PREFIX],
+			nestingPrefix: validatedConfigs[configOptionalProperties.NESTING_PREFIX],
+			rootFields: validatedConfigs[configOptionalProperties.ROOT_FIELDS],
 			searchClient: esClient,
-			esIndex: configs[configRootProperties.ES_INDEX],
+			esIndex: validatedConfigs[configRootProperties.ES_INDEX],
 		});
+
+		// The root fields travel with the config to every resolver and export, so each prefixed or root-field name
+		// resolves to its engine path (see NESTING_ROOT_FIELD_NAMES in middleware/utils/nestingPrefix.ts).
+		const configs = {
+			...validatedConfigs,
+			[NESTING_ROOT_FIELD_NAMES]: rootFieldNames,
+			[NESTING_UNLISTED_ROOT_FIELD_NAMES]: unlistedRootFieldNames,
+		};
 
 		const resolvedFields = resolveCatalogueFields(
 			mappingFromIndex,

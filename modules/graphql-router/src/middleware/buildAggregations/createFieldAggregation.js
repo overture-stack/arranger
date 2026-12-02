@@ -3,6 +3,12 @@ import { get, isEmpty } from 'lodash-es';
 import { opSwitch } from '#middleware/buildQuery/index.js';
 import normalizeFilters from '#middleware/buildQuery/normalizeFilters.js';
 import { STATS, HISTOGRAM, BUCKETS, BUCKET_COUNT, CARDINALITY, TOPHITS, RANGE } from '#middleware/constants.js';
+import {
+	applyNestingPrefix,
+	applyNestingPrefixToSqon,
+	assertListedRootFields,
+	restrictedSourceOf,
+} from '#middleware/utils/nestingPrefix.js';
 
 const MAX_AGGREGATION_SIZE = 300000;
 const HISTOGRAM_INTERVAL_DEFAULT = 1000;
@@ -40,6 +46,9 @@ const createTermAggregation = ({
 	graphqlField,
 	isNested,
 	legacyDateFieldNames,
+	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	setsIndex,
 	termFilters,
 }) => {
@@ -50,16 +59,28 @@ const createTermAggregation = ({
 	const source = topHits?.__arguments?.[0]?._source || null;
 	const size = topHits?.__arguments?.[1]?.size || 1;
 
+	// The client's own top_hits _source list is checked before it is resolved (see assertListedRootFields).
+	assertListedRootFields({ fieldNames: source?.value ?? [], nestingPrefix, unlistedRootFieldNames });
+
 	let innerAggs = {};
 	if (isNested) {
 		innerAggs = { ...innerAggs, rn: { reverse_nested: {} } };
 	}
 	if (topHits) {
+		// Each entry is a field the hit returns, so it takes the same engine path the query gives its field. With none
+		// named, a top_hits would return the whole document, so under a prefix it returns the envelope and listed roots.
+		const namedSource = (source?.value || []).map((path) =>
+			applyNestingPrefix(path, nestingPrefix, rootFieldNames, unlistedRootFieldNames),
+		);
+
 		innerAggs = {
 			...innerAggs,
 			[`${fieldName}.hits`]: {
 				top_hits: {
-					_source: source?.value || [],
+					_source:
+						namedSource.length > 0
+							? namedSource
+							: (restrictedSourceOf(nestingPrefix, rootFieldNames) ?? []),
 					size: size?.value,
 				},
 			},
@@ -67,7 +88,12 @@ const createTermAggregation = ({
 	}
 
 	if (termFilter) {
-		const terms = termFilter.__arguments?.[0]?.filter?.value || [];
+		// The term filter is a client's filter, so it is checked as one, then prefixed like every other filter.
+		const rawTerms = termFilter.__arguments?.[0]?.filter?.value || [];
+		assertListedRootFields({ sqon: rawTerms, nestingPrefix, unlistedRootFieldNames });
+		const terms = rawTerms.op
+			? applyNestingPrefixToSqon(rawTerms, nestingPrefix, rootFieldNames, unlistedRootFieldNames)
+			: rawTerms;
 
 		const aggsFilters = terms?.content?.map((sqonFilter) =>
 			opSwitch({
@@ -152,6 +178,9 @@ export default ({
 	graphqlField = {},
 	isNested = false,
 	legacyDateFieldNames = [],
+	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	setsIndex,
 	termFilters = [],
 }) => {
@@ -170,6 +199,9 @@ export default ({
 					graphqlField,
 					isNested,
 					legacyDateFieldNames,
+					nestingPrefix,
+					rootFieldNames,
+					unlistedRootFieldNames,
 					setsIndex,
 					termFilters,
 				}),

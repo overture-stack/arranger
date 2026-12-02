@@ -25,6 +25,11 @@
 	// docs/reference/01-arranger-configs.md for full detail, including caveats.
 	"nestingPrefix": "data",
 
+	// Required with nestingPrefix, and refused without it. The top-level fields beside the envelope to expose as
+	// "_name", by raw name without the underscore. A top-level field not listed here is never exposed or queryable.
+	// [] exposes none. See docs/reference/01-arranger-configs.md.
+	"rootFields": [],
+
 	///////////// Feature flags /////////////
 
 	"disableDownloads": false,

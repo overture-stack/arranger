@@ -11,6 +11,7 @@ import {
 import { GraphQLJSON } from 'graphql-type-json';
 
 import getDefaultServerSideFilter from '#accessControl/getDefaultServerSideFilter.js';
+import { NESTING_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import { restrictingFilter } from '#accessControl/serverSideFilters.fixture.js';
 
 import { isSetsDisabledError } from '#sets/SetsDisabledError.js';
@@ -144,6 +145,7 @@ const buildConfigs = ({
 	maxRows = 100,
 	nestedFieldNames = [],
 	nestingPrefix,
+	rootFieldNames,
 	extendedFields = [],
 	setsIndex,
 } = {}) => ({
@@ -160,6 +162,7 @@ const buildConfigs = ({
 			...(configuredChunkSize !== undefined && { [downloadProperties.STREAM_BUFFER_SIZE]: configuredChunkSize }),
 		},
 		...(nestingPrefix ? { [configOptionalProperties.NESTING_PREFIX]: nestingPrefix } : {}),
+		...(rootFieldNames && { [NESTING_ROOT_FIELD_NAMES]: rootFieldNames }),
 	},
 });
 
@@ -1285,5 +1288,162 @@ suite('getAllData', () => {
 			assert.deepEqual(searchCalls[0].body.sort, [{ bmi: 'asc' }, { _id: 'asc' }]);
 			assert.deepEqual(chunks, [{ hits: [{ bmi: 24.5 }], matchingTotal: 1, total: 1, truncated: false }]);
 		});
+	});
+});
+
+suite('root fields in exports', () => {
+	/** One hit under the given source shape, answered by a fake engine that records every request. */
+	const engineFor = (source) => {
+		const searchCalls = [];
+		const esClient = {
+			search: async (params) => {
+				searchCalls.push(params);
+				return {
+					body: {
+						hits: {
+							hits: [{ _id: '1', _source: source, sort: ['1'] }],
+							total: { relation: 'eq', value: 1 },
+						},
+					},
+				};
+			},
+		};
+		return { esClient, searchCalls };
+	};
+
+	const SYSTEM_COLUMN = [{ accessor: '_systemId', fieldName: '_systemId' }];
+
+	test('fills a _systemId export column from the plain field under a prefix', async () => {
+		// Given a prefixed catalogue whose root field systemId sits beside the envelope
+		const { esClient } = engineFor({ data: { bmi: 24.5 }, systemId: 'SYS1' });
+
+		// When the export is streamed with the column requested
+		const stream = await getAllData({
+			columns: SYSTEM_COLUMN,
+			getServerSideFilter: getDefaultServerSideFilter,
+			ctx: {
+				configs: buildConfigs({ nestingPrefix: 'data', rootFieldNames: ['systemId'] }),
+				esClient,
+				schema: buildSchema(1),
+			},
+			sort: [],
+			sqon: null,
+		});
+		const chunks = await collectStream(stream);
+
+		// Then each exported row carries the column's value
+		assert.equal(chunks[0].hits[0]._systemId, 'SYS1');
+	});
+
+	test('fills an export column under a root object from the plain field under a prefix', async () => {
+		// Given a prefixed catalogue whose root object submission sits beside the envelope
+		const { esClient } = engineFor({ data: { bmi: 24.5 }, submission: { batch: 'B1' } });
+
+		// When the export is streamed with a column reading a field of that object
+		const stream = await getAllData({
+			columns: [{ accessor: '_submission.batch', fieldName: '_submission.batch' }],
+			getServerSideFilter: getDefaultServerSideFilter,
+			ctx: {
+				configs: buildConfigs({ nestingPrefix: 'data', rootFieldNames: ['submission'] }),
+				esClient,
+				schema: buildSchema(1),
+			},
+			sort: [],
+			sqon: null,
+		});
+		const chunks = await collectStream(stream);
+
+		// Then each exported row carries the object under its _name, so the column reads its value
+		assert.deepEqual(chunks[0].hits[0]._submission, { batch: 'B1' });
+	});
+
+	test('leaves an export row that no column reads with no alias, beside its envelope fields', async () => {
+		// Given a prefixed catalogue with a root field systemId, and an export that does not ask for its alias
+		const { esClient } = engineFor({ data: { bmi: 24.5 }, systemId: 'SYS1' });
+
+		// When the export is streamed with no columns
+		const stream = await getAllData({
+			getServerSideFilter: getDefaultServerSideFilter,
+			ctx: {
+				configs: buildConfigs({ nestingPrefix: 'data', rootFieldNames: ['systemId'] }),
+				esClient,
+				schema: buildSchema(1),
+			},
+			sort: [],
+			sqon: null,
+		});
+		const chunks = await collectStream(stream);
+
+		// Then the row holds the envelope's fields and the stored root field, with no alias added
+		assert.deepEqual(chunks[0].hits[0], { data: { bmi: 24.5 }, bmi: 24.5, systemId: 'SYS1' });
+	});
+
+	test('filters an export by a server-side filter naming _systemId, as the engine field', async () => {
+		// Given a server-side filter on the root field _systemId
+		const { esClient, searchCalls } = engineFor({ systemId: 'SYS1' });
+		const getServerSideFilter = () => ({ op: 'in', content: { fieldName: '_systemId', value: ['SYS1'] } });
+
+		// When the export is streamed
+		const stream = await getAllData({
+			getServerSideFilter,
+			ctx: {
+				configs: buildConfigs({ nestingPrefix: 'data', rootFieldNames: ['systemId'] }),
+				esClient,
+				schema: buildSchema(1),
+			},
+			sort: [],
+			sqon: null,
+		});
+		await collectStream(stream);
+
+		// Then the query filters on systemId, not data._systemId
+		const query = JSON.stringify(searchCalls[0].body.query);
+		assert.ok(query.includes('"systemId"'), query);
+		assert.equal(query.includes('_systemId'), false, query);
+	});
+
+	test('refuses, without searching, a server-side not-in on a root field when the root field names are missing', async () => {
+		// Given a prefixed catalogue with no root field names, and a server-side deny on _organization
+		const { esClient, searchCalls } = engineFor({ data: {} });
+		const getServerSideFilter = () => ({
+			op: 'and',
+			content: [{ op: 'not-in', content: { fieldName: '_organization', value: ['X'] } }],
+		});
+
+		// When the export is started
+		const outcome = await settleExport(() =>
+			getAllData({
+				getServerSideFilter,
+				ctx: { configs: buildConfigs({ nestingPrefix: 'data' }), esClient, schema: buildSchema(1) },
+				sort: [],
+				sqon: null,
+			}),
+		);
+
+		// Then it fails, the field named on its cause (the client gets the export's fixed text), and no search runs
+		assert.ok(outcome.error, 'expected the export to fail');
+		assert.match(String(outcome.error.cause?.message), /_organization/);
+		assert.equal(searchCalls.length, 0);
+	});
+
+	test('sorts an export on a root field by its plain engine field, under a prefix', async () => {
+		// Given a prefixed catalogue with the root field systemId
+		const { esClient, searchCalls } = engineFor({ data: {}, systemId: 'SYS1' });
+
+		// When the export is sorted on _systemId
+		const stream = await getAllData({
+			getServerSideFilter: getDefaultServerSideFilter,
+			ctx: {
+				configs: buildConfigs({ nestingPrefix: 'data', rootFieldNames: ['systemId'] }),
+				esClient,
+				schema: buildSchema(1),
+			},
+			sort: [{ fieldName: '_systemId', order: 'desc' }],
+			sqon: null,
+		});
+		await collectStream(stream);
+
+		// Then the engine sorts on systemId
+		assert.deepEqual(searchCalls[0].body.sort, [{ systemId: 'desc' }, { _id: 'asc' }]);
 	});
 });

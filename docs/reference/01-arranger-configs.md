@@ -50,18 +50,46 @@ For a data source whose real documents wrap all their content inside one top-lev
 {
   "documentType": "donor",
   "esIndex": "donor",
-  "nestingPrefix": "data"
+  "nestingPrefix": "data",
+  "rootFields": ["systemId"]
 }
 ```
 
+`nestingPrefix` and `rootFields` are set together or not at all. A catalogue setting one without the other fails to load, reported through `GET /introspection` with error code `root_fields_invalid`.
+
 With `nestingPrefix` set, `extended.json`/`facets.json`/`table.json` keep referencing clean, unprefixed field names (`age_at_menarche`, not `data.age_at_menarche`) exactly as they would for a catalogue with no envelope at all; Arranger re-applies the prefix internally against the real Elasticsearch paths for every query, aggregation, sort, and read. A dotted path (e.g. `"envelope.payload"`) walks down through that many nested levels, for a data source with a deeper envelope shape.
+
+**Root fields.** A top-level field beside the envelope, such as `systemId`, `organization` or `entityName` beside `data`, is exposed under its name with an underscore in front only when `rootFields` lists it, by its raw name without the underscore: `"rootFields": ["systemId"]` exposes `_systemId`. A listed root field is usable wherever a field name is accepted: in the schema, in the `extended`, `facets` and `table` configs, and in filters, sorts, aggregations, sets and exports. A root field that is an object exposes its children as `_systemId.name`. The plain root name is not exposed. Fields inside the envelope keep their names, and `_id` remains the engine's own id. `"rootFields": []` is valid and exposes none. With `"nestingPrefix": "data"` and `"rootFields": ["systemId"]`:
+
+| Name in a config or query | Engine path | Outcome |
+| ------------------------- | ----------- | ------- |
+| `age_at_menarche`         | `data.age_at_menarche` | the envelope field |
+| `_systemId`               | `systemId` | the listed root field |
+| `_systemId.name`          | `systemId.name` | a child of the listed root field |
+| `_organization`, not listed | none | refused, see below |
+| `_id`                     | `_id` | the engine's own id |
+| `_version`, not a root field | `data._version` | the envelope path, as before |
+
+A hit's node carries each listed root field as its underscored name, beside the envelope's fields. An unlisted root field is absent from the schema and is never fetched: every search under a prefix asks the engine for the envelope and the listed root fields only, and every response drops the top-level key of an unlisted root field.
+
+**An unlisted root field is refused.** A client's filter, sort, `top_hits` `_source`, `filter_by_term` or saved-set `path` naming one, such as `_organization` above, gets `BAD_USER_INPUT` naming the field and the rule, or a `400` from `/download`. A hits query selecting one fails GraphQL validation, since the field is not in the schema. A raw name such as `organization` is read as the envelope path `data.organization`, as every raw name is. A server-side filter from `getServerSideFilter` naming an unlisted root field fails closed with the server's fixed error text and a `500`: the mistake is the deployment's, so the client sees no detail.
+
+**The catalogue refuses an invalid `rootFields` list.** It fails to load, reported through `GET /introspection` with error code `root_fields_invalid`, when:
+
+- `nestingPrefix` and `rootFields` are not both set, or `rootFields` is not an array of field names;
+- a listed name is not a top-level field beside the envelope, is the envelope key itself, or is listed twice.
+
+**The catalogue refuses a root field whose exposed name is unsafe.** It fails to load, reported through `GET /introspection` with error code `root_field_name_conflict`, when:
+
+- a listed root field starts with `_` (GraphQL reserves `__`), starts with a digit, or would expose the engine's own metadata names (such as `id`, which would expose `_id`);
+- any top-level field beside the envelope, listed or not, would expose a name that an envelope field already has. So an envelope field `_organization` beside a top-level `organization` is refused even when `organization` is not listed.
 
 **Before setting this, confirm the real index mapping actually nests fields under this path.** A configured `nestingPrefix` that doesn't match the real mapping fails the catalogue at startup (reported via `GET /introspection` with error code `nesting_prefix_not_found`, the same partial-availability mechanism used for other mapping problems) rather than silently falling back to the unwrapped mapping.
 
 **Two things worth knowing before enabling it:**
 
-- **Bandwidth**: because a per-field `_source` request can't safely be narrowed to only the fields selected by a specific query without risking a mismatch against a sanitized GraphQL name, Arranger requests the entire envelope from Elasticsearch for every hit when `nestingPrefix` is set, not just the selected fields. This is more data transferred per request than a catalogue with no envelope, though nothing outside the envelope is ever fetched.
-- **Field-level access control**: if a future release adds field-level authorization (restricting which fields a given user can see), it will need to account for this catalogue's fetch-everything behaviour specifically. Fetching a field's value and filtering it out of the response afterward is not equivalent to never having fetched it.
+- **Bandwidth**: because a per-field `_source` request can't safely be narrowed to only the fields selected by a specific query without risking a mismatch against a sanitized GraphQL name, Arranger requests the entire envelope, and each listed root field, from Elasticsearch for every hit when `nestingPrefix` is set, not just the selected fields. This is more data transferred per request than a catalogue with no envelope.
+- **Field-level access control**: if a future release adds field-level authorization (restricting which fields a given user can see), it will need to account for this catalogue's fetch-everything behaviour specifically. Fetching a field's value and filtering it out of the response afterward is not equivalent to never having fetched it. This covers listed root fields too; an unlisted one is never fetched.
 - **Environment-variable configuration cannot set this today.** `nestingPrefix` is only readable from a catalogue's `base.json` file; there is currently no corresponding environment variable.
 
 ## extended.json

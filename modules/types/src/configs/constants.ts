@@ -44,6 +44,7 @@ export const configOptionalProperties = {
 	GRAPHQL_MAX_ALIASES: 'maxAliases',
 	GRAPHQL_MAX_DEPTH: 'maxDepth',
 	NESTING_PREFIX: 'nestingPrefix',
+	ROOT_FIELDS: 'rootFields',
 	SEARCH_ENGINE: 'searchEngine',
 	SETS: 'sets',
 	...configFeatureFlagProperties,

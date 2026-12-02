@@ -401,6 +401,8 @@ export const opSwitch = ({ enableSets, filter, legacyDateFieldNames = [], nested
  * @param {boolean} [args.enableSets] Whether saved sets are enabled. Absent means they are not, so a `set_id:` value is refused before any lookup.
  * @param {string[]} [args.nestedFieldNames] Paths mapped as `nested`, so their clauses are wrapped.
  * @param {string} [args.nestingPrefix] Prefix applied to field names before compilation.
+ * @param {string[]} [args.rootFieldNames] Names exposed as `_name` beside the envelope, resolved without the prefix.
+ * @param {string[]} [args.unlistedRootFieldNames] Top-level names beside the envelope that are not exposed; resolving one throws.
  * @param {string} [args.setsIndex] The catalogue's own sets index, where a `set_id:` value is looked up.
  * @param {object} [args.filters] The SQON to compile. Absent or empty compiles to `{}`, which
  *   matches every document, so callers on an access-control path must guarantee a filter separately.
@@ -414,16 +416,27 @@ export default function ({
 	legacyDateFieldNames = [],
 	nestedFieldNames = [],
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	setsIndex,
 }) {
 	if (Object.keys(rawFilters || {}).length === 0) return {};
 
 	return opSwitch({
 		enableSets,
-		filter: normalizeFilters(applyNestingPrefixToSqon(rawFilters, nestingPrefix)),
+		filter: normalizeFilters(
+			applyNestingPrefixToSqon(rawFilters, nestingPrefix, rootFieldNames, unlistedRootFieldNames),
+		),
 		legacyDateFieldNames:
-			applyNestingPrefixToFieldNames(legacyDateFieldNames, nestingPrefix) ?? legacyDateFieldNames,
-		nestedFieldNames: applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix) ?? nestedFieldNames,
+			applyNestingPrefixToFieldNames(
+				legacyDateFieldNames,
+				nestingPrefix,
+				rootFieldNames,
+				unlistedRootFieldNames,
+			) ?? legacyDateFieldNames,
+		nestedFieldNames:
+			applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
+			nestedFieldNames,
 		setsIndex,
 	});
 }

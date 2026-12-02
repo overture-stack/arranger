@@ -58,3 +58,31 @@ A catalogue's real ES/OS documents can wrap all their content under one top-leve
 Verified with unit tests at every layer, not just the shared utility: `nestingPrefix.test.ts` for the pure helpers; targeted cases added to `buildQuery.test.js`, `buildAggregations.test.js`, `injectNestedFiltersToAggs.test.js`, and `flattenAggregations.test.js` for the query/aggregation pipelines; `fetchMapping.test.ts` and `classifyCatalogueFailureReason.test.ts` for the mapping-ingestion and catalogue-failure behaviour; and full GraphQL-execution tests (`resolveHits.integration.test.js`, `resolveAggregations.test.ts`, `resolveSets.test.js`) for the resolver-level integration (sort-building, `_source` requests, `unwrapHits`/`unwrapSource`), the layer most likely to hide a real bug since it's where several independently-correct pieces are wired together. That integration-level testing pass caught one: `resolveSets.js`'s default sort (`_id`, an ES meta field, not part of the document's own data) was being incorrectly prefixed too, fixed to special-case it. The duplicated "is this field nested" prefix-matching logic each pipeline already had did not need consolidating to implement this: every one of those call sites was already correctly parametrized by whatever `nestedFieldNames` it was given, so feeding each a prefixed list was sufficient without touching the duplicated logic itself.
 
 ---
+
+## Root fields and the `_name` marker
+
+A submission system's records hold the content under the envelope and some metadata beside it, such as `systemId`, `organization` and `entityName`. Before root fields, those were unreachable: `unwrapMapping` built the schema from the envelope alone, and every name a query named got the prefix put in front.
+
+The design exposes each listed root field under `_name`. Which fields are listed is set by `rootFields`, an allow-list required alongside `nestingPrefix`: a top-level field the list does not name is never exposed, fetched or queryable. The `_` marker keeps a root field apart from an envelope field of the same base name: an envelope field `_systemId` beside a root field `systemId` is refused at startup, rather than one silently shadowing the other. The marker also keeps every root field name distinct from the plain envelope names that existing configs already reference, so no existing config changes meaning.
+
+### Resolution
+
+| Name a query or config gives | Engine path |
+| ---------------------------- | ----------- |
+| `_id` | `_id`, unchanged |
+| `_name`, `name` a listed root field | `name` |
+| `_name.rest`, `name` a listed root field | `name.rest` |
+| `_name`, `name` a top-level field the list does not name | refused: a client's input is refused with `InvalidFilterError` before it is merged (`assertListedRootFields`), which an export answers as a 400; anything else throws an `Error` named `RootFieldResolutionError` (`ROOT_FIELD_RESOLUTION_ERROR_NAME`), which an export answers as a server fault (500), so the request fails closed |
+| anything else, including `_x` where `x` is not a root field | the prefix, then the name, as before |
+
+An unlisted name is never prefixed into the envelope. `data._organization` would be a path that does not exist, and a query on it would match nothing without saying so.
+
+Without a `nestingPrefix` there are no root fields, so no name starts with an underscore by this rule, and a catalogue with no prefix resolves exactly as it did before root fields.
+
+### Where the names travel
+
+`resolveRootFields` (in `searchClient/fetchMapping.ts`) computes the root field names once, at startup, and exposes them through `getIndexMappingWithRootFields`. The router writes the listed names into the catalogue's config under `NESTING_ROOT_FIELD_NAMES`, and the unlisted top-level names under `NESTING_UNLISTED_ROOT_FIELD_NAMES`, both keys that are not configuration properties, so the resolvers and the export read them from the same place `nestingPrefix` already comes from. Each function that resolves a name takes the list as an optional argument beside the prefix, so a call without it resolves exactly as before.
+
+### What the `_source` request now holds
+
+A prefixed catalogue requests the envelope and each listed root field, and every search under a prefix sends that list as its `_source`, including saved-set reads, export pages and `top_hits` with no `_source` named. The unwrapped source then drops the top-level key of each unlisted root field, so no response, export row or set id carries its value. The node carries each listed root field as its `_name`. An export adds a root field's `_name` to its rows only when a requested column reads it. A row no column reads is exported as stored.

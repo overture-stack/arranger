@@ -5,6 +5,7 @@ import {
 	catalogueErrorCodes,
 	classifyCatalogueFailureReason,
 	NESTING_PREFIX_NOT_FOUND_ERROR_NAME,
+	ROOT_FIELD_NAME_CONFLICT_ERROR_NAME,
 	SCHEMA_BUILD_ERROR_NAME,
 } from './classifyCatalogueFailureReason.js';
 
@@ -99,6 +100,21 @@ suite('classifyCatalogueFailureReason', () => {
 		assert.equal(result.message, nestingPrefixError.message);
 	});
 
+	test('classifies an error marked as a root-field conflict as root_field_name_conflict, surfacing its own specific message', () => {
+		// Given a refusal naming a root field that would expose a reserved name
+		const conflictError = Object.assign(new Error('Root field "_systemId" would expose a name reserved by GraphQL.'), {
+			name: ROOT_FIELD_NAME_CONFLICT_ERROR_NAME,
+		});
+		const outer = new Error('Failed to initialize Arranger server', { cause: conflictError });
+
+		// When the failure is classified
+		const result = classifyCatalogueFailureReason(outer);
+
+		// Then it is reported with the rule's own message
+		assert.equal(result.code, catalogueErrorCodes.ROOT_FIELD_NAME_CONFLICT);
+		assert.equal(result.message, conflictError.message);
+	});
+
 	test('classifies an error with no identifiable cause as unknown_error', () => {
 		const result = classifyCatalogueFailureReason(new Error('Something else went wrong entirely'));
 
@@ -113,5 +129,19 @@ suite('classifyCatalogueFailureReason', () => {
 		const result = classifyCatalogueFailureReason(searchClientError);
 
 		assert.ok(!result.message.includes('10.0.4.221'));
+	});
+});
+
+suite('classifyCatalogueFailureReason root fields pairing', () => {
+	test('Given a root fields mismatch error, When classified, Then it returns the root_fields_invalid code with the rule in its message', () => {
+		const error = Object.assign(
+			new Error('Catalogue donor sets nestingPrefix without rootFields. nestingPrefix and rootFields must be set together.'),
+			{ name: 'RootFieldsInvalidError' },
+		);
+
+		const result = classifyCatalogueFailureReason(error);
+
+		assert.equal(result.code, 'root_fields_invalid');
+		assert.match(result.message, /set together/);
 	});
 });

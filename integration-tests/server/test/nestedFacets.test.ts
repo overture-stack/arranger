@@ -164,7 +164,7 @@ for (const layout of LAYOUTS) {
 					configs: {
 						documentType: DOCUMENT_TYPE,
 						esIndex: layout.esIndex,
-						...(layout.nestingPrefix && { nestingPrefix: layout.nestingPrefix }),
+						...(layout.nestingPrefix && { nestingPrefix: layout.nestingPrefix, rootFields: [] }),
 					},
 					esClient,
 				});
@@ -232,7 +232,7 @@ for (const layout of LAYOUTS) {
 						disableFilters: true,
 						documentType: DOCUMENT_TYPE,
 						esIndex,
-						...(layout.nestingPrefix && { nestingPrefix: layout.nestingPrefix }),
+						...(layout.nestingPrefix && { nestingPrefix: layout.nestingPrefix, rootFields: [] }),
 					},
 					esClient,
 				});

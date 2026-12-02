@@ -1599,6 +1599,15 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Fix:** See [#1107](https://github.com/overture-stack/arranger/issues/1107).
 **Standalone:** yes
 
+### The Usher adapter's index probe must resolve root fields once `feat/usher-adapter` merges
+
+**File:** `modules/graphql-router/src/indexProbe.ts` (`createIndexProbe`) and `modules/graphql-router/src/router.ts` (`onIndexMapping`), as they stand on `feat/usher-adapter`
+**Severity:** medium: fails closed, but refuses startup
+**Kind:** merge integration
+**Issue:** `createIndexProbe` compiles each access condition with the catalogue's `nestingPrefix` and no root field names. Under a prefix, a condition naming a root field such as `_organization` reaches `applyNestingPrefix` with the root names unknown, which throws, so the startup check refuses the catalogue.
+**Fix:** When `feat/usher-adapter` merges onto a `main` carrying root fields, pass the router's root field names into `createIndexProbe`, and add an adapter test of a condition on a root field under a prefix.
+**Standalone:** no; lands with the `feat/usher-adapter` merge.
+
 ## modules/charts
 
 ### `esToAggTypeMap` duplicated from `modules/types`: the divergence risk has already materialized as a real bug

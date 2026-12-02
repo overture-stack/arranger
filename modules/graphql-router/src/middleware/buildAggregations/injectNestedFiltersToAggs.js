@@ -17,6 +17,8 @@ const injectNestedFiltersToAggs = ({
 	legacyDateFieldNames,
 	nestedSqonFilters,
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	setsIndex,
 }) =>
 	Object.entries(aggs).reduce((acc, [aggName, aggContent]) => {
@@ -30,6 +32,8 @@ const injectNestedFiltersToAggs = ({
 					legacyDateFieldNames,
 					nestedSqonFilters,
 					nestingPrefix,
+					rootFieldNames,
+					unlistedRootFieldNames,
 					setsIndex,
 				}),
 			};
@@ -39,7 +43,12 @@ const injectNestedFiltersToAggs = ({
 			// aggName's own field name is clean (Phase-1-shaped); nestedSqonFilters' entries carry the
 			// real, nestingPrefix-qualified ES path (see middleware/buildAggregations/index.js), so it
 			// needs the same prefix applied before the two can be compared.
-			const esFieldName = applyNestingPrefix(aggName.split(':')[0], nestingPrefix);
+			const esFieldName = applyNestingPrefix(
+				aggName.split(':')[0],
+				nestingPrefix,
+				rootFieldNames,
+				unlistedRootFieldNames,
+			);
 
 			acc[aggName] = {
 				...aggContent,
@@ -71,6 +80,8 @@ const injectNestedFiltersToAggs = ({
 							legacyDateFieldNames,
 							nestedSqonFilters,
 							nestingPrefix,
+							rootFieldNames,
+							unlistedRootFieldNames,
 							setsIndex,
 						}),
 					},

@@ -272,9 +272,17 @@ export {
 	type CatalogueErrorDetail,
 	classifyCatalogueFailureReason,
 	NESTING_PREFIX_NOT_FOUND_ERROR_NAME,
+	ROOT_FIELDS_INVALID_ERROR_NAME,
 	SCHEMA_BUILD_ERROR_NAME,
 } from './classifyCatalogueFailureReason.js';
-export { checkESAlias, fetchMapping, getESAliases, getIndexMapping } from './fetchMapping.js';
+export {
+	checkESAlias,
+	fetchMapping,
+	getESAliases,
+	getIndexMapping,
+	getIndexMappingWithRootFields,
+	resolveRootFields,
+} from './fetchMapping.js';
 export { wrapElasticSearchClient } from './createElasticSearchClient.js';
 export { wrapOpenSearchClient } from './createOpenSearchClient.js';
 export type { SearchClient, SupportedClientTypes } from './types.js';

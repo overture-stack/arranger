@@ -3,7 +3,13 @@ import { get } from 'lodash-es';
 import { HISTOGRAM, STATS, MISSING, CARDINALITY, RANGE } from './constants.js';
 import { unwrapSource } from './utils/nestingPrefix.js';
 
-function flattenAggregations({ aggregations, includeMissing = true, nestingPrefix }) {
+function flattenAggregations({
+	aggregations,
+	includeMissing = true,
+	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
+}) {
 	return Object.entries(aggregations).reduce((prunedAggs, [key, value]) => {
 		const [field, aggregationType = null] = key.split(':');
 
@@ -32,17 +38,18 @@ function flattenAggregations({ aggregations, includeMissing = true, nestingPrefi
 				[field]: {
 					bucket_count,
 					buckets: buckets
-						.map(({ rn, ...bucket }) => ({
+						// The raw top_hits response and term_filters are replaced by their cleaned forms below, so they are dropped.
+						.map(({ rn, [`${field}.hits`]: rawTopHits, term_filters: rawTermFilters, ...bucket }) => ({
 							...bucket,
 							doc_count: rn ? rn.doc_count : bucket.doc_count,
-							...(bucket[`${field}.hits`]
+							...(rawTopHits
 								? {
-										top_hits: unwrapSource(bucket[`${field}.hits`]?.hits?.hits[0]?._source, nestingPrefix) || {},
+										top_hits: unwrapSource(rawTopHits?.hits?.hits[0]?._source, nestingPrefix, rootFieldNames, unlistedRootFieldNames) || {},
 									}
 								: {}),
-							...(bucket['term_filters']
+							...(rawTermFilters
 								? {
-										filter_by_term: bucket['term_filters'],
+										filter_by_term: rawTermFilters,
 									}
 								: {}),
 						}))
@@ -52,7 +59,7 @@ function flattenAggregations({ aggregations, includeMissing = true, nestingPrefi
 		} else {
 			return {
 				...prunedAggs,
-				...flattenAggregations({ aggregations: value, includeMissing, nestingPrefix }),
+				...flattenAggregations({ aggregations: value, includeMissing, nestingPrefix, rootFieldNames, unlistedRootFieldNames }),
 			};
 		}
 	}, {});
