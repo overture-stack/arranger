@@ -66,6 +66,7 @@ const DownloadButton = ({
 		hasVisibleColumns,
 		isLoading,
 		missingProvider,
+		rowIdFieldName,
 		selectedRows,
 		sqon,
 		total,
@@ -83,7 +84,7 @@ const DownloadButton = ({
 					downloadUrl: themeDownloadUrl = urlJoin(apiUrl, 'download'),
 					label: themeDownloadButtonLabel = 'Download',
 					maxRows: themeMaxRows = 100,
-					exportSelectedRowsField = 'file_autocomplete',
+					exportSelectedRowsField: themeExportSelectedRowsField,
 					...themeDownloadButtonProps
 				} = emptyObj,
 				DropDown: { label: themeDropDownLabel, ...themeDropDownProps } = emptyObj,
@@ -100,6 +101,10 @@ const DownloadButton = ({
 	const theme = merge({}, themeDropDownProps, themeDownloadButtonProps, customThemeProps);
 
 	const { exporterDetails, hasMultipleExporters } = useExporters(exporters);
+
+	// Defaults to the table's row id field, the field the table keys its rows by, so a selected-rows export filters on
+	// the same field the selection was made on. A theme setting still wins; with neither, the field is file_autocomplete.
+	const exportSelectedRowsField = themeExportSelectedRowsField ?? rowIdFieldName ?? 'file_autocomplete';
 
 	const downloadSqon =
 		!disableRowSelection && hasSelectedRows

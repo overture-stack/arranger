@@ -35,6 +35,8 @@ This file covers high-level release notes for the Arranger project as a whole. W
 
 - **`MAX_RESULTS_WINDOW` is now enforced**: Previously present in the env schema but not applied; now caps query results at `10000` by default. Deployments that return more than 10,000 documents must set this explicitly (via env var or per-catalogue `table.json`).
 
+- **Selected-row downloads filter on the table's row id field**: `DownloadButton` in `@overture-stack/arranger-components` exported selected rows by filtering on `file_autocomplete` by default. It now filters on the table's `rowIdFieldName`, and a theme `exportSelectedRowsField` still wins. A table on the default `rowIdFieldName`, `id`, now exports nothing for a selection: set `rowIdFieldName` to a field unique to each record, or set `exportSelectedRowsField` to `file_autocomplete` to keep the old behaviour. See [Selected-row downloads filter on the row id field](docs/reference/08-Migration/v3.1.md#download-button-row-id).
+
 See [docs/reference/08-Migration/v3.1.md](docs/reference/08-Migration/v3.1.md) for upgrade instructions.
 
 ### Breaking changes since the 3.1 release candidates
