@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { after, afterEach, before, suite, test } from 'node:test';
+import { after, afterEach, before, suite, test, type TestContext } from 'node:test';
 import path from 'path';
 
 import {
@@ -23,6 +23,7 @@ import {
 	ACCESS_ENFORCEMENT_UNAVAILABLE_MESSAGE,
 } from '../../../modules/graphql-router/src/index.js';
 import { buildCatalogueRouter } from '../../../apps/search-server/src/arrangerRoutes.js';
+import { checkIndexProtection } from '../../../apps/search-server/src/protectedIndices.js';
 import { withNoAccess, withUsherFilters } from '../../../apps/search-server/src/usher.js';
 import { type CatalogueIndex, createUsherAccessControl } from '../../../modules/usher-adapter/src/index.js';
 import {
@@ -1856,3 +1857,66 @@ suite('an unconfigured catalogue: an auth.json, and no Usher settings', { concur
 		);
 	});
 });
+
+suite(
+	"checking at startup that an enforced catalogue's indices are protected, against the engine",
+	{ concurrency: false },
+	() => {
+		const esIndex = 'testing-usher-adapter-protection-check';
+		const setsIndex = `${esIndex}-sets`;
+		const absentSetsIndex = `${esIndex}-never-created`;
+
+		before(async () => {
+			await Promise.all([seed(esIndex, RECORDS), seed(setsIndex, [])]);
+			await dropIndices(esClient, absentSetsIndex);
+		});
+
+		after(async () => {
+			await dropIndices(esClient, esIndex, setsIndex);
+		});
+
+		/** Each line the check logged at warn or info, as its event, level and index. */
+		const warningsDuring = async (context: TestContext, catalogs: Record<string, unknown>) => {
+			const warn = context.mock.method(console, 'warn', () => undefined);
+			const info = context.mock.method(console, 'info', () => undefined);
+			await checkIndexProtection({
+				account: { kind: 'absent' },
+				catalogs: catalogs as never,
+				enforced: ['enforced'],
+				esClient,
+			});
+
+			return [...warn.mock.calls, ...info.mock.calls]
+				.map(({ arguments: [first] }) => String(first))
+				.filter((line) => line.startsWith('{'))
+				.map((line) => JSON.parse(line) as { event: string; index: string; level: string })
+				.filter(({ event }) => event.startsWith('access_enforcement.index_'))
+				.map(({ event, index, level }) => [event, level, index])
+				.sort();
+		};
+
+		test('warns of the index and the sets index, which this engine, run without security, lets ES_USER read', async (context) => {
+			assert.deepEqual(
+				await warningsDuring(context, {
+					enforced: { enableSets: true, esIndex, sets: { index: setsIndex } },
+				}),
+				[
+					['access_enforcement.index_unprotected', 'warn', esIndex],
+					['access_enforcement.index_unprotected', 'warn', setsIndex],
+				],
+			);
+		});
+
+		test('logs a sets index the engine answers does not exist at info, as unchecked, beside the readable index', async (context) => {
+			assert.deepEqual(
+				await warningsDuring(context, {
+					enforced: { enableSets: true, esIndex, sets: { index: absentSetsIndex } },
+				}),
+				[
+					['access_enforcement.index_protection_unchecked', 'info', absentSetsIndex],
+					['access_enforcement.index_unprotected', 'warn', esIndex],
+				],
+			);
+		});
+	},
+);

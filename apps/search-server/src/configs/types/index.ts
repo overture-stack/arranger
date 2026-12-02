@@ -16,6 +16,8 @@ import {
 } from '@overture-stack/arranger-types/configs';
 import type { BridgeCore, BridgeLogger } from '@overture-stack/usher-bridge--express';
 
+import type { ProtectedSearchAccount } from '#configs/fromEnv/protectedSearchAccount.js';
+
 import {
 	type serverNetworkConfigExtendedProperties,
 	type serverNetworkRemoteRequestCustomizationConfigProperties,
@@ -91,6 +93,8 @@ export type ExternalConfigs = Partial<
 		filters: GetServerSideFilterFn<any>;
 		/** Who made a request, for saved sets under the host's own `filters`: see the GraphQL router's `getRequester`. */
 		getRequester: GetRequesterFn<any>;
+		/** The search client an enforced catalogue's indices are read with, in place of `esClient`, where a host builds its own. */
+		protectedSearchClient: SearchClient;
 		searchEngine: SearchEngineType;
 		setsIndex: string;
 		[configRootProperties.NETWORK_AGGREGATION]: ExternalNetworkConfig;
@@ -105,6 +109,8 @@ export type AllServerConfigs = {
 	/** Where the catalogues were configured: a configs folder, or the environment alone when none was found. */
 	catalogueSource?: 'environment' | 'folder';
 	health: HealthConfigs;
+	/** The search engine account an enforced catalogue's indices are read with, where the environment sets one. */
+	protectedSearchAccount?: ProtectedSearchAccount;
 	/** Whether the environment sets any of Usher's settings, which make access possible for a catalogue with an `auth.json`. */
 	usherSettingsPresent: boolean;
 	/** Each catalogue's `auth.json`, for those holding one. */

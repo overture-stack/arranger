@@ -146,6 +146,26 @@ With saved sets enabled, it also needs these on the sets index, since a saved se
 
 The sets index's other privileges, to save sets, read them and look them up, are unchanged by access control.
 
+#### Protected indices
+
+An enforced catalogue's index and its saved-sets index can be kept behind the search engine's own permissions, so that only an account of their own reads them, and `ES_USER` cannot. Its saved-sets index holds record ids and filters from protected data, so it is protected with it.
+
+| Variable | Holds |
+| --- | --- |
+| `SEARCH_ENGINE_PROTECTED_USER` | The search engine account every enforced catalogue's index and saved-sets index are read with |
+| `SEARCH_ENGINE_PROTECTED_PASSWORD` | A secret: that account's password, handled as `ES_PASS` is and never logged |
+
+The two are set together or not at all: one without the other refuses startup, naming both and never a value. While they are unset, enforced catalogues are read with `ES_USER`. Unenforced and unconfigured catalogues are always read with `ES_USER`; an unconfigured catalogue whose index `ES_USER` cannot read fails to load, which changes nothing, since it serves nothing either way. A host building the server itself passes the account's client as `protectedSearchClient`, beside `esClient`.
+
+At startup, once Usher's checks pass, the server reads each enforced catalogue's index and saved-sets index once with `ES_USER`, and warns of each it can read, as `access_enforcement.index_unprotected`, naming the catalogue and the index: that index is not protected at the search engine, so whoever holds `ES_USER`'s credentials reads it whatever Usher grants. The warning is given for every enforced catalogue while `SEARCH_ENGINE_PROTECTED_USER` is unset, and says so. A read the engine refuses with `401` or `403` passes silently. An index that does not exist is logged at info as `access_enforcement.index_protection_unchecked`, with status `404`: of the two saved-sets indices a catalogue without its own `sets.index` may resolve to, the one it does not use always answers so. A read failing in any other way is warned of under the same event, naming the status, so a check that could not run never reads as passed. The check never refuses startup.
+
+The server refuses to start, under `access_enforcement.startup_refused`, when an enforced catalogue's saved-sets index may also be the saved-sets index of a catalogue that is not enforced: its own `sets.index`, or, with none configured, the shared index `ES_ARRANGER_SETS_INDEX` names, which every catalogue without its own may resolve to. That catalogue would read the index with `ES_USER`, so it could not be protected. Give each enforced catalogue a sets index of its own.
+
+The roles, as the search engine's own permissions grant them:
+
+- **`ES_USER`'s role** keeps what it holds on every unenforced catalogue's index and saved-sets index, and holds nothing on an enforced catalogue's. No wildcard pattern or alias in it may reach an enforced catalogue's index or its saved-sets index, since a pattern or an alias grants every index it resolves to.
+- **The protected account's role** holds, on each enforced catalogue's index and saved-sets index, the privileges listed above for an enforced catalogue.
+
 Raise `ACCESS_CONTROL_FILTER_CLAUSE_LIMIT` only together with the engine's `indices.query.bool.max_clause_count`, and never above it. The Bridge weighs a filter so the engine's limit binds no earlier than its own, so a filter too large is denied with the Bridge's reason, `filter-limit`, before the engine would fail the query. The Bridge can deny a filter the engine would have run.
 
 Once running:

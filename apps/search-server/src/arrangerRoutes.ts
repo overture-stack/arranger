@@ -92,32 +92,44 @@ const buildFailedCatalogueRouter = ({
 
 /**
  * Plans every catalogue's sets index before any router is built, so each router is given its resolution and the
- * catalogues that may share its index. Without a search client, nothing is planned and each router resolves its own.
+ * catalogues that may share its index. Catalogues read with different search clients are planned apart, each group with
+ * its own client, since a sets index is never shared across them. A catalogue with no search client is not planned, and
+ * its router resolves its own.
  * A catalogue whose data index did not load keeps saved sets off, so its router makes no sets check, create or
  * mapping update, even if the data index loads on its own read.
  */
 const planSets = async ({
 	catalogs,
 	enableDebug,
-	esClient,
+	getSearchClientByCatalogue,
 }: {
 	catalogs: CataloguesMap;
 	enableDebug: boolean;
-	esClient?: SearchClient;
+	getSearchClientByCatalogue: (catalogueId: string) => SearchClient | undefined;
 }): Promise<Record<string, PlannedSets & { loaded: boolean }>> => {
-	if (!esClient) {
-		return {};
-	}
+	const groups = Object.keys(catalogs).reduce((grouped, catalogueId) => {
+		const esClient = getSearchClientByCatalogue(catalogueId);
 
-	return planSetsIndexes({
-		catalogues: Object.entries(catalogs).map(([catalogueId, catalogueConfigs]) => {
-			const { getArtifactCreateFilter, getRequester, getServerSideFilter, ...configs } = catalogueConfigs;
+		return esClient ? new Map([...grouped, [esClient, [...(grouped.get(esClient) ?? []), catalogueId]]]) : grouped;
+	}, new Map<SearchClient, string[]>());
 
-			return { catalogueId, configs, owned: getRequester !== undefined };
-		}),
-		enableDebug,
-		esClient,
-	});
+	const plans = await Promise.all(
+		[...groups].map(([esClient, catalogueIds]) =>
+			planSetsIndexes({
+				catalogues: catalogueIds.map((catalogueId) => {
+					const { getArtifactCreateFilter, getRequester, getServerSideFilter, ...configs } = catalogs[
+						catalogueId
+					] as CataloguesMap[string];
+
+					return { catalogueId, configs, owned: getRequester !== undefined };
+				}),
+				enableDebug,
+				esClient,
+			}),
+		),
+	);
+
+	return Object.assign({}, ...plans);
 };
 
 export default async ({
@@ -125,12 +137,18 @@ export default async ({
 	catalogs,
 	enableDebug,
 	esClient,
+	getSearchClientByCatalogue = () => esClient,
 	onIndexMapping,
 }: {
 	buildCatalogueRouterFn?: typeof buildCatalogueRouter;
 	catalogs: CataloguesMap;
 	enableDebug: boolean;
 	esClient?: SearchClient;
+	/**
+	 * Gets the search client a catalogue is read with, `esClient` for every one by default. A catalogue given none builds
+	 * its own from its configuration.
+	 */
+	getSearchClientByCatalogue?: (catalogueId: string) => SearchClient | undefined;
 	/** Called with each catalogue's index mapping and probe once its router fetched it; never for one failing first. */
 	onIndexMapping?: CatalogueMappingHook;
 }): Promise<{
@@ -145,7 +163,7 @@ export default async ({
 		throw new Error('No catalogues configured');
 	}
 
-	const plan = await planSets({ catalogs, enableDebug, esClient });
+	const plan = await planSets({ catalogs, enableDebug, getSearchClientByCatalogue });
 
 	const settledResults = await Promise.allSettled(
 		catalogueEntries.map(([catalogueId, catalogueConfigs]) => {
@@ -156,7 +174,7 @@ export default async ({
 					planned && !planned.loaded ? { ...catalogueConfigs, enableSets: false } : catalogueConfigs,
 				catalogueId,
 				enableDebug,
-				esClient,
+				esClient: getSearchClientByCatalogue(catalogueId),
 				onIndexMapping,
 				setsIndexPeers: planned?.peers,
 				setsIndexResolution: planned?.resolution,

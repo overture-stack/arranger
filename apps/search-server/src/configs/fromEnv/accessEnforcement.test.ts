@@ -26,8 +26,7 @@ const catalogueAccessLog = ({
 	enforced?: number;
 	unconfigured?: number;
 	unenforced?: number;
-}): string =>
-	`access enforcement: ${enforced} enforced, ${unconfigured} unconfigured, ${unenforced} unenforced`;
+}): string => `access enforcement: ${enforced} enforced, ${unconfigured} unconfigured, ${unenforced} unenforced`;
 
 /** What the image logs as the source of the server-side filter a catalogue without an auth.json applies. */
 const FILTER_SOURCE_LOG = {
@@ -429,7 +428,11 @@ const countLinesContaining = (text: string, phrase: string): number =>
 	text.split('\n').filter((line) => line.includes(phrase)).length;
 
 const assertLoggedOnce = (run: ImageRun, phrase: string): void => {
-	assert.equal(countLinesContaining(run.output, phrase), 1, `expected one line reading "${phrase}"\n${describeRun(run)}`);
+	assert.equal(
+		countLinesContaining(run.output, phrase),
+		1,
+		`expected one line reading "${phrase}"\n${describeRun(run)}`,
+	);
 };
 
 /** Asserts the image logged `filter` as the source of the server-side filter, and not the other source. */
@@ -483,7 +486,10 @@ const assertDeniedToEveryone = (run: ImageRun, graphqlPath: string, catalogueId:
 	const errors = isRecord(body) && Array.isArray(body.errors) ? body.errors : [];
 
 	assert.deepEqual(
-		errors.map((error) => [isRecord(error) && isRecord(error.extensions) ? error.extensions.code : undefined, isRecord(error) ? error.message : undefined]),
+		errors.map((error) => [
+			isRecord(error) && isRecord(error.extensions) ? error.extensions.code : undefined,
+			isRecord(error) ? error.message : undefined,
+		]),
 		[[NO_ACCESS_CODE, noAccessText(catalogueId)]],
 		`read of ${graphqlPath}: ${JSON.stringify(body)}`,
 	);
@@ -614,7 +620,9 @@ suite('search-server image: a catalogue with an auth.json, and no Usher settings
 
 		assertStarted(run);
 		assertLoggedOnce(run, catalogueAccessLog({ unconfigured: 1 }));
-		const [line, ...others] = run.output.split('\n').filter((candidate) => candidate.includes(CATALOGUE_UNCONFIGURED_EVENT));
+		const [line, ...others] = run.output
+			.split('\n')
+			.filter((candidate) => candidate.includes(CATALOGUE_UNCONFIGURED_EVENT));
 		assert.deepEqual(others, [], describeRun(run));
 		const { catalogue, event, level, message } = parsedEventLine([line]);
 		assert.deepEqual([catalogue, event, level], ['held', CATALOGUE_UNCONFIGURED_EVENT, 'warn'], describeRun(run));
@@ -751,7 +759,10 @@ suite('search-server image: catalogues loaded from a configs folder', { concurre
 
 suite(`search-server image: the ${STARTUP_REFUSED_EVENT} event`, { concurrency: 4 }, () => {
 	const refusals: { description: string; scenario: ImageScenario }[] = [
-		{ description: 'ENABLE_ACCESS_ENFORCEMENT set', scenario: { environment: { ENABLE_ACCESS_ENFORCEMENT: 'true' } } },
+		{
+			description: 'ENABLE_ACCESS_ENFORCEMENT set',
+			scenario: { environment: { ENABLE_ACCESS_ENFORCEMENT: 'true' } },
+		},
 		{
 			description: 'ENABLE_ACCESS_ENFORCEMENT holding a line break',
 			scenario: { environment: { ENABLE_ACCESS_ENFORCEMENT: 'yes\nno' } },
@@ -775,7 +786,11 @@ suite(`search-server image: the ${STARTUP_REFUSED_EVENT} event`, { concurrency: 
 			const refusalLines = run.errorOutput.split('\n').filter((line) => line.includes(STARTUP_REFUSED_EVENT));
 			assert.equal(refusalLines.length, 1, describeRun(run));
 			const { event, level, message } = parsedEventLine(refusalLines);
-			assert.deepEqual([event, level, message], [STARTUP_REFUSED_EVENT, 'error', run.messages[0]], describeRun(run));
+			assert.deepEqual(
+				[event, level, message],
+				[STARTUP_REFUSED_EVENT, 'error', run.messages[0]],
+				describeRun(run),
+			);
 		});
 	});
 
@@ -831,7 +846,11 @@ suite('catalogueAccessOf', () => {
 		...overrides,
 	});
 	const REGISTRATION = { categories: { global: {} }, kind: 'record' };
-	const decide = (catalogs: Record<string, unknown>, usherRegistrations: Record<string, unknown>, usherConfigured: boolean) =>
+	const decide = (
+		catalogs: Record<string, unknown>,
+		usherRegistrations: Record<string, unknown>,
+		usherConfigured: boolean,
+	) =>
 		catalogueAccessOf({
 			catalogs: catalogs as CataloguesMap,
 			filters: undefined,
@@ -883,5 +902,41 @@ suite('catalogueAccessOf', () => {
 				{ message: /Catalogue "both" has an auth\.json, so its access is enforced/u },
 			);
 		});
+	});
+});
+
+suite('search-server image: the protected search account', { concurrency: 3 }, () => {
+	const halves: { environment: Record<string, string>; set: string }[] = [
+		{ environment: { SEARCH_ENGINE_PROTECTED_USER: 'arranger-protected' }, set: 'the user alone' },
+		{ environment: { SEARCH_ENGINE_PROTECTED_PASSWORD: 'not-a-real-password' }, set: 'the password alone' },
+	];
+
+	halves.forEach(({ environment, set }) => {
+		test(`refuses to start with ${set}, naming both variables and never a value`, async () => {
+			const run = await runImage({ environment });
+
+			assertRefusedAtStartup(run);
+			assert.equal(
+				run.messages[0],
+				"SEARCH_ENGINE_PROTECTED_USER and SEARCH_ENGINE_PROTECTED_PASSWORD are set together or not at all, and only one is set. Set both to read enforced catalogues' indices with that account, or neither to read them with ES_USER.",
+				describeRun(run),
+			);
+			Object.values(environment).forEach((value) =>
+				assert.equal(refusalText(run).includes(value), false, describeRun(run)),
+			);
+		});
+	});
+
+	test('starts with both set and no catalogue enforced, the account unused', async () => {
+		const run = await runImage({
+			environment: {
+				SEARCH_ENGINE_PROTECTED_PASSWORD: 'not-a-real-password',
+				SEARCH_ENGINE_PROTECTED_USER: 'arranger-protected',
+			},
+		});
+
+		assertStarted(run);
+		assertServedReads(run);
+		assert.equal(run.output.includes('not-a-real-password'), false, describeRun(run));
 	});
 });

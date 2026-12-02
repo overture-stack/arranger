@@ -130,6 +130,12 @@ standalone: no; lands with the publication of Usher's packages and the merge of 
 context: with Usher's settings present and a catalogue holding an `auth.json`, `apps/search-server/src/usher.ts` loads `@overture-stack/arranger-usher-adapter` and `@overture-stack/usher-bridge--express` at startup. `Dockerfile.jenkins`'s `scaffolding` stage installs the search server, the MCP server, graphql-router, types and sqon, and the `search-server` stage copies only their `dist` folders, so the image can serve only catalogues without enforced access.
 fix: add `--workspace modules/usher-adapter` to the scaffolding `npm ci`, copy `modules/usher-adapter/dist` into the `search-server` stage, confirm Usher's packages arrive through `node_modules` once they are declared dependencies, and start the image in CI with Usher's settings and a catalogue holding an `auth.json`.
 
+### The protected-index check needs an integration run against a search engine with its security on
+
+standalone: yes
+context: `checkIndexProtection` (`apps/search-server/src/protectedIndices.ts`) runs against real engines only with their security off, where every read is answered, so the integration suites show only that a readable index is warned of. That an index ES_USER is refused passes silently, and that each engine's refusal reaches the check as `401` or `403`, rests on unit tests with a stub client.
+fix: add an opt-in suite in `integration-tests/server` that starts OpenSearch with its security plugin on, creates the protected account and both roles as `docs/reference/07-feature-flags.md#protected-indices` specifies, and asserts no `access_enforcement.index_unprotected` for an index ES_USER's role cannot read, and the warning for one its role reaches through a wildcard pattern.
+
 ### `.gitignore` ignores the root lockfile, which is actually tracked and actively maintained
 
 standalone: yes

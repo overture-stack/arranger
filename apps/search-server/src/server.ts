@@ -19,6 +19,11 @@ import { catalogueAccessOf, logCatalogueAccess } from '#configs/fromEnv/accessEn
 import loadAllConfigs from '#configs/index.js';
 import type { ExternalConfigs } from '#configs/types/index.js';
 import createIntrospectionRoutes from '#introspection/index.js';
+import {
+	checkIndexProtection,
+	refuseSetsIndexSharedAcrossEnforcement,
+	withProtectedSearchAccount,
+} from '#protectedIndices.js';
 import { cataloguesNamed, prepareUsher, stopUsherBridge, verifyAndStartUsher, withCatalogueAccess } from '#usher.js';
 
 /**
@@ -32,7 +37,12 @@ const recordRequestId: RequestHandler = (_req, res, next) => {
 
 // TODO: add JSDocs for this param. not sure why anyone could benefit,
 // from this, but it helps for testing, so please don't take it away.
-const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }: ExternalConfigs) => {
+const arrangerServer = async ({
+	esClient,
+	protectedSearchClient,
+	usher: usherSeam,
+	...externalConfigs
+}: ExternalConfigs) => {
 	console.log('------------------------------------');
 	console.log('Starting Arranger Server\n');
 	console.log('------------------------------------');
@@ -45,6 +55,7 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 			enableDebug,
 			enableLogs,
 			health,
+			protectedSearchAccount,
 			serverPort,
 			usherRegistrations = {},
 			usherSettingsPresent,
@@ -78,6 +89,7 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 			usherRegistrations,
 		});
 		logCatalogueAccess(access);
+		refuseSetsIndexSharedAcrossEnforcement({ catalogs, enforced: access.enforced });
 
 		const usher =
 			access.enforced.length > 0
@@ -113,9 +125,19 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 			catalogueRouters,
 			catalogueStatuses,
 		} = await arrangerRoutes({
-			catalogs: withCatalogueAccess(catalogs, access, usher),
+			catalogs: withProtectedSearchAccount(
+				withCatalogueAccess(catalogs, access, usher),
+				access.enforced,
+				protectedSearchAccount,
+			),
 			enableDebug,
 			esClient,
+			// An enforced catalogue reads with the host's protected client where it gave one; with the protected account
+			// set and no such client, with none, so its router builds one from the account; and otherwise with ES_USER.
+			getSearchClientByCatalogue: (catalogueId: string) =>
+				access.enforced.includes(catalogueId)
+					? (protectedSearchClient ?? (protectedSearchAccount?.kind === 'present' ? undefined : esClient))
+					: esClient,
 			...(usher && {
 				// Only an enforced catalogue is the adapter's to verify; one declared unenforced is served without it.
 				onIndexMapping: (catalogueId: string, mapping: Record<string, unknown>, probe: IndexProbe) => {
@@ -128,6 +150,12 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 
 		if (usher) {
 			await verifyAndStartUsher({ indices, usher });
+			await checkIndexProtection({
+				account: protectedSearchAccount,
+				catalogs,
+				enforced: access.enforced,
+				esClient,
+			});
 		}
 
 		const serverStatus = computeAggregateServerStatus(catalogueStatuses);

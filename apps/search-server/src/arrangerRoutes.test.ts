@@ -39,6 +39,33 @@ suite('arrangerRoutes', () => {
 		assert.deepEqual(receivedCatalogueIds.sort(), ['donor', 'participant']);
 	});
 
+	test("hands each catalogue's router the search client getSearchClientByCatalogue names for it, and none where it names none", async () => {
+		// Given a client for unenforced catalogues, and one for enforced ones, which reads no index here
+		const unenforcedClient = { name: 'unenforced' } as unknown as SearchClient;
+		const enforcedClient = { name: 'enforced' } as unknown as SearchClient;
+		const received: Record<string, unknown> = {};
+
+		// When the routes are built, choosing each catalogue's client
+		await arrangerRoutes({
+			buildCatalogueRouterFn: async ({ catalogueId, esClient }) => {
+				received[catalogueId] = esClient;
+				return fakeAvailableRouter();
+			},
+			catalogs: {
+				donor: { documentType: 'donor' },
+				participant: { documentType: 'participant' },
+				specimen: { documentType: 'specimen' },
+			},
+			enableDebug: false,
+			esClient: unenforcedClient,
+			getSearchClientByCatalogue: (catalogueId) =>
+				({ donor: enforcedClient, participant: unenforcedClient })[catalogueId] as SearchClient | undefined,
+		});
+
+		// Then each router got its own catalogue's client, and the one named none builds its own
+		assert.deepEqual(received, { donor: enforcedClient, participant: unenforcedClient, specimen: undefined });
+	});
+
 	test('one catalogue failing to build does not prevent the others from becoming available', async () => {
 		const result = await arrangerRoutes({
 			buildCatalogueRouterFn: async ({ catalogueConfigs }) => {

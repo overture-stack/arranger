@@ -14,6 +14,7 @@ import { readLegacyNetworkEnv } from '#configs/legacyNetwork.js';
 
 import { adminFlagNotice } from './adminFlag.js';
 import { RETIRED_ACCESS_ENFORCEMENT_VARIABLES } from './accessEnforcement.js';
+import { protectedSearchAccountIn } from './protectedSearchAccount.js';
 import { resolveRenamedEnvs, setsIndexSharedNotice } from './renamedEnvs.js';
 import { usherSettingsPresentIn } from './usherBridgeEnv.js';
 
@@ -118,6 +119,7 @@ const configsFromEnv = {
 		readyPath: env.READY_PATH || '/ready',
 	},
 	legacyNetwork,
+	protectedSearchAccount: protectedSearchAccountIn(env),
 	serverPort: stringToNumber(env.SERVER_PORT, 5050),
 	usherSettingsPresent: usherSettingsPresentIn(env),
 };

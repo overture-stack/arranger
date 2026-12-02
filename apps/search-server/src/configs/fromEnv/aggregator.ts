@@ -5,6 +5,7 @@ import type { LegacyNetworkEnv } from '#configs/legacyNetwork.js';
 import type { AllServerConfigs, ExternalConfigs } from '#configs/types/index.js';
 
 import { refuseRetiredAccessVariables } from './accessEnforcement.js';
+import { refuseIncompleteProtectedSearchAccount } from './protectedSearchAccount.js';
 import configsFromLocalEnv from './localEnvs.js';
 
 /**
@@ -14,7 +15,8 @@ import configsFromLocalEnv from './localEnvs.js';
  * enforced is decided once its `auth.json` is read (see `catalogueAccessOf`).
  *
  * @param externalConfigs the host's programmatic options.
- * @throws {Error} when ENABLE_ACCESS_CONTROL or ENABLE_ACCESS_ENFORCEMENT is set.
+ * @throws {Error} when ENABLE_ACCESS_CONTROL or ENABLE_ACCESS_ENFORCEMENT is set, or when only one of
+ *   SEARCH_ENGINE_PROTECTED_USER and SEARCH_ENGINE_PROTECTED_PASSWORD is.
  */
 const configsAggregator = (
 	externalConfigs: ExternalConfigs = {},
@@ -43,6 +45,7 @@ const configsAggregator = (
 	const { retiredAccessEnforcementVariables, ...envConfigs } = configsFromLocalEnv;
 
 	refuseRetiredAccessVariables(retiredAccessEnforcementVariables);
+	refuseIncompleteProtectedSearchAccount(envConfigs.protectedSearchAccount);
 
 	logEvent('info', 'server_side_filter.image_source', {
 		message: `server-side filter source: ${filters === undefined ? 'none' : 'the embedding application'}`,

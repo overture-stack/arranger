@@ -248,6 +248,42 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 		}
 	});
 
+	test("reads an enforced catalogue's index with the host's protected search client, and an unenforced one's with esClient", async () => {
+		// Given one enforced catalogue and one declared unenforced, and two live engine clients recording each index read
+		const configs = await writeCatalogues(path.join(workspace, 'protected'), {
+			[NAMED_CATALOGUE]: { 'base.json': baseFor(NAMED_CATALOGUE), 'auth.json': { auth: RECORD_REGISTRATION } },
+			[UNREGISTERED_CATALOGUE]: { 'base.json': { ...baseFor(UNREGISTERED_CATALOGUE), access: 'unenforced' } },
+		});
+		const recordingReads = () => {
+			const indices = new Set<string>();
+			const client = engineUp();
+			const getMapping = client.indices.getMapping.bind(client.indices);
+			client.indices.getMapping = ((params: { index: string }) => {
+				indices.add(params.index);
+				return getMapping(params as never);
+			}) as typeof client.indices.getMapping;
+			return { client, indices };
+		};
+		const [unprotected, protectedReads] = [recordingReads(), recordingReads()];
+
+		// When the image starts with both
+		const server = await arrangerServer({
+			catalogueConfigsPath: configs,
+			esClient: unprotected.client,
+			protectedSearchClient: protectedReads.client,
+			serverPort: 0,
+			usher: { bridge: recordingBridge().core, logger: SILENT_LOGGER },
+		});
+
+		try {
+			// Then each catalogue's index was read with its own client alone
+			assert.deepEqual([...protectedReads.indices], [baseFor(NAMED_CATALOGUE).esIndex]);
+			assert.deepEqual([...unprotected.indices], [baseFor(UNREGISTERED_CATALOGUE).esIndex]);
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+
 	test('refuses startup for an auth key in any file but auth.json, among several catalogues, naming the file', async () => {
 		// Given two registered catalogues, one also carrying an auth key in its base.json
 		const configs = await writeCatalogues(path.join(workspace, 'misplaced'), {

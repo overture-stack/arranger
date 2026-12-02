@@ -194,6 +194,12 @@ File-based config already supports per-catalogue search-engine credentials; env-
 
 [Detail: where each path resolves today, and the second confirmed instance](docs/atlas/roadmap/config-tooling.md#per-catalogue-search-engine-credentials-via-env-vars)
 
+### Engine-neutral names for the search engine settings
+
+_Priority: high. Lands after the Usher work and before 3.1's stable release._
+
+`ES_HOST`, `ES_USER`, `ES_PASS` and `ES_INDEX`, base.json's `esIndex`, and the GraphQL router's `esClient`, `esHost`, `esUser` and `esPass` name one engine while Arranger serves two. Rename them to engine-neutral names, as `SEARCH_ENGINE_PROTECTED_USER`, `SEARCH_ENGINE_PROTECTED_PASSWORD` and `protectedSearchClient` already are, keeping each old name as a deprecated alias through the renamed-variable warnings (`apps/search-server/src/configs/fromEnv/renamedEnvs.ts`), and return base.json's key to `index`. The migration guide's renamed-variables section lists each.
+
 ### Arranger config separation
 
 _Priority: medium-high. Blocked on core module extraction._
