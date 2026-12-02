@@ -733,17 +733,17 @@ The components pluralize a catalogue's document type for the table's count line 
 
 **Plan:** contribute a fix upstream to `inflection` for singularizing words ending in `-yses` (`analyses` to `analysis`) and for keeping an all-capitals word in capitals, then move the components onto the fixed release, with a test pinning each word above. A small wrapper around `inflection` with an exceptions table is the fallback if the fix is not accepted.
 
-### A view's default filter without a rewriting fetcher (HCMI)
+### A view's default filter without a rewriting fetcher
 
-_Priority: decision parked. Must be settled before the release with the Usher integration, which HCMI otherwise cannot adopt without losing its saved-set lookups._
+_Priority: decision parked. Must be settled before the release with the Usher integration, since a portal that rewrites every request's filter loses its saved-set lookups under that release._
 
-HCMI's portal adds `expanded in ['true']` to every request's filter through its own `customFetcher`, including its saved-set lookups. The saved-sets connection refuses a filter or sort naming a field outside the fields every reader is given, so those lookups fail once HCMI runs that release. Deployments without access enforcement must keep working as they do today, so one of these is needed first:
+A portal can narrow every view to a default by adding a filter to each request in its own `customFetcher`, saved-set lookups included. The saved-sets connection refuses a filter or sort naming a field outside the fields every reader is given, so those lookups fail once such a portal runs that release. Deployments without access enforcement must keep working as they do today, so one of these is needed first:
 
-- **a.** A base filter on the components' `DataProvider`: a view's default, never access control, so a portal sets `expanded` there and stops rewriting requests.
-- **b.** HCMI keeps its fetcher, narrowed so it leaves the saved-set lookup alone.
+- **a.** A base filter on the components' `DataProvider`: a view's default, never access control, so a portal sets its default there and stops rewriting requests.
+- **b.** Portals keep their fetchers, narrowed so they leave the saved-set lookup alone.
 - **c.** The saved-sets connection ignores filters on fields outside its mapping instead of refusing them, loosening the strictness it has now.
 
-HCMI's migration path, including this item and the steps HCMI can take on its current release candidate, is documented on HCMI's side.
+Whichever option is chosen ships documented in the release's migration guide, changelog and types, since consumers plan their upgrades from what a release publishes.
 
 ---
 

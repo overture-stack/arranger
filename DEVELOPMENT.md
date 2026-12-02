@@ -109,6 +109,14 @@ make start
 npm run test -w integration-tests/server
 ```
 
+The search engine's own protection of enforced catalogues' indices is tested by a separate run, against OpenSearch with its security plugin on. It needs Docker, which it reaches through Testcontainers as the Docker CLI would, `DOCKER_HOST` included, and starts and removes a throwaway container of its own on a port Docker picks:
+
+```bash
+npm run test:secured -w integration-tests/server
+```
+
+It creates an account for `ES_USER` and one for `SEARCH_ENGINE_PROTECTED_USER`, each with a role reaching only its own catalogues' indices, and checks that each account reads only those, that a search server reads an enforced catalogue through the protected account, that one reading it with `ES_USER` alone serves none of its records, and that a catalogue whose index declares an `usher` value is held to it. The plain `test` script skips these files. The run covers OpenSearch only: an Elasticsearch deployment needs the same roles written in Elasticsearch's own privilege syntax. `npm run test:secured -w integration-tests/server -- --setup-only` starts the engine and sets it up without running the tests.
+
 **Note:** always run tests from the monorepo root using `-w <workspace>`: never `cd` into a module. This matches the Jenkins pipeline behaviour.
 
 ---

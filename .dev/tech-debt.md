@@ -130,11 +130,11 @@ standalone: no; lands with the publication of Usher's packages and the merge of 
 context: with Usher's settings present and a catalogue holding an `auth.json`, `apps/search-server/src/usher.ts` loads `@overture-stack/arranger-usher-adapter` and `@overture-stack/usher-bridge--express` at startup. `Dockerfile.jenkins`'s `scaffolding` stage installs the search server, the MCP server, graphql-router, types and sqon, and the `search-server` stage copies only their `dist` folders, so the image can serve only catalogues without enforced access.
 fix: add `--workspace modules/usher-adapter` to the scaffolding `npm ci`, copy `modules/usher-adapter/dist` into the `search-server` stage, confirm Usher's packages arrive through `node_modules` once they are declared dependencies, and start the image in CI with Usher's settings and a catalogue holding an `auth.json`.
 
-### The protected-index check needs an integration run against a search engine with its security on
+### The security-on integration run must run in CI
 
-standalone: yes
-context: `checkIndexProtection` (`apps/search-server/src/protectedIndices.ts`) runs against real engines only with their security off, where every read is answered, so the integration suites show only that a readable index is warned of. That an index ES_USER is refused passes silently, and that each engine's refusal reaches the check as `401` or `403`, rests on unit tests with a stub client.
-fix: add an opt-in suite in `integration-tests/server` that starts OpenSearch with its security plugin on, creates the protected account and both roles as `docs/reference/07-feature-flags.md#protected-indices` specifies, and asserts no `access_enforcement.index_unprotected` for an index ES_USER's role cannot read, and the warning for one its role reaches through a wildcard pattern.
+standalone: no; needs a pipeline change in `jenkins-pipeline-library`
+context: `npm run test:secured -w integration-tests/server` (`integration-tests/server/scripts/secured-opensearch.ts`) tests the search engine's own protection of enforced catalogues against OpenSearch 2.17.1 with its security plugin on. It is opt-in: CI runs the integration suites against an Elasticsearch sidecar without security.
+fix: run it in the Arranger pipeline, against a secured OpenSearch sidecar or with Docker available to the step.
 
 ### `.gitignore` ignores the root lockfile, which is actually tracked and actively maintained
 
@@ -2144,6 +2144,24 @@ The preferred pattern is **(B)**. Mixing the two makes it harder to find tests, 
 **Kind:** type accuracy
 **Issue:** `extendFields` defaults `isArray` and `unit` to `null` for a field declared by no configuration, since undeclared is not a confirmed single value, and `ColumnConfigs['isArray']` is already `boolean | null`. `ExtendedConfigs` still types `isArray` as `boolean` and `unit` as `string`, so TypeScript code reading the router's extended fields is told `null` cannot occur, and a falsy check then reads an undeclared field as single-valued, which is what the third state exists to prevent.
 **Fix:** type both as `| null`, matching what the router returns. Consumers' compiles then flag every unchecked read, so the change ships with a line in the migration guide's `is-array-null` section.
+**Standalone:** yes
+
+### `MatchBoxConfigs` lacks the `isActive`, `keyFieldName` and `searchFieldNames` keys the match box reads
+
+**Files:** `modules/types/src/configs/index.ts` (`MatchBoxConfigs`), `modules/graphql-router/src/schema/configQuery.ts` (`MatchBoxMapping`), `modules/components/src/MatchBox/MatchBoxState.js` (`getActiveFields`)
+**Severity:** low
+**Kind:** type accuracy
+**Issue:** `MatchBoxConfigs` holds only `displayName` and `fieldName`. The GraphQL `MatchBoxMapping` also serves `isActive`, `keyFieldName` and `searchFieldNames`, and the components' match box shows only the fields whose `isActive` is true. A typed `matchbox.json` therefore cannot declare which fields the match box offers without a cast.
+**Fix:** add the three keys to `MatchBoxConfigs` as optional, typed as `MatchBoxMapping` serves them, with TSDoc saying `isActive` decides whether the match box offers the field.
+**Standalone:** yes
+
+### The GraphQL router serves `isActive` in each extended field, and nothing reads it there
+
+**Files:** `modules/graphql-router/src/mapping/extendMapping.ts` (`extendFields`), `modules/types/src/configs/index.ts` (`ExtendedConfigs`)
+**Severity:** low
+**Kind:** dead surface
+**Issue:** `extendFields` fills `isActive` (default `false`) on every extended field, and the configs query serves it in `extended`. `isActive` means something for facets and the match box, each in its own config; nothing in this repository reads it from `extended`, so it reads as a setting that does nothing.
+**Fix:** search the known UI consumers (Stage, the OHCRN researcher UI and the iMicroSeq portal) for reads of `isActive` from `extended`. If none reads it, stop filling and serving it, and add a line to the migration guide for the release; if one does, document what it means there.
 **Standalone:** yes
 
 ## release / publishing

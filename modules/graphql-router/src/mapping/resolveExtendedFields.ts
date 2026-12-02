@@ -1,6 +1,6 @@
 import type { ExtendedConfigs } from '@overture-stack/arranger-types/configs';
 
-import { extendFields } from './extendMapping.js';
+import { extendFields, warnOfIgnoredTypeDeclarations } from './extendMapping.js';
 import type { FieldFromMapping } from './types.js';
 
 /**
@@ -10,7 +10,8 @@ import type { FieldFromMapping } from './types.js';
  * A catalogue configured without `extended.json` is supported and reports nothing. A failure to
  * extend the mapping is a fault, reports at error level, and names what degrades. Both still fall
  * back rather than stopping startup: what is lost is display configuration, not filtering, since
- * nested-field handling is read from the mapping.
+ * nested-field handling is read from the mapping. An entry declaring a `type` gets one warning for
+ * the catalogue, since a field's type comes from the mapping.
  *
  * @param extendedConfigs - The catalogue's `extended` configuration, absent when it has none.
  * @param label - The catalogue's name, so an operator knows which one reported.
@@ -31,6 +32,7 @@ export const resolveExtendedFields = ({
 	}
 
 	try {
+		warnOfIgnoredTypeDeclarations(mappingFields, extendedConfigs);
 		return extendFields(mappingFields, extendedConfigs);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : `${error}`;

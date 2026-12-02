@@ -182,11 +182,18 @@ export const extendFacets = (facetsConfig: FacetsConfigs, extendedFields: Extend
 	};
 };
 
-export const extendFields = (
+/**
+ * Warns, in one message for the whole catalogue, naming every field whose extended config declares
+ * a `type`, which is ignored because a field's type comes from the index mapping. Call it once per
+ * catalogue.
+ *
+ * @param mappingFields - The index mapping flattened to fields, which decides which fields are named.
+ * @param extendedFromFile - The catalogue's `extended` configuration, read for declared types.
+ */
+export const warnOfIgnoredTypeDeclarations = (
 	mappingFields: FieldFromMapping[],
 	extendedFromFile: ExtendedConfigs[],
-): ExtendedConfigs[] => {
-	// TODO: `type` from ExtendedConfigs and FieldFromMapping do not match, they need to be mapped. Issue with `byte`.
+): void => {
 	// A field's type belongs to the index mapping: the search engine decides storage from it, and
 	// `nested` in particular decides whether a filter has to compile as a nested query. A type
 	// declared here has never been read, so say so rather than leaving it looking effective.
@@ -207,7 +214,13 @@ export const extendFields = (
 				`  A field's type comes from the index mapping, and a declaration here has no effect.`,
 		);
 	}
+};
 
+export const extendFields = (
+	mappingFields: FieldFromMapping[],
+	extendedFromFile: ExtendedConfigs[],
+): ExtendedConfigs[] => {
+	// TODO: `type` from ExtendedConfigs and FieldFromMapping do not match, they need to be mapped. Issue with `byte`.
 	return mappingFields.map<ExtendedConfigs>(({ fieldName, type, ...rest }) => {
 		const fromFile = extendedFromFile.find((customData) => customData.fieldName === fieldName);
 

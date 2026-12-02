@@ -237,9 +237,35 @@ POST /<setsIndex>/_search
 
 ---
 
+## Minimum role requirements
+
+An account's **minimum**, here, is what it needs before any catalogue's rows from the permission reference below are added: the grants that do not depend on which catalogues it reads. It is not the account's whole role unless the account reads no catalogue.
+
+Each catalogue's rows, its saved-sets index included, go to the one account that reads it:
+
+| Catalogue                                                                                          | Read with, and given its rows                                                                 |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Without an `auth.json`                                                                             | `ES_USER`                                                                                     |
+| With an `auth.json`, and `SEARCH_ENGINE_PROTECTED_USER` and `SEARCH_ENGINE_PROTECTED_PASSWORD` set | the protected account                                                                         |
+| With an `auth.json`, and the protected account unset                                               | `ES_USER`; a catalogue whose index declares `"usher": "protected"` is then refused at startup |
+
+The minimum of each account:
+
+| Account                                         | Minimum                                        | Needed for                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ES_USER`, always                               | `cluster:monitor/health`                       | the image's entrypoint, which waits for a 2xx from `GET /_cluster/health` and aborts without one                                                                                                                                        |
+| `ES_USER`, always                               | `cluster:monitor/main`, or set `SEARCH_ENGINE` | engine detection; the startup protection check builds its `ES_USER` client this way, and without one refuses every catalogue whose index declares `"usher": "protected"`. The entrypoint's own `GET /` only names the engine in its log |
+| `ES_USER`, while it reads any catalogue         | `indices:admin/aliases/get` on `*`             | alias resolution                                                                                                                                                                                                                        |
+| Protected account, when set                     | `cluster:monitor/main`, or set `SEARCH_ENGINE` | engine detection for the clients reading enforced catalogues                                                                                                                                                                            |
+| Protected account, while it reads any catalogue | `indices:admin/aliases/get` on `*`             | alias resolution                                                                                                                                                                                                                        |
+
+So where every catalogue has an `auth.json` and the protected account is set, `ES_USER`'s whole role is its two cluster actions. It must then reach none of an enforced catalogue's names: the startup check searches the configured index or alias, every index it covers and every saved-sets candidate with `ES_USER`, and passes only on a `401` or `403`, so a `404` for a name with no index behind it fails it too. The saved-sets candidates are `sets.index` where a `base.json` sets it, and otherwise `sets.legacySharedIndex` where set, plus `arranger-sets-<catalogue>`. A name the role does not reach answers `403` whether or not an index exists under it.
+
+OpenSearch's `do_not_fail_on_forbidden` stays off: with it on, a forbidden search answers `200` with no hits, and the startup check refuses every catalogue whose index declares `"usher": "protected"`.
+
 ## Permission reference
 
-All transport actions Arranger can initiate, grouped by phase:
+All transport actions Arranger can initiate, grouped by phase. Each catalogue's rows add to the minimum above, on the account that reads that catalogue:
 
 | Phase                                         | API call                                                           | Transport action                                         | Minimum grant                                                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
