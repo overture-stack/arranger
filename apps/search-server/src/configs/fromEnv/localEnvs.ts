@@ -13,8 +13,9 @@ import { stringToBool, stringToNumber } from '@overture-stack/arranger-types/too
 import { readLegacyNetworkEnv } from '#configs/legacyNetwork.js';
 
 import { adminFlagNotice } from './adminFlag.js';
-import { parseEnableAccessControl } from './enableAccessControl.js';
+import { RETIRED_ACCESS_ENFORCEMENT_VARIABLES } from './accessEnforcement.js';
 import { resolveRenamedEnvs, setsIndexSharedNotice } from './renamedEnvs.js';
+import { usherSettingsPresentIn } from './usherBridgeEnv.js';
 
 // A 3.0 deployment's variable names keep working as deprecated aliases, each warned about once, at startup.
 const { env, notices } = resolveRenamedEnvs(process.env);
@@ -50,11 +51,9 @@ const parseSearchEngine = (value: string | undefined): SearchEngineType | undefi
 	return undefined;
 };
 
-const enableAccessControl = parseEnableAccessControl(env.ENABLE_ACCESS_ENFORCEMENT, env.ENABLE_ACCESS_CONTROL);
-
-// With access enforcement on, an export is bounded unless the deployment says otherwise, since a file is
-// the read most easily taken further; without it, unset means every row, as in 3.0.
-const defaultDownloadMaxRows = enableAccessControl.setting === 'enabled' ? 100 : 0;
+// Left unset where the deployment sets no row limit, so each catalogue's default can follow whether its access is
+// enforced (see the image's Usher wiring): every row without enforcement, as in 3.0.
+const downloadMaxRows = stringToNumber(env.DOWNLOAD_MAX_ROWS);
 
 /** The image's configuration as the environment sets it, read once, when this module is first imported. */
 const configsFromEnv = {
@@ -101,7 +100,7 @@ const configsFromEnv = {
 			},
 			[configRootProperties.DOWNLOADS]: {
 				[downloadProperties.ALLOW_CUSTOM_MAX_ROWS]: stringToBool(env.ALLOW_CUSTOM_DOWNLOAD_MAX_ROWS),
-				[downloadProperties.MAX_ROWS]: stringToNumber(env.DOWNLOAD_MAX_ROWS, defaultDownloadMaxRows),
+				...(downloadMaxRows === undefined ? {} : { [downloadProperties.MAX_ROWS]: downloadMaxRows }),
 				[downloadProperties.STREAM_BUFFER_SIZE]: stringToNumber(env.DOWNLOAD_STREAM_BUFFER_SIZE, 2000),
 			},
 			[configRootProperties.SETS]: {
@@ -109,7 +108,7 @@ const configsFromEnv = {
 			},
 		},
 	},
-	enableAccessControl,
+	retiredAccessEnforcementVariables: RETIRED_ACCESS_ENFORCEMENT_VARIABLES.filter((name) => env[name] !== undefined),
 	[configFeatureFlagProperties.ENABLE_ADMIN]: enableAdmin,
 	[configFeatureFlagProperties.ENABLE_DEBUG]: stringToBool(env.ENABLE_DEBUG),
 	[configFeatureFlagProperties.ENABLE_LOGS]: stringToBool(env.ENABLE_LOGS),
@@ -120,6 +119,7 @@ const configsFromEnv = {
 	},
 	legacyNetwork,
 	serverPort: stringToNumber(env.SERVER_PORT, 5050),
+	usherSettingsPresent: usherSettingsPresentIn(env),
 };
 
 export default configsFromEnv;

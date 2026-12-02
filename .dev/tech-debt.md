@@ -127,8 +127,8 @@ fix: split into `COPY package.json package-lock.json ./` (plus each workspace's 
 ### The search server image must carry the Usher adapter and Usher's packages
 
 standalone: no; lands with the publication of Usher's packages and the merge of the Usher adapter
-context: with `ENABLE_ACCESS_ENFORCEMENT=true`, `apps/search-server/src/usher.ts` loads `@overture-stack/arranger-usher-adapter` and `@overture-stack/usher-bridge--express` at startup. `Dockerfile.jenkins`'s `scaffolding` stage installs the search server, the MCP server, graphql-router, types and sqon, and the `search-server` stage copies only their `dist` folders, so the image can serve only without access control.
-fix: add `--workspace modules/usher-adapter` to the scaffolding `npm ci`, copy `modules/usher-adapter/dist` into the `search-server` stage, confirm Usher's packages arrive through `node_modules` once they are declared dependencies, and start the image with `ENABLE_ACCESS_ENFORCEMENT=true` in CI.
+context: with Usher's settings present and a catalogue holding an `auth.json`, `apps/search-server/src/usher.ts` loads `@overture-stack/arranger-usher-adapter` and `@overture-stack/usher-bridge--express` at startup. `Dockerfile.jenkins`'s `scaffolding` stage installs the search server, the MCP server, graphql-router, types and sqon, and the `search-server` stage copies only their `dist` folders, so the image can serve only catalogues without enforced access.
+fix: add `--workspace modules/usher-adapter` to the scaffolding `npm ci`, copy `modules/usher-adapter/dist` into the `search-server` stage, confirm Usher's packages arrive through `node_modules` once they are declared dependencies, and start the image in CI with Usher's settings and a catalogue holding an `auth.json`.
 
 ### `.gitignore` ignores the root lockfile, which is actually tracked and actively maintained
 
@@ -516,7 +516,7 @@ Either way, an LLM using either surface has no way to know a listed catalogue is
 ### A deployment cannot add its own data scope to Usher's access enforcement
 
 standalone: yes
-context: With ENABLE_ACCESS_ENFORCEMENT true, the search server refuses to start when it is also given a filters option. Each catalogue takes one filter and Usher's fills it, so a deployment cannot add its own data scope to Usher's access enforcement.
+context: The search server refuses to start when it is given a filters option while any catalogue has an `auth.json`. Each catalogue takes one filter and Usher's fills it, so a deployment cannot add its own data scope to Usher's access enforcement.
 fix: apply both as one filter, each narrowing what is served; a refusal from Usher's still refuses, whatever the other returns; a failure's log names which filter failed; who made a request comes from Usher alone.
 
 ### `ENABLE_ADMIN` is read from the environment and reaches no consumer, and the docs describe the wrong channel

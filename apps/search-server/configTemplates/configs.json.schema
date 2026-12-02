@@ -50,8 +50,8 @@
 		"maxRows": 10000,
 
 		// Optional, false by default. Whether maxRows also bounds a request's own row limit, which then
-		// applies only when it is smaller. The search server sets it to true on every catalogue while
-		// ENABLE_ACCESS_ENFORCEMENT is true, whatever this file says.
+		// applies only when it is smaller. The search server sets it to true on every catalogue with an
+		// auth.json, whatever this file says, and there an unset maxRows means 100 rows.
 		"maxRowsIsCeiling": false
 	},
 
@@ -130,11 +130,17 @@
 
 	///////////// Access control /////////////
 
-	// The catalogue's access-control registration, used while ENABLE_ACCESS_ENFORCEMENT is true, when every
-	// catalogue needs one. Unlike every other key in this file, "auth" is read from the catalogue's
-	// auth.json alone and never merged from another file: startup is refused when any other file in the
-	// catalogue's folder carries an "auth" key, or when auth.json holds anything but this one key,
-	// whether ENABLE_ACCESS_ENFORCEMENT is on or off.
+	// Optional, in base.json. Declares the catalogue unenforced: served as without Usher, which a catalogue
+	// without an auth.json must declare while Usher's settings are present. "unenforced" is the one value
+	// accepted, and a catalogue with an auth.json may not declare it. Without Usher's settings it changes nothing.
+	// See docs/reference/07-feature-flags.md#access-control
+	"access": "unenforced",
+
+	// The catalogue's access-control registration. A catalogue with one is always enforced: by the Usher adapter
+	// while Usher's settings are present, and unconfigured, serving nothing, while they are absent. Unlike every
+	// other key in this file, "auth" is read from the catalogue's auth.json alone and never merged from another
+	// file: startup is refused when any other file in the catalogue's folder carries an "auth" key, or when
+	// auth.json holds anything but this one key.
 	// See docs/reference/07-feature-flags.md#with-access-enforcement-on
 	"auth": {
 		// Optional. Global categories no record of this catalogue can carry, declared rather than

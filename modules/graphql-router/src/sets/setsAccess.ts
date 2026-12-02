@@ -1,7 +1,7 @@
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
 import type { SqonNode } from '@overture-stack/sqon';
 
-import { AccessControlError } from '#accessControl/AccessControlError.js';
+import { AccessControlError, isAccessControlDeniedError } from '#accessControl/AccessControlError.js';
 import includeEverything from '#accessControl/includeEverything.js';
 import { InvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 
@@ -99,8 +99,10 @@ const requesterStatedBy = (answer: unknown): Requester | undefined => {
  * Who made the request, as the host's `getRequester` states it.
  *
  * @param details the request's context, and the host's callback.
- * @throws {AccessControlError} when the host's callback throws, or answers anything but a principal with an id,
- *   an anonymous request or a suspended principal, so the request is refused as a configuration failure.
+ * @throws {AccessControlDeniedError} the callback's own, unchanged, when it denies the catalogue, so the request is
+ *   answered as that denial, as a filter callback's denial is.
+ * @throws {AccessControlError} when the host's callback throws anything else, or answers anything but a principal
+ *   with an id, an anonymous request or a suspended principal, so the request is refused as a configuration failure.
  */
 export const requesterOf = <Context>({
 	context,
@@ -113,6 +115,10 @@ export const requesterOf = <Context>({
 		try {
 			return getRequester(context);
 		} catch (cause) {
+			if (isAccessControlDeniedError(cause)) {
+				throw cause;
+			}
+
 			throw new AccessControlError('The getRequester callback threw, so no saved set could be scoped.', {
 				cause,
 			});

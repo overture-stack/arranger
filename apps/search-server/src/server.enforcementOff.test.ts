@@ -11,12 +11,10 @@ import { MessageChannel } from 'node:worker_threads';
 import type { SearchClient } from '@overture-stack/arranger-graphql-router';
 
 /**
- * The image with access enforcement off, as a deployment that has not turned it on runs it. In a file of
- * its own because the configuration module reads ENABLE_ACCESS_ENFORCEMENT once, when first imported, and
- * the test runner gives each file its own process, so the module hook registered here sees every module the
- * image resolves.
+ * The image with no catalogue holding an auth.json and no Usher settings, as a deployment without Usher runs it. In
+ * a file of its own because the test runner gives each file its own process, so the module hook registered here sees
+ * every module the image resolves.
  */
-delete process.env.ENABLE_ACCESS_ENFORCEMENT;
 
 /** Where a module the hook reports lives: in one of the two Usher packages, or in the Usher adapter. */
 const USHER_MODULE = /\/(?:node_modules\/@overture-stack\/usher-(?:bridge--express|types)|modules\/usher-adapter)\//u;

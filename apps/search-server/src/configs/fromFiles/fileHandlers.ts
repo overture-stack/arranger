@@ -4,7 +4,7 @@ import path from 'path';
 import { merge } from 'lodash-es';
 
 import { fileSettingKey, parseCatalogueFiles } from '../catalogueFileSchema.js';
-import { startupRefusal } from '../fromEnv/enableAccessControl.js';
+import { startupRefusal } from '../fromEnv/accessEnforcement.js';
 
 import { renameLegacyIndexKey } from './legacyKeys.js';
 import normalize from './normalize.js';

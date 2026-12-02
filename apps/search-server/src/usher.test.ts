@@ -5,7 +5,15 @@ import type { CatalogueIndex, UsherAccessControl } from '@overture-stack/arrange
 import type { BridgeCore } from '@overture-stack/usher-bridge--express';
 
 import { eventNameOf } from './eventLines.fixture.js';
-import { type ImageUsher, stopUsherBridge, verifyAndStartUsher, withUsherFilters } from './usher.js';
+import {
+	ENFORCED_DOWNLOAD_MAX_ROWS,
+	type ImageUsher,
+	stopUsherBridge,
+	verifyAndStartUsher,
+	withCatalogueAccess,
+	withNoAccess,
+	withUsherFilters,
+} from './usher.js';
 
 /** What a fake's calls did, in the order they happened. */
 type Step = 'rejected' | 'started' | 'stopped' | 'verified';
@@ -260,12 +268,63 @@ suite("each catalogue's access control under Usher", () => {
 			accessControl,
 		);
 
-		// Then both limits are ceilings, and the first keeps the rest of its download settings
+		// Then both limits are ceilings, the first keeping the rest of its download settings, and the second, which
+		// sets no limit, holding 100 rows
 		assert.deepEqual(catalogs['catalogue-k7']?.downloads, {
 			allowCustomMaxRows: true,
 			maxRows: 50,
 			maxRowsIsCeiling: true,
 		});
-		assert.deepEqual(catalogs['catalogue-k8']?.downloads, { maxRowsIsCeiling: true });
+		assert.deepEqual(catalogs['catalogue-k8']?.downloads, {
+			maxRows: ENFORCED_DOWNLOAD_MAX_ROWS,
+			maxRowsIsCeiling: true,
+		});
+	});
+
+	test('keeps an explicit row limit of 0, which exports every row', () => {
+		const catalogs = withUsherFilters({ 'catalogue-k7': { downloads: { maxRows: 0 }, esIndex: 'k7' } }, {
+			artifactCreateFilterFor: () => () => undefined,
+			filterFor: () => () => undefined,
+			requesterOf: () => ({ kind: 'anonymous' }),
+			verify: async () => undefined,
+		} as unknown as UsherAccessControl);
+
+		assert.deepEqual(catalogs['catalogue-k7']?.downloads, { maxRows: 0, maxRowsIsCeiling: true });
+	});
+});
+
+suite('a catalogue with an auth.json and no access configured', () => {
+	test('denies every read, every write and every requester answer as no-access, naming the catalogue', () => {
+		// Given an unconfigured catalogue
+		const { 'catalogue-k7': configs } = withNoAccess({ 'catalogue-k7': { esIndex: 'k7' } });
+
+		// When each of its callbacks is asked, Then each throws the no-access denial
+		[configs?.getServerSideFilter, configs?.getArtifactCreateFilter, configs?.getRequester].forEach((callback) => {
+			assert.throws(() => (callback as (context: unknown) => unknown)({}), {
+				catalogue: 'catalogue-k7',
+				kind: 'no-access',
+				name: 'AccessControlDeniedError',
+			});
+		});
+	});
+
+	test('bounds its export as an enforced catalogue is bounded', () => {
+		const { 'catalogue-k7': configs } = withNoAccess({ 'catalogue-k7': { esIndex: 'k7' } });
+
+		assert.deepEqual(configs?.downloads, { maxRows: ENFORCED_DOWNLOAD_MAX_ROWS, maxRowsIsCeiling: true });
+	});
+});
+
+suite('every catalogue as the image serves it', () => {
+	test('leaves an unenforced catalogue exactly as configured, beside an unconfigured one', () => {
+		const unenforced = { esIndex: 'k8' };
+		const catalogs = withCatalogueAccess(
+			{ 'catalogue-k7': { esIndex: 'k7' }, 'catalogue-k8': unenforced },
+			{ enforced: [], unconfigured: ['catalogue-k7'], unenforced: ['catalogue-k8'] },
+			undefined,
+		);
+
+		assert.equal(catalogs['catalogue-k8'], unenforced);
+		assert.equal(typeof catalogs['catalogue-k7']?.getServerSideFilter, 'function');
 	});
 });

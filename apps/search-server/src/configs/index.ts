@@ -231,6 +231,7 @@ const loadAllConfigs = async ({ currentDirectory = '', ...externalConfigs }): Pr
 		const aggregatedConfigs = {
 			...configsFromEnv,
 			catalogs: resolveLegacyNetworks(catalogueConfigs, legacyNetwork),
+			catalogueSource: 'folder' as const,
 			usherRegistrations,
 		};
 
@@ -254,6 +255,7 @@ const loadAllConfigs = async ({ currentDirectory = '', ...externalConfigs }): Pr
 		return {
 			...configsFromEnv,
 			catalogs: resolveLegacyNetworks(configsFromEnv.catalogs, legacyNetwork),
+			catalogueSource: 'environment',
 			usherRegistrations: {},
 		};
 	}

@@ -6,7 +6,7 @@ Requires Node.js 24 or later, as the Usher packages do.
 
 ## Use
 
-The search server image wires it when `ENABLE_ACCESS_ENFORCEMENT=true`. A host building its own GraphQL routers wires it the same way:
+The search server image wires it for every catalogue with an `auth.json` while Usher's settings are present. A host building its own GraphQL routers wires it the same way:
 
 1. Create it once, with the Bridge, each catalogue's registration and a logger: `createUsherAccessControl({ bridge, catalogues, logger })`.
 2. Pass each catalogue's router `filterFor(catalogueId)` as its `getServerSideFilter`, and collect what each router hands its `onIndexMapping` hook: the index mapping and the index probe, kept together as that catalogue's `CatalogueIndex`, `{ mapping, probe }`.

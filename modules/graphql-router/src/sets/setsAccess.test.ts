@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { AccessControlDeniedError } from '#accessControl/AccessControlError.js';
 import includeEverything from '#accessControl/includeEverything.js';
 import { setsMapping } from '#schema/index.js';
 
@@ -109,6 +110,23 @@ suite('requesterOf', () => {
 				}),
 			(error: unknown) =>
 				error instanceof Error && error.name === 'AccessControlError' && error.cause === failure,
+		);
+	});
+
+	test("answers the host callback's denial of the catalogue as that denial, unchanged", () => {
+		// Given a host callback denying the catalogue to everyone
+		const denial = new AccessControlDeniedError({ catalogue: 'catalogue-k7', kind: 'no-access' });
+
+		// When the requester is asked, Then the denial itself is thrown, not a configuration failure
+		assert.throws(
+			() =>
+				requesterOf({
+					context: {},
+					getRequester: () => {
+						throw denial;
+					},
+				}),
+			(error: unknown) => error === denial,
 		);
 	});
 });

@@ -4,16 +4,17 @@ import { merge } from 'lodash-es';
 import type { LegacyNetworkEnv } from '#configs/legacyNetwork.js';
 import type { AllServerConfigs, ExternalConfigs } from '#configs/types/index.js';
 
-import { resolveImageAccessControl } from './enableAccessControl.js';
+import { refuseRetiredAccessVariables } from './accessEnforcement.js';
 import configsFromLocalEnv from './localEnvs.js';
 
 /**
- * Overlays the host's programmatic options on the environment's configuration, refusing startup before
- * any catalogue loads when ENABLE_ACCESS_ENFORCEMENT cannot be honoured.
+ * Overlays the host's programmatic options on the environment's configuration, refusing startup before any catalogue
+ * loads when a variable that once decided access enforcement is still set. The host's `filters` is every catalogue's
+ * server-side filter; where it gives none, each catalogue's router applies its own default. Whether a catalogue is
+ * enforced is decided once its `auth.json` is read (see `catalogueAccessOf`).
  *
  * @param externalConfigs the host's programmatic options.
- * @throws {Error} when ENABLE_ACCESS_CONTROL is set, when ENABLE_ACCESS_ENFORCEMENT is unrecognized, or when it is
- *   true beside a filters or getRequester option.
+ * @throws {Error} when ENABLE_ACCESS_CONTROL or ENABLE_ACCESS_ENFORCEMENT is set.
  */
 const configsAggregator = (
 	externalConfigs: ExternalConfigs = {},
@@ -39,15 +40,13 @@ const configsAggregator = (
 		setsIndex,
 	} = externalConfigs;
 
-	const { enableAccessControl, ...envConfigs } = configsFromLocalEnv;
-	const { enforcement, filterSource, getServerSideFilter } = resolveImageAccessControl({
-		enableAccessControl,
-		filters,
-		getRequester,
-	});
+	const { retiredAccessEnforcementVariables, ...envConfigs } = configsFromLocalEnv;
 
-	logEvent('info', 'access_enforcement.switch', { message: `access enforcement: ${enforcement}` });
-	logEvent('info', 'server_side_filter.image_source', { message: `server-side filter source: ${filterSource}` });
+	refuseRetiredAccessVariables(retiredAccessEnforcementVariables);
+
+	logEvent('info', 'server_side_filter.image_source', {
+		message: `server-side filter source: ${filters === undefined ? 'none' : 'the embedding application'}`,
+	});
 
 	// lodash merge skips missing externalConfigs values, falling back to the localEnvs default.
 	// and first empty {} prevents mutating the configsFromLocalEnv module singleton.
@@ -64,7 +63,7 @@ const configsAggregator = (
 				enableGraphQLBatching,
 				enableSets,
 				...(getRequester && { getRequester }),
-				getServerSideFilter,
+				...(filters !== undefined && { getServerSideFilter: filters }),
 				sets: {
 					index: setsIndex,
 				},
@@ -78,7 +77,6 @@ const configsAggregator = (
 			readyPath,
 		},
 		serverPort,
-		usherAccessControl: enableAccessControl.setting === 'enabled',
 	});
 
 	return aggregatedEnvConfigs;

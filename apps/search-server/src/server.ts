@@ -15,10 +15,11 @@ import {
 	serverAggregateStatuses,
 	startEngineProbe,
 } from '#availability/index.js';
+import { catalogueAccessOf, logCatalogueAccess } from '#configs/fromEnv/accessEnforcement.js';
 import loadAllConfigs from '#configs/index.js';
 import type { ExternalConfigs } from '#configs/types/index.js';
 import createIntrospectionRoutes from '#introspection/index.js';
-import { prepareUsher, stopUsherBridge, verifyAndStartUsher, withUsherFilters } from '#usher.js';
+import { cataloguesNamed, prepareUsher, stopUsherBridge, verifyAndStartUsher, withCatalogueAccess } from '#usher.js';
 
 /**
  * Records a request identifier generated on the server, never read from the client, ahead of every
@@ -40,12 +41,13 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 		const {
 			allowedCorsOrigins,
 			catalogs,
+			catalogueSource,
 			enableDebug,
 			enableLogs,
 			health,
 			serverPort,
-			usherAccessControl,
 			usherRegistrations = {},
+			usherSettingsPresent,
 		} = await loadAllConfigs(externalConfigs);
 		const catalogueEntries = Object.entries(catalogs);
 		const catalogueMode = catalogueEntries.length > 1 ? 'multiple' : 'single';
@@ -65,10 +67,26 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 
 		console.log('\n  Success!');
 
-		// Prepared before any catalogue loads, so a catalogue the adapter cannot serve refuses startup first.
-		const usher = usherAccessControl
-			? await prepareUsher({ catalogs, seam: usherSeam, usherRegistrations })
-			: undefined;
+		// Decided before any catalogue loads, so a catalogue that cannot be served safely refuses startup first. A host's
+		// own Bridge counts as Usher's settings.
+		const access = catalogueAccessOf({
+			catalogs,
+			catalogueSource,
+			filters: externalConfigs.filters,
+			getRequester: externalConfigs.getRequester,
+			usherConfigured: usherSeam !== undefined || usherSettingsPresent,
+			usherRegistrations,
+		});
+		logCatalogueAccess(access);
+
+		const usher =
+			access.enforced.length > 0
+				? await prepareUsher({
+						catalogs: cataloguesNamed(catalogs, access.enforced),
+						seam: usherSeam,
+						usherRegistrations,
+					})
+				: undefined;
 
 		const app = express();
 		// Also blocks Playground/Sandbox in-browser when restrictive; see docs/reference/07-feature-flags.md.
@@ -95,12 +113,15 @@ const arrangerServer = async ({ esClient, usher: usherSeam, ...externalConfigs }
 			catalogueRouters,
 			catalogueStatuses,
 		} = await arrangerRoutes({
-			catalogs: usher ? withUsherFilters(catalogs, usher.accessControl) : catalogs,
+			catalogs: withCatalogueAccess(catalogs, access, usher),
 			enableDebug,
 			esClient,
 			...(usher && {
+				// Only an enforced catalogue is the adapter's to verify; one declared unenforced is served without it.
 				onIndexMapping: (catalogueId: string, mapping: Record<string, unknown>, probe: IndexProbe) => {
-					indices[catalogueId] = { mapping, probe };
+					if (access.enforced.includes(catalogueId)) {
+						indices[catalogueId] = { mapping, probe };
+					}
 				},
 			}),
 		});

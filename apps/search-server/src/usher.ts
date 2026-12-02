@@ -1,12 +1,12 @@
+import { AccessControlDeniedError } from '@overture-stack/arranger-graphql-router';
 import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
-import { configRootProperties, downloadProperties } from '@overture-stack/arranger-types/configs/constants';
+import { downloadProperties } from '@overture-stack/arranger-types/configs/constants';
 import type { CatalogueIndex, UsherAccessControl } from '@overture-stack/arranger-usher-adapter';
 import type { BridgeCore, KeyRegistration } from '@overture-stack/usher-bridge--express';
 import type { RequestHandler } from 'express';
 
-import { startupRefusal } from '#configs/fromEnv/enableAccessControl.js';
+import type { CatalogueAccess } from '#configs/fromEnv/accessEnforcement.js';
 import { readUsherBridgeEnv } from '#configs/fromEnv/usherBridgeEnv.js';
-import { USHER_REGISTRATION_FILE } from '#configs/fromFiles/fileHandlers.js';
 import type { CataloguesMap, UsherRegistrations, UsherSeam } from '#configs/types/index.js';
 
 /** What the image holds once access enforcement is on: the adapter, the Bridge, and the Bridge's Express layer. */
@@ -15,39 +15,6 @@ export type ImageUsher = Readonly<{
 	bridge: BridgeCore;
 	layer: RequestHandler;
 }>;
-
-const quotedList = (values: readonly string[]): string => values.map((value) => `"${value}"`).join(', ');
-
-/**
- * Refuses startup for every catalogue the Usher adapter cannot serve: one configuring network search,
- * which access control does not serve until the federation posture is decided, and one with no registration
- * beside its configuration.
- */
-const refuseUnservableCatalogues = ({
-	catalogs,
-	usherRegistrations,
-}: {
-	catalogs: CataloguesMap;
-	usherRegistrations: UsherRegistrations;
-}): void => {
-	const configuringNetwork = Object.entries(catalogs)
-		.filter(([, configs]) => configs[configRootProperties.NETWORK_AGGREGATION] !== undefined)
-		.map(([catalogueId]) => catalogueId);
-
-	if (configuringNetwork.length > 0) {
-		throw startupRefusal(
-			`ENABLE_ACCESS_ENFORCEMENT is true, and access control does not serve network search yet, which catalogue ${quotedList(configuringNetwork)} configures. Remove its network configuration to start with access control.`,
-		);
-	}
-
-	const unregistered = Object.keys(catalogs).filter((catalogueId) => !Object.hasOwn(usherRegistrations, catalogueId));
-
-	if (unregistered.length > 0) {
-		throw startupRefusal(
-			`ENABLE_ACCESS_ENFORCEMENT is true, and catalogue ${quotedList(unregistered)} has no ${USHER_REGISTRATION_FILE} beside its base.json, so the Usher adapter has nothing to enforce for it.`,
-		);
-	}
-};
 
 /** The Bridge built from the environment, writing its events and the adapter's to standard output as JSON lines. */
 const usherFromEnvironment = async (): Promise<UsherSeam> => {
@@ -63,10 +30,9 @@ const usherFromEnvironment = async (): Promise<UsherSeam> => {
 
 /**
  * Prepares the Usher adapter for the image, loading the Usher packages only now, so a deployment
- * without access control never loads them. Refuses startup for a catalogue it cannot serve before
- * the Bridge is built, registered with or started.
+ * without Usher's settings never loads them.
  *
- * @param catalogs every catalogue the image loaded from its configuration.
+ * @param catalogs the catalogues to enforce, each with an `auth.json` (see `catalogueAccessOf`).
  * @param seam a host's own Bridge and logger, used in place of the environment's.
  * @param usherRegistrations each catalogue's `auth.json`, by catalogue id.
  */
@@ -79,8 +45,6 @@ export const prepareUsher = async ({
 	seam?: UsherSeam;
 	usherRegistrations: UsherRegistrations;
 }): Promise<ImageUsher> => {
-	refuseUnservableCatalogues({ catalogs, usherRegistrations });
-
 	const { bridge, logger } = seam ?? (await usherFromEnvironment());
 	const [{ createUsherAccessControl }, { createUsherMiddleware }] = await Promise.all([
 		import('@overture-stack/arranger-usher-adapter'),
@@ -98,12 +62,25 @@ export const prepareUsher = async ({
 	};
 };
 
+/** The rows an enforced catalogue's export holds where the deployment sets no row limit. */
+export const ENFORCED_DOWNLOAD_MAX_ROWS = 100;
+
+/**
+ * An enforced catalogue's downloads: its configured row limit, or 100 rows where the deployment sets none, as a
+ * ceiling no request can lift, since a file is the read most easily taken further.
+ */
+const enforcedDownloads = (downloads: CataloguesMap[string]['downloads']) => ({
+	...downloads,
+	[downloadProperties.MAX_ROWS]: downloads?.[downloadProperties.MAX_ROWS] ?? ENFORCED_DOWNLOAD_MAX_ROWS,
+	[downloadProperties.MAX_ROWS_IS_CEILING]: true,
+});
+
 /**
  * Each catalogue's configuration with the adapter's callbacks for it as its server-side filter and its artifact-create
- * filter, the adapter's answer to who made a request, which saved sets are scoped by, and its configured row limit
- * as a ceiling no request can lift.
+ * filter, the adapter's answer to who made a request, which saved sets are scoped by, and its row limit as a ceiling
+ * no request can lift.
  *
- * @param catalogs every catalogue the image loaded.
+ * @param catalogs the catalogues to enforce.
  * @param accessControl the adapter.
  */
 export const withUsherFilters = (catalogs: CataloguesMap, accessControl: UsherAccessControl): CataloguesMap =>
@@ -112,14 +89,64 @@ export const withUsherFilters = (catalogs: CataloguesMap, accessControl: UsherAc
 			catalogueId,
 			{
 				...configs,
-				// A file is the read most easily taken further, so a request cannot lift the configured row limit.
-				downloads: { ...configs.downloads, [downloadProperties.MAX_ROWS_IS_CEILING]: true },
+				downloads: enforcedDownloads(configs.downloads),
 				getArtifactCreateFilter: accessControl.artifactCreateFilterFor(catalogueId),
 				getRequester: accessControl.requesterOf,
 				getServerSideFilter: accessControl.filterFor(catalogueId),
 			},
 		]),
 	);
+
+/**
+ * Each catalogue's configuration denying every read and every write, as Usher denies a principal holding no grants
+ * (`no-access`), before any query reaches the engine: a catalogue with an `auth.json` serves only what Usher grants,
+ * and with no access configured, nothing is granted.
+ *
+ * @param catalogs the unconfigured catalogues.
+ */
+export const withNoAccess = (catalogs: CataloguesMap): CataloguesMap =>
+	Object.fromEntries(
+		Object.entries(catalogs).map(([catalogueId, configs]) => {
+			const deny = (): never => {
+				throw new AccessControlDeniedError({ catalogue: catalogueId, kind: 'no-access' });
+			};
+
+			return [
+				catalogueId,
+				{
+					...configs,
+					downloads: enforcedDownloads(configs.downloads),
+					getArtifactCreateFilter: deny,
+					getRequester: deny,
+					getServerSideFilter: deny,
+				},
+			];
+		}),
+	);
+
+/** The catalogues named, as `catalogs` holds them. */
+export const cataloguesNamed = (catalogs: CataloguesMap, catalogueIds: readonly string[]): CataloguesMap =>
+	Object.fromEntries(
+		catalogueIds.flatMap((catalogueId) => (catalogs[catalogueId] ? [[catalogueId, catalogs[catalogueId]]] : [])),
+	);
+
+/**
+ * Every catalogue as the image serves it: an enforced one through the adapter, an unconfigured one denying everything,
+ * and an unenforced one as configured.
+ *
+ * @param catalogs every catalogue the image loaded.
+ * @param access how each is served (see `catalogueAccessOf`).
+ * @param usher the adapter, prepared when any catalogue is enforced.
+ */
+export const withCatalogueAccess = (
+	catalogs: CataloguesMap,
+	access: CatalogueAccess,
+	usher: ImageUsher | undefined,
+): CataloguesMap => ({
+	...catalogs,
+	...(usher ? withUsherFilters(cataloguesNamed(catalogs, access.enforced), usher.accessControl) : {}),
+	...withNoAccess(cataloguesNamed(catalogs, access.unconfigured)),
+});
 
 /**
  * Stops the Bridge and waits until its work in flight has ended. A stop that fails is logged as

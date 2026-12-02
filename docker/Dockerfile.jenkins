@@ -45,8 +45,8 @@ ARG ES_HOST
 ARG ES_USER
 ARG ES_PASS
 
-# ENABLE_ACCESS_ENFORCEMENT is deliberately not passed through like the variables below: an unset build
-# argument would set it empty, which refuses startup. Left unset, it means no access control.
+# ENABLE_ACCESS_ENFORCEMENT and ENABLE_ACCESS_CONTROL are deliberately not passed through like the variables
+# below: either one set, even empty, refuses startup, since each catalogue's auth.json decides its access.
 ENV ENABLE_LOGS=$ENABLE_LOGS
 ENV ES_HOST=$ES_HOST
 ENV ES_USER=$ES_USER

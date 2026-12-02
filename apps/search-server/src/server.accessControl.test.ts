@@ -12,13 +12,10 @@ import type { BridgeCore, BridgeLogger, BridgeMode, KeyRegistration } from '@ove
 import { parsedEventLine, eventNameOf } from './eventLines.fixture.js';
 
 /**
- * The image's startup with access enforcement on, through its seam taking the Bridge and its logger, so a
- * test hands it a recording fake while the environment-reading code builds the real one. In a file of
- * its own because the configuration module reads ENABLE_ACCESS_ENFORCEMENT once, when first imported, and
- * the test runner gives each file its own process.
+ * The image's startup with Usher configured, through its seam taking the Bridge and its logger, so a test hands it a
+ * recording fake while the environment-reading code builds the real one. A host's own Bridge counts as Usher's
+ * settings, so every catalogue with an auth.json is enforced.
  */
-process.env.ENABLE_ACCESS_ENFORCEMENT = 'true';
-
 const { default: arrangerServer } = await import('./server.js');
 
 /**
@@ -212,7 +209,7 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 		}
 	});
 
-	test('refuses startup for a catalogue with no auth.json beside its base.json, naming it', async () => {
+	test('refuses startup for a catalogue with no auth.json beside its base.json and no declaration, naming it', async () => {
 		// Given one catalogue registered and one with no registration
 		const configs = await writeCatalogues(path.join(workspace, 'unregistered'), {
 			[NAMED_CATALOGUE]: { 'base.json': baseFor(NAMED_CATALOGUE), 'auth.json': { auth: RECORD_REGISTRATION } },
@@ -228,6 +225,27 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 				describeRefusal(error).includes(UNREGISTERED_CATALOGUE) && describeRefusal(error).includes('auth.json'),
 		);
 		assert.deepEqual(bridge.state, { registered: [], resolved: 0, started: 0, stopped: 0 });
+	});
+
+	test('starts with a catalogue declaring itself unenforced beside one with an auth.json, registering only the one with the bridge', async () => {
+		// Given one catalogue registered, and one declaring itself unenforced in its base.json
+		const configs = await writeCatalogues(path.join(workspace, 'declared'), {
+			[NAMED_CATALOGUE]: { 'base.json': baseFor(NAMED_CATALOGUE), 'auth.json': { auth: RECORD_REGISTRATION } },
+			[UNREGISTERED_CATALOGUE]: { 'base.json': { ...baseFor(UNREGISTERED_CATALOGUE), access: 'unenforced' } },
+		});
+		const bridge = recordingBridge();
+
+		// When the image starts
+		const server = await startImage(configs, bridge.core);
+
+		try {
+			// Then it listens, having registered the enforced catalogue alone and started the Bridge once
+			assert.equal(server.listening, true);
+			assert.deepEqual(bridge.state.registered, [{ [NAMED_CATALOGUE]: RECORD_REGISTRATION }]);
+			assert.equal(bridge.state.started, 1);
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
 	});
 
 	test('refuses startup for an auth key in any file but auth.json, among several catalogues, naming the file', async () => {
@@ -589,8 +607,14 @@ suite('search-server image: event lines', { concurrency: false }, () => {
 		const eventsAt = (event: string) => lines.filter((line) => line['event'] === event);
 
 		assert.deepEqual(
-			eventsAt('access_enforcement.switch').map(({ level, message }) => [level, message]),
-			[['info', 'access enforcement: on (ENABLE_ACCESS_ENFORCEMENT true)']],
+			eventsAt('access_enforcement.catalogues').map(({ enforced, level, message, unconfigured, unenforced }) => [
+				level,
+				message,
+				enforced,
+				unconfigured,
+				unenforced,
+			]),
+			[['info', 'access enforcement: 1 enforced, 0 unconfigured, 0 unenforced', [NAMED_CATALOGUE], [], []]],
 		);
 		assert.deepEqual(
 			eventsAt('readiness.changed').map(({ causes, level, ready }) => [level, ready, causes]),

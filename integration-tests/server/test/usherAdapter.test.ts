@@ -23,7 +23,7 @@ import {
 	ACCESS_ENFORCEMENT_UNAVAILABLE_MESSAGE,
 } from '../../../modules/graphql-router/src/index.js';
 import { buildCatalogueRouter } from '../../../apps/search-server/src/arrangerRoutes.js';
-import { withUsherFilters } from '../../../apps/search-server/src/usher.js';
+import { withNoAccess, withUsherFilters } from '../../../apps/search-server/src/usher.js';
 import { type CatalogueIndex, createUsherAccessControl } from '../../../modules/usher-adapter/src/index.js';
 import {
 	createFakeBridge,
@@ -1800,5 +1800,59 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 				assert.match(String(exported.data), new RegExp(`_${SYSTEM_ID}`, 'u'));
 			});
 		});
+	});
+});
+
+suite('an unconfigured catalogue: an auth.json, and no Usher settings', { concurrency: false }, () => {
+	const esIndex = 'testing-usher-adapter-unconfigured';
+	const setsIndex = `${esIndex}-sets`;
+	const CATALOGUE = 'unconfigured';
+	const SETS_QUERY = 'query { sets { hits { total edges { node { setId ids } } } } }';
+	let served: Served;
+	let calls: readonly EngineCall[];
+
+	before(async () => {
+		await dropIndices(esClient, setsIndex);
+		await seed(esIndex, RECORDS);
+		const recording = recordingSearchClient(esClient);
+		calls = recording.calls;
+		const router = await buildCatalogueRouter({
+			catalogueConfigs: withNoAccess({
+				[CATALOGUE]: { documentType: DOCUMENT_TYPE, enableSets: true, esIndex, sets: { index: setsIndex } },
+			})[CATALOGUE],
+			catalogueId: CATALOGUE,
+			enableDebug: false,
+			esClient: recording.client,
+		});
+		served = await serve(express().use(recordRequestId, express.Router().use(`/${CATALOGUE}`, router)));
+	});
+
+	after(async () => {
+		await closeAll(served);
+		await dropIndices(esClient, esIndex, setsIndex);
+	});
+
+	const target = (): Target => ({ base: `${served.base}/${CATALOGUE}`, headers: {} });
+
+	test('denies hits, facets and counts, saving a set and an export as to a principal holding no grants, sending the engine nothing', async () => {
+		const callsBefore = calls.length;
+
+		assert.deepEqual(await refusalsFor(target()), expectedRefusals('no-access', CATALOGUE));
+		assert.deepEqual(calls.slice(callsBefore), []);
+	});
+
+	test('denies the sets connection the same way, sending the engine nothing', async () => {
+		const callsBefore = calls.length;
+		const { code, text } = denialAnswerFor('no-access', CATALOGUE);
+
+		assert.deepEqual(errorsOf(await postGraphql(target(), SETS_QUERY)), [[code, text]]);
+		assert.deepEqual(calls.slice(callsBefore), []);
+	});
+
+	test('denies a signed-in request the same way, since no access is configured to grant it', async () => {
+		assert.deepEqual(
+			await refusalsFor({ ...target(), headers: { authorization: 'Bearer everyGrant' } }),
+			expectedRefusals('no-access', CATALOGUE),
+		);
 	});
 });

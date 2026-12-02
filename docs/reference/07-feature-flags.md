@@ -13,7 +13,7 @@ For numeric query-validation limits (`GRAPHQL_MAX_ALIASES`, `GRAPHQL_MAX_DEPTH`,
 
 ## How flag values are read
 
-Every flag's environment variable is read by one rule, except `ENABLE_ACCESS_ENFORCEMENT`, which has a stricter rule of its own (see [Access control](#access-control)):
+Every flag's environment variable is read by one rule:
 
 | Value | Reads as |
 | --- | --- |
@@ -70,26 +70,32 @@ Unlike the flags above, these apply to the whole server process, not to an indiv
 
 ## Access control
 
-`ENABLE_ACCESS_ENFORCEMENT` says whether the server enforces Usher's access decisions. It applies to the whole server and cannot be set per catalogue. A server-side filter is a separate thing: an embedding application's own `filters` option scopes data, for reasons that may have nothing to do with principals, and applies whenever access enforcement is off.
+Whether a catalogue's access is enforced is decided by its own configuration, not by a setting: **a catalogue with an `auth.json` beside its `base.json` is never served unenforced**, and Usher's settings, the variables below, only make access possible. Each catalogue is in one of three states:
 
-| `ENABLE_ACCESS_ENFORCEMENT` | Effect | Startup log |
+| State | Means | Served |
 | --- | --- | --- |
-| Unset | No access enforcement. An embedding application's `filters` option applies | `access enforcement: off (ENABLE_ACCESS_ENFORCEMENT unset)`, and `server-side filter source: none`, or `server-side filter source: the embedding application` when such filters apply |
-| `false` or `0` | No access enforcement, stated explicitly. An embedding application's `filters` option applies; with none, every catalogue's router is given `includeEverything`, the filter that keeps every document | `access enforcement: off (ENABLE_ACCESS_ENFORCEMENT false)`, and `server-side filter source: none` or `server-side filter source: the embedding application` |
-| `true` or `1` | The Usher adapter enforces access on every catalogue; see [With access enforcement on](#with-access-enforcement-on) | `access enforcement: on (ENABLE_ACCESS_ENFORCEMENT true)`, and `server-side filter source: Usher` |
-| Anything else, an empty value included | The server refuses to start | `access_enforcement.startup_refused`, quoting the value |
+| `enforced` | The catalogue has an `auth.json`, and Usher's settings are present | Through the Usher adapter: each read is filtered by what Usher grants the person asking; see [With access enforcement on](#with-access-enforcement-on) |
+| `unconfigured` | The catalogue has an `auth.json`, and Usher's settings are absent: its access is to be enforced, and nothing is configured to grant any | Nothing, to anyone. Every read and write is answered as to a principal holding no grants, and its index is never searched |
+| `unenforced` | The catalogue has no `auth.json`. With Usher's settings present, its `base.json` must declare `"access": "unenforced"` | As without Usher. An embedding application's `filters` option applies |
 
-Values are trimmed and read in any case. Unlike every other flag on this page, an unrecognized value refuses startup instead of taking the default, since a mistyped value taking the default could leave access enforcement off unnoticed. `ENABLE_ACCESS_CONTROL`, an earlier name for the variable, refuses startup whenever it is set, empty included, naming `ENABLE_ACCESS_ENFORCEMENT`.
+`unconfigured` names the catalogue's access, not its configuration files: its `base.json` and the rest load as usual. The startup log's `access_enforcement.catalogues` line counts each, as `access enforcement: 1 enforced, 0 unconfigured, 2 unenforced`, and lists the catalogues under `enforced`, `unconfigured` and `unenforced`. Each unconfigured catalogue is also warned of under `access_enforcement.catalogue_unconfigured`.
 
-With `true`, the server refuses to start when the code starting it also passes a `filters` function, since each catalogue takes one filter and Usher's fills it, or a `getRequester` function, since who made a request comes from Usher alone. Leave the variable unset, or set it to `false`, to apply those functions.
+**Usher's settings are present** when any of the Bridge's variables below is set and not blank. Any one present means every one the Bridge requires must be, or the server refuses to start, naming each one missing.
+
+The server refuses to start, under `access_enforcement.startup_refused`:
+
+- **with Usher's settings present, for a catalogue with no `auth.json` that does not declare itself unenforced**, naming it and both fixes. A catalogue configured from the environment alone, with no configs folder, can hold neither file, so it is refused too, and the refusal says to use a configs folder. Without Usher's settings, the declaration is accepted and changes nothing;
+- **for a catalogue with an `auth.json` whose `base.json` also declares it unenforced**, as contradictory, with or without Usher's settings;
+- **for an `access` value other than `unenforced`**, naming the catalogue;
+- **when the code starting the server passes it a `filters` or `getRequester` function while any catalogue has an `auth.json`**, naming each such catalogue: each catalogue takes one filter and Usher's fills it, and who made a request comes from Usher alone;
+- **for a catalogue with an `auth.json` that configures network search**, which access enforcement does not serve yet;
+- **when `ENABLE_ACCESS_ENFORCEMENT` or `ENABLE_ACCESS_CONTROL` is set**, to anything, empty included. Each once decided whether access was enforced; an `auth.json` decides it now, so the server does not guess what the variable meant.
 
 ### With access enforcement on
 
-`ENABLE_ACCESS_ENFORCEMENT=true` applies the Usher adapter: Usher's Bridge resolves each request's credential, and every catalogue's router filters each read by the Bridge's result for that catalogue. The server refuses to start, naming what it lacks, unless:
+The Usher adapter enforces access on every catalogue with an `auth.json` while Usher's settings are present: Usher's Bridge resolves each request's credential, and the catalogue's router filters each read by the Bridge's result for that catalogue. Each such catalogue's `auth.json` holds under its one key, `auth`, that catalogue's registration with the Bridge: its resource field, and each category it defines as the SQON condition a record meets to carry it, or `{ "kind": "open" }` for a catalogue open by configuration. An `auth` key in any other file of the catalogue's folder, or an `auth.json` holding anything beside it, refuses startup, so each catalogue's rules come from one file. A template is in the [search server's `configTemplates`](https://github.com/overture-stack/arranger/tree/main/apps/search-server/configTemplates). Each registration is checked when the server starts, as [Checking each catalogue at startup](#checking-each-catalogue-at-startup) describes.
 
-- **every catalogue has an `auth.json` beside its `base.json`**, holding under its one key, `auth`, that catalogue's registration with the Bridge: its resource field, and each category it defines as the SQON condition a record meets to carry it, or `{ "kind": "open" }` for a catalogue open by configuration. An `auth` key in any other file of the catalogue's folder, or an `auth.json` holding anything beside it, refuses startup whatever `ENABLE_ACCESS_ENFORCEMENT` says, so each catalogue's rules come from one file. A template is in the [search server's `configTemplates`](https://github.com/overture-stack/arranger/tree/main/apps/search-server/configTemplates). Each registration is checked when the server starts, as [Checking each catalogue at startup](#checking-each-catalogue-at-startup) describes;
-- **no catalogue configures network search**, which access control does not serve yet;
-- **the Bridge's configuration is set**:
+The Bridge reads these variables:
 
 | Variable | Holds |
 | --- | --- |
@@ -105,7 +111,7 @@ A refusal names each variable missing or malformed, never its value.
 
 #### Checking each catalogue at startup
 
-Before the server listens, the Usher adapter checks every catalogue that loaded, in three steps, each running only once the one before it passed for that catalogue. Startup is refused, with one `access_enforcement.startup_refused` listing every reason across every catalogue, when:
+Before the server listens, the Usher adapter checks every enforced catalogue that loaded, in three steps, each running only once the one before it passed for that catalogue. Startup is refused, with one `access_enforcement.startup_refused` listing every reason across every catalogue, when:
 
 | Step | Refused when |
 | --- | --- |
@@ -121,7 +127,7 @@ Each reason names the catalogue and the field or category at fault, never a valu
 
 A category declared absent is not checked against the index. The [adapter's README](https://github.com/overture-stack/arranger/blob/main/modules/usher-adapter/README.md#what-startup-checks) lists every rule.
 
-With access enforcement on, the search engine role the server uses needs these privileges on each catalogue's index. Without search or query validation, the catalogue's startup checks fail and startup is refused under `access_enforcement.startup_refused`; without reading the mapping, the catalogue fails to load and serves nothing.
+The search engine role an enforced catalogue is read with needs these privileges on its index. Without search or query validation, the catalogue's startup checks fail and startup is refused under `access_enforcement.startup_refused`; without reading the mapping, the catalogue fails to load and serves nothing.
 
 The names are the search engine's action names; where access is granted in another policy language, such as a cloud provider's, grant the requests beside them.
 
@@ -146,7 +152,7 @@ Once running:
 
 - **The liveness route never depends on the Bridge.** Readiness answers `503` while the Bridge has not yet completed its first check, since it answers every request `503` until then, and otherwise follows the catalogues' status as without access control.
 - **A catalogue that fails to load serves nothing**, and is reported `failed` as without access control, while the others serve normally.
-- **An unset `DOWNLOAD_MAX_ROWS` bounds every export at 100 rows.** An explicit value applies as written, `0` meaning every row. The configured limit is a ceiling: where `ALLOW_CUSTOM_DOWNLOAD_MAX_ROWS` allows a request its own `maxRows`, that applies only when it is smaller. Without access control, a request's own limit replaces the configured one, as before.
+- **An enforced catalogue's export holds at most 100 rows where no row limit is set**, by `DOWNLOAD_MAX_ROWS` or the catalogue's own `downloads.maxRows`. An explicit value applies as written, `0` meaning every row. The configured limit is a ceiling: where `ALLOW_CUSTOM_DOWNLOAD_MAX_ROWS` allows a request its own `maxRows`, that applies only when it is smaller. For an unenforced catalogue, an unset limit exports every row, and a request's own limit replaces the configured one, as before.
 - **The Bridge answers a credential it can't use before the server sees the request:** `401`, "Sign in again for a new token, or leave the token out to get the data available to everyone.", for one Usher refuses; `400`, "This request was not served: send one credential, as a Bearer token in the Authorization header, and never in the address.", for two credentials, a scheme other than Bearer, an empty Bearer value or a credential in the address.
 - **A signed-in principal unconfirmed by the Bridge is served the open tier alone** on searches and facets, and the response carries `Usher-Suspended: true`, readable by a browser, so an interface can say its results are reduced. Its exports and saved sets are refused for now: `503` with `Retry-After` on an export, and a GraphQL error coded `ACCESS_ENFORCEMENT_UNAVAILABLE` on saving a set.
 - **A catalogue the Bridge denies is refused on every read path**, naming the catalogue and nothing finer, and its index is not searched. A principal holding no grant on it is told they have no access: `403` on an export, and a GraphQL error coded `ACCESS_ENFORCEMENT_DENIED`. Grants more than the catalogue's filter can express, a problem in the catalogue's access configuration and the Bridge's own fault answer as a problem on the server: `500`, and `INTERNAL_SERVER_ERROR`. The [adapter's README](https://github.com/overture-stack/arranger/blob/main/modules/usher-adapter/README.md#what-a-request-gets) lists each reason.
@@ -158,4 +164,4 @@ Once running:
 
 ## Where these are declared
 
-The canonical property names live in `modules/types/src/configs/constants.ts` (`configArrangerFeatureFlagProperties` for the per-catalogue group, `configRuntimeFeatureFlagProperties` for the server-level group). The env var to property mapping is wired in `apps/search-server/src/configs/fromEnv/localEnvs.ts`. If you're adding a new flag, both files, plus `apps/search-server/.env.schema` and `configTemplates/configs.json.schema`, need to agree. `ENABLE_ACCESS_ENFORCEMENT` is read and decided in `apps/search-server/src/configs/fromEnv/enableAccessControl.ts` instead, and is not a catalogue property.
+The canonical property names live in `modules/types/src/configs/constants.ts` (`configArrangerFeatureFlagProperties` for the per-catalogue group, `configRuntimeFeatureFlagProperties` for the server-level group). The env var to property mapping is wired in `apps/search-server/src/configs/fromEnv/localEnvs.ts`. If you're adding a new flag, both files, plus `apps/search-server/.env.schema` and `configTemplates/configs.json.schema`, need to agree. Whether a catalogue's access is enforced is decided in `apps/search-server/src/configs/fromEnv/accessEnforcement.ts`, from its `auth.json` and its `access` key, and the retired `ENABLE_ACCESS_ENFORCEMENT` and `ENABLE_ACCESS_CONTROL` are refused there.

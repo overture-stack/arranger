@@ -102,9 +102,11 @@ export type ExternalConfigs = Partial<
 
 export type AllServerConfigs = {
 	catalogs: CataloguesMap;
+	/** Where the catalogues were configured: a configs folder, or the environment alone when none was found. */
+	catalogueSource?: 'environment' | 'folder';
 	health: HealthConfigs;
-	/** Whether ENABLE_ACCESS_ENFORCEMENT asks for the Usher adapter. */
-	usherAccessControl: boolean;
+	/** Whether the environment sets any of Usher's settings, which make access possible for a catalogue with an `auth.json`. */
+	usherSettingsPresent: boolean;
 	/** Each catalogue's `auth.json`, for those holding one. */
 	usherRegistrations?: UsherRegistrations;
 } & BaseServerConfigs;

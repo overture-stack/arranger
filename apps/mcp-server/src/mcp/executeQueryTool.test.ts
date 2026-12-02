@@ -371,3 +371,38 @@ suite('execute_query confirmation', () => {
 		});
 	});
 });
+
+suite('execute_query against a catalogue Arranger denies', () => {
+	test("relays Arranger's denial, with its code, as the tool's error, never as data", async () => {
+		// Given an approved query, and an Arranger denying the catalogue to everyone, as it does a catalogue with an
+		// auth.json while no access is configured
+		const requestState = await mintedStateFor(queryArgs);
+		const client: ArrangerClient = {
+			...createStubClient().client,
+			executeQuery: () =>
+				Promise.resolve({
+					errors: [
+						{
+							extensions: { code: 'ACCESS_ENFORCEMENT_DENIED' },
+							message: 'You have no access to catalogue "participants".',
+							path: ['participant'],
+						},
+					],
+				}),
+		};
+
+		// When the query runs
+		const result = await captureHandler(client)(
+			queryArgs,
+			createContext({ inputResponses: { confirm: { action: 'accept', content: { confirm: true } } }, requestState }),
+		);
+
+		// Then the tool answers an error carrying the denial and its code, and no structured result
+		assert.equal(result.isError, true);
+		assert.match(
+			result.content?.[0]?.text ?? '',
+			/You have no access to catalogue "participants"\. \[code: ACCESS_ENFORCEMENT_DENIED\]/u,
+		);
+		assert.equal(result.structuredContent?.executed, undefined);
+	});
+});

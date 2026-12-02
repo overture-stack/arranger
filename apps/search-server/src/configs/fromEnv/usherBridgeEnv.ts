@@ -1,4 +1,4 @@
-import { startupRefusal } from './enableAccessControl.js';
+import { startupRefusal } from './accessEnforcement.js';
 
 /** The Usher Bridge's configuration as the environment sets it, its logger aside. */
 export type UsherBridgeEnv = Readonly<{
@@ -20,6 +20,22 @@ const REQUIRED_VARIABLES = [
 	'USHER_ISSUER',
 	'USHER_KEY',
 ] as const;
+
+/** Usher's settings: every variable the Bridge reads. Any one set, and not blank, means access is to be configured. */
+export const USHER_SETTING_NAMES = [
+	...REQUIRED_VARIABLES,
+	'USHER_PAYLOAD_VERSIONS',
+	'ACCESS_CONTROL_FILTER_CLAUSE_LIMIT',
+] as const;
+
+/**
+ * Whether the environment sets any of Usher's settings, blank ones aside. None set means no access is configured, and
+ * a catalogue with an `auth.json` is restricted; any set means every one the Bridge requires must be.
+ *
+ * @param env the environment to read, the process's own by default.
+ */
+export const usherSettingsPresentIn = (env: NodeJS.ProcessEnv = process.env): boolean =>
+	USHER_SETTING_NAMES.some((name) => (env[name]?.trim() ?? '') !== '');
 
 const DEFAULT_PAYLOAD_VERSIONS: [number, ...number[]] = [1];
 
@@ -54,8 +70,8 @@ const filterClauseLimitFrom = (rawValue: string | undefined): ClauseLimitReading
 };
 
 /**
- * Reads the Usher Bridge's configuration from the environment, which the image does only while
- * ENABLE_ACCESS_ENFORCEMENT is true. USHER_PAYLOAD_VERSIONS and ACCESS_CONTROL_FILTER_CLAUSE_LIMIT are optional;
+ * Reads the Usher Bridge's configuration from the environment, which the image does only while any of Usher's
+ * settings is present (see `usherSettingsPresentIn`). USHER_PAYLOAD_VERSIONS and ACCESS_CONTROL_FILTER_CLAUSE_LIMIT are optional;
  * every other variable is required. The clause limit is raised only with the search engine's own
  * `max_clause_count` and never above it, so a filter too large is denied by the Bridge before the engine fails it.
  * A refusal names each variable missing or malformed and never a value, since USHER_KEY is a secret.
@@ -81,7 +97,7 @@ export const readUsherBridgeEnv = (env: NodeJS.ProcessEnv = process.env): UsherB
 		];
 
 		throw startupRefusal(
-			`ENABLE_ACCESS_ENFORCEMENT is true, which needs the Usher bridge's configuration, and ${problems.join(', and ')}.`,
+			`Usher's settings are present, so every one the Usher bridge requires must be, and ${problems.join(', and ')}.`,
 		);
 	}
 

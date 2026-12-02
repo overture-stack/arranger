@@ -11,12 +11,11 @@ import type { BridgeCore, BridgeLogger, BridgeMode, KeyRegistration } from '@ove
 import { eventNameOf } from './eventLines.fixture.js';
 
 /**
- * The image's startup with access enforcement on and ENABLE_SETS on, so the flag reaches every catalogue that
- * does not set enableSets itself. In a file of its own because the configuration module reads the environment
- * once, when first imported, and the test runner gives each file its own process. The helpers below are copied
- * from server.accessControl.test.ts, whose own are file-local.
+ * The image's startup with Usher configured, through its Bridge seam, and ENABLE_SETS on, so the flag reaches every
+ * catalogue that does not set enableSets itself. In a file of its own because the configuration module reads the
+ * environment once, when first imported, and the test runner gives each file its own process. The helpers below are
+ * copied from server.accessControl.test.ts, whose own are file-local.
  */
-process.env.ENABLE_ACCESS_ENFORCEMENT = 'true';
 process.env.ENABLE_SETS = 'true';
 
 const { default: arrangerServer } = await import('./server.js');

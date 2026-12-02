@@ -94,8 +94,8 @@ unit test pins boost 0 on every clause of a compiled access filter.
 factory stays usable by a custom host that builds a GraphQL router per catalogue, which is the shape
 the suites through the GraphQL router below use directly.
 
-**With access enforcement on, the image bounds exports by default.** Where `ENABLE_ACCESS_ENFORCEMENT=true`
-and `DOWNLOAD_MAX_ROWS` is unset, an export stops at 100 rows; without access control, an unset
+**For a catalogue whose access is enforced, the image bounds exports by default.** Where the catalogue has an
+`auth.json` and no row limit is set, an export stops at 100 rows; for an unrestricted catalogue, an unset
 limit means no limit, as in 3.0. An explicit value applies either way, `0` meaning every row, and an
 export cut short by a limit says so. The router knows nothing of this: the image chooses its own
 default from its own flag, and a custom host using the adapter sets its limit itself. The startup
