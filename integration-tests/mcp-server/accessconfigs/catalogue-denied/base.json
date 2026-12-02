@@ -1,0 +1,17 @@
+{
+	"catalogId": "catalogue-denied",
+	"documentType": "modelDenied",
+	"esIndex": "testing-mcp-denied",
+	"extended": [
+		{
+			"displayName": "Analysis ID",
+			"displayType": "keyword",
+			"fieldName": "analysis_id",
+			"isActive": true,
+			"isArray": false,
+			"primaryKey": true,
+			"quickSearchEnabled": false,
+			"type": "keyword"
+		}
+	]
+}

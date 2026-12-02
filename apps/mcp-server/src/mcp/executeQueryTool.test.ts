@@ -404,5 +404,8 @@ suite('execute_query against a catalogue Arranger denies', () => {
 			/You have no access to catalogue "participants"\. \[code: ACCESS_ENFORCEMENT_DENIED\]/u,
 		);
 		assert.equal(result.structuredContent?.executed, undefined);
+		// And the guidance forbids a retry, instead of asking for a rebuilt filter
+		assert.ok(!(result.content?.[0]?.text ?? '').includes('then retry'));
+		assert.match(result.content?.[0]?.text ?? '', /Do not change the query or retry/u);
 	});
 });

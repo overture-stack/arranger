@@ -3,6 +3,39 @@ import { z as zod } from 'zod';
 import { ArrangerRequestError } from '#arranger/client.js';
 import { type ArrangerGraphQLError } from '#arranger/types.js';
 
+// These codes mirror modules/graphql-router (src/accessControl/AccessControlError.ts and src/graphqlRoutes.ts).
+// mcp-server talks to the router over HTTP, so it does not import them; keep the two in step.
+const ACCESS_ENFORCEMENT_DENIED = 'ACCESS_ENFORCEMENT_DENIED';
+const ACCESS_ENFORCEMENT_UNAVAILABLE = 'ACCESS_ENFORCEMENT_UNAVAILABLE';
+const ACCESS_ENFORCEMENT_QUERY_TOO_LARGE = 'ACCESS_ENFORCEMENT_QUERY_TOO_LARGE';
+const INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR';
+
+const DEFAULT_GRAPHQL_GUIDANCE =
+	'Review the offending field(s) with get_catalogue_fields and rebuild the filter with build_sqon, then retry.';
+
+/**
+ * Guidance for each router code, in precedence order: when a response carries several codes,
+ * the first one listed here decides the guidance.
+ */
+const GRAPHQL_GUIDANCE_BY_CODE: ReadonlyArray<readonly [string, string]> = [
+	[
+		ACCESS_ENFORCEMENT_DENIED,
+		'This user has no access to this catalogue. Do not change the query or retry it; tell the user they do not have access.',
+	],
+	[
+		ACCESS_ENFORCEMENT_UNAVAILABLE,
+		'The server cannot apply its access control right now. Do not change the query; tell the user, who can try again later.',
+	],
+	[
+		INTERNAL_SERVER_ERROR,
+		'This is a problem on the server, not in the query. Do not retry; tell the user what happened.',
+	],
+	[
+		ACCESS_ENFORCEMENT_QUERY_TOO_LARGE,
+		'The search engine refused the query as too large once access control was applied. Retry at most once with a smaller filter (fewer values or clauses), never the same query again; if that also fails, tell the user.',
+	],
+];
+
 /**
  * Caps an Arranger-supplied string so a large error body can't dominate the tool response.
  *
@@ -52,6 +85,34 @@ export const formatGraphQLError = (error: ArrangerGraphQLError): string => {
 		parts.push(`(at ${error.path.join('.')})`);
 	}
 	return parts.join(' ');
+};
+
+/**
+ * Chooses the one guidance sentence to append to a failed GraphQL response. The default asks the
+ * caller to fix the filter, which is right for a query error, but wrong for an access error: retrying
+ * a denied query with a corrected filter can never succeed. So the code decides the advice.
+ *
+ * When the errors carry different codes, the first match in the order DENIED, UNAVAILABLE,
+ * INTERNAL_SERVER_ERROR, QUERY_TOO_LARGE wins. The guidance never states a reason for a denial, nor
+ * how the deployment is configured.
+ *
+ * @param errors - The `errors` array of an `ArrangerGraphQLResponse`.
+ * @returns One guidance sentence for the caller.
+ *
+ * @example
+ * ```ts
+ * guidanceForGraphQLErrors([
+ *   { message: 'Field "name" is not defined', extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } },
+ * ]);
+ * // 'Review the offending field(s) with get_catalogue_fields and rebuild the filter with build_sqon, then retry.'
+ *
+ * guidanceForGraphQLErrors([{ message: 'No access', extensions: { code: 'ACCESS_ENFORCEMENT_DENIED' } }]);
+ * // 'This user has no access to this catalogue. Do not change the query or retry it; tell the user they do not have access.'
+ * ```
+ */
+export const guidanceForGraphQLErrors = (errors: ReadonlyArray<ArrangerGraphQLError>): string => {
+	const codes = new Set(errors.map((error) => error.extensions?.code));
+	return GRAPHQL_GUIDANCE_BY_CODE.find(([code]) => codes.has(code))?.[1] ?? DEFAULT_GRAPHQL_GUIDANCE;
 };
 
 /**

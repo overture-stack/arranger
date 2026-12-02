@@ -28,7 +28,7 @@ import {
 import { catalogueIntrospectionSchema, serverIntrospectionSchema } from '#arranger/types.js';
 import { digestApprovedQuery, type ConfirmationState } from '#mcp/requestState.js';
 import { type McpServerDeps } from '#server.js';
-import { describeExecutionError, formatGraphQLError } from '#utils/errors.js';
+import { describeExecutionError, formatGraphQLError, guidanceForGraphQLErrors } from '#utils/errors.js';
 
 const DEFAULT_FIRST = 20;
 const MAX_FIRST = 1000;
@@ -452,7 +452,7 @@ export const registerExecuteQueryTool = (server: McpServer, { client, requestSta
 				if (response.errors && response.errors.length > 0) {
 					const messages = response.errors.map(formatGraphQLError).join('\n- ');
 					return errorResult(
-						`Arranger rejected the query with GraphQL errors:\n- ${messages}\n\nReview the offending field(s) with get_catalogue_fields and rebuild the filter with build_sqon, then retry.`,
+						`Arranger rejected the query with GraphQL errors:\n- ${messages}\n\n${guidanceForGraphQLErrors(response.errors)}`,
 					);
 				}
 
