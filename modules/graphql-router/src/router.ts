@@ -220,7 +220,9 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 				index: configs[configRootProperties.ES_INDEX],
 				nestedFieldNames: getNestedFields(mappingFromIndex),
 				nestingPrefix: configs[configOptionalProperties.NESTING_PREFIX],
+				rootFieldNames,
 				searchClient: esClient,
+				unlistedRootFieldNames,
 			}),
 		);
 

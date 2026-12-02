@@ -7,7 +7,7 @@ import { catalogueSearch } from '#mapping/utils/esSearch.js';
 import { buildQuery } from '#middleware/index.js';
 import type { ResolvedSets } from '#sets/resolveSetFilters.js';
 import type { SearchClient, SearchClientSearchBody } from '#searchClient/types.js';
-import { chunksOf, setValuesFieldOf } from '#sets/setValues.js';
+import { chunksOf, type RootFieldNames, setValuesFieldOf } from '#sets/setValues.js';
 
 /**
  * How many of a set's ids one search names: below the engine's default `index.max_terms_count` of 65,536, and no
@@ -45,9 +45,11 @@ export const exactAnswerOf = (body: SearchClientSearchBody, catalogue: string): 
  * see, fetched under their filter, and the size counts what is kept; nothing says what was withheld. A set whose
  * path lies inside a nested field cannot be counted per record, so nothing of it is served.
  *
- * @param details the catalogue the set was saved from, the reader's server-side filter, and the stored set.
+ * @param details the catalogue the set was saved from, its root fields beside a nestingPrefix envelope, the reader's
+ *   server-side filter, and the stored set.
  * @returns the ids and size the reader is served, or null where the set cannot be checked.
- * @throws {Error} when any search fails or is not answered exactly, rather than serving a set it could not count.
+ * @throws {Error} when any search fails or is not answered exactly, rather than serving a set it could not count, and
+ *   when the set's path names a root field the catalogue no longer lists, rather than reading it at another path.
  */
 export const narrowSetForReader = async ({
 	catalogue,
@@ -59,9 +61,11 @@ export const narrowSetForReader = async ({
 	nestedFieldNames,
 	nestingPrefix,
 	resolvedSets,
+	rootFieldNames,
 	serverSideFilter,
 	set,
 	setsIndex,
+	unlistedRootFieldNames,
 }: {
 	catalogue: string;
 	chunkSize?: number;
@@ -76,7 +80,7 @@ export const narrowSetForReader = async ({
 	serverSideFilter: SqonNode;
 	set: StoredSet;
 	setsIndex: string | undefined;
-}): Promise<{ ids: string[]; size: number } | null> => {
+} & RootFieldNames): Promise<{ ids: string[]; size: number } | null> => {
 	const storedIds = [...set.ids];
 	const fieldName = set.path.split('__').join('.');
 	const insideNestedField = nestedFieldNames.some(
@@ -95,14 +99,16 @@ export const narrowSetForReader = async ({
 		nestedFieldNames,
 		nestingPrefix,
 		resolvedSets,
+		rootFieldNames,
 		setsIndex,
+		unlistedRootFieldNames,
 	});
 
 	if (isIncludeEverythingFilter(serverSideFilter) || Object.keys(serverQuery ?? {}).length === 0) {
 		return { ids: storedIds, size: set.size };
 	}
 
-	const esFieldName = setValuesFieldOf({ fieldName, nestingPrefix });
+	const esFieldName = setValuesFieldOf({ fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames });
 	const search = catalogueSearch({ catalogue, esClient, readPath: 'sets', serverSideFilter });
 
 	const countsAgree = async (chunk: string[]): Promise<boolean> => {

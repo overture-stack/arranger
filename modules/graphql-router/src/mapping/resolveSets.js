@@ -133,8 +133,10 @@ const anyRecordOutsideCreateFilter = async ({
 	pathlessIds,
 	pathValues,
 	resolvedSets,
+	rootFieldNames,
 	serverSideFilter,
 	setsIndex,
+	unlistedRootFieldNames,
 }) => {
 	const fieldName = path.split('__').join('.');
 
@@ -155,6 +157,8 @@ const anyRecordOutsideCreateFilter = async ({
 		legacyDateFieldNames,
 		nestedFieldNames,
 		nestingPrefix,
+		rootFieldNames,
+		unlistedRootFieldNames,
 		filters: viewAndNotCreate,
 		resolvedSets,
 		setsIndex,
@@ -185,8 +189,9 @@ const anyRecordOutsideCreateFilter = async ({
 	const pathlessChunks = chunksOf(pathlessIds, chunkSize);
 
 	return (
-		(await anyChunkHolds(pathValueChunks, (values) => setValuesTermsOf({ fieldName, nestingPrefix, values }))) ||
-		anyChunkHolds(pathlessChunks, (values) => setValuesTermsOf({ fieldName: '_id', nestingPrefix, values }))
+		(await anyChunkHolds(pathValueChunks, (values) =>
+			setValuesTermsOf({ fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames, values }),
+		)) || anyChunkHolds(pathlessChunks, (values) => setValuesTermsOf({ fieldName: '_id', nestingPrefix, values }))
 	);
 };
 
@@ -344,8 +349,10 @@ export const saveSet =
 				pathlessIds,
 				pathValues,
 				resolvedSets,
+				rootFieldNames,
 				serverSideFilter,
 				setsIndex,
+				unlistedRootFieldNames,
 			}).catch((error) => {
 				logEvent('error', 'sets.artifact_create_check_failed', { catalogue, message: error.message, path });
 				throw error;

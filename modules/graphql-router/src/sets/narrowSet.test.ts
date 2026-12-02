@@ -85,15 +85,21 @@ const narrow = ({
 	engine = createEngine(),
 	ids,
 	nestedFieldNames = [],
+	nestingPrefix,
 	path = 'name',
+	rootFieldNames,
 	serverSideFilter = RESOURCE_A,
+	unlistedRootFieldNames,
 }: {
 	chunkSize?: number;
 	engine?: ReturnType<typeof createEngine>;
 	ids: string[];
 	nestedFieldNames?: string[];
+	nestingPrefix?: string;
 	path?: string;
+	rootFieldNames?: string[];
 	serverSideFilter?: unknown;
+	unlistedRootFieldNames?: string[];
 }) =>
 	narrowSetForReader({
 		catalogue: 'record',
@@ -102,10 +108,12 @@ const narrow = ({
 		index: 'record_index',
 		legacyDateFieldNames: [],
 		nestedFieldNames,
-		nestingPrefix: undefined,
+		nestingPrefix,
+		rootFieldNames,
 		serverSideFilter: serverSideFilter as never,
 		set: { ids, path, size: ids.length },
 		setsIndex: 'record_sets',
+		unlistedRootFieldNames,
 	});
 
 /** The values each search named in its own `terms` clause on `fieldName`. */
@@ -184,5 +192,57 @@ suite('narrowSetForReader', () => {
 
 	test('rejects when a shard fails, rather than serving a set it could not count', async () => {
 		await assert.rejects(narrow({ engine: createEngine({ failedShards: 1 }), ids: ['p1', 'p3'] }));
+	});
+});
+
+suite('narrowSetForReader over root fields beside a nestingPrefix envelope', () => {
+	/** The stand-in records hold name and resource at the top level, so here they are the catalogue's root fields. */
+	const ROOT_RESOURCE_A = restrictingFilter({ fieldName: '_resource', values: ['A'] })(undefined);
+
+	test('narrows a set saved by a listed root field, matching its values at the root path', async () => {
+		// Given a catalogue under a data envelope listing name and resource as root fields, and a set saved by _name
+		const engine = createEngine();
+
+		// When the set is narrowed for a reader permitted resource A alone
+		const narrowed = await narrow({
+			engine,
+			ids: ['p1', 'p3'],
+			nestingPrefix: 'data',
+			path: '_name',
+			rootFieldNames: ['name', 'resource'],
+			serverSideFilter: ROOT_RESOURCE_A,
+		});
+
+		// Then the reader is served p1 alone, and every search matched the set's values on name itself
+		assert.deepEqual(narrowed, { ids: ['p1'], size: 1 });
+		assert.ok(engine.searches.length > 0);
+		assert.deepEqual(
+			termsSentOn(engine.searches, 'name'),
+			engine.searches.map(() => ['p1', 'p3']),
+		);
+	});
+
+	test('rejects a set saved by a root field the catalogue no longer lists, naming it, and asks the engine nothing', async () => {
+		// Given a set saved by _name, in a catalogue that has since stopped listing name
+		const engine = createEngine();
+
+		// When it is narrowed, Then it rejects naming the field, rather than reading it at another path
+		await assert.rejects(
+			narrow({
+				engine,
+				ids: ['p1', 'p3'],
+				nestingPrefix: 'data',
+				path: '_name',
+				rootFieldNames: ['resource'],
+				serverSideFilter: ROOT_RESOURCE_A,
+				unlistedRootFieldNames: ['name'],
+			}),
+			(error: unknown) => {
+				assert.equal((error as Error).name, 'RootFieldResolutionError');
+				assert.match((error as Error).message, /"_name".*does not list in rootFields/u);
+				return true;
+			},
+		);
+		assert.deepEqual(engine.searches, []);
 	});
 });

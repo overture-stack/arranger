@@ -8,6 +8,7 @@ import includeEverything from '#accessControl/includeEverything.js';
 import createConnectionResolvers from '#mapping/createConnectionResolvers.js';
 import getAggregationsResolver, { aggregationsToGraphql } from '#mapping/resolveAggregations.js';
 import resolveHits from '#mapping/resolveHits.js';
+import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext } from '#types.js';
 
@@ -167,6 +168,7 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 							nestedFieldNames: catalogueType.nested_fieldNames ?? [],
 							nestingPrefix: catalogueType.config?.[configOptionalProperties.NESTING_PREFIX],
 							resolvedSets,
+							rootFieldNames: catalogueType.config?.[NESTING_ROOT_FIELD_NAMES],
 							serverSideFilter,
 							set: {
 								ids: ids.filter(isString),
@@ -174,6 +176,7 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 								size: typeof node.size === 'number' ? node.size : ids.length,
 							},
 							setsIndex: catalogueType.setsIndex,
+							unlistedRootFieldNames: catalogueType.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES],
 						});
 					})(node.ids, node.path)
 				: Promise.resolve(null);

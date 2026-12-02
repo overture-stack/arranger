@@ -75,18 +75,19 @@ const countResponse = ({
 	},
 });
 
-/** A search engine holding INDEX_MAPPING, answering searches and query validations as told and recording each. */
+/** A search engine holding `mapping`, answering searches and query validations as told and recording each. */
 const createSearchEngine = ({
+	mapping = INDEX_MAPPING,
 	search = async () => countResponse({ total: 3 }),
 	validateQuery = async () => ({ body: { valid: true } }),
-}: { search?: EngineAnswer; validateQuery?: EngineAnswer } = {}) => {
+}: { mapping?: Record<string, unknown>; search?: EngineAnswer; validateQuery?: EngineAnswer } = {}) => {
 	const searches: EngineRequest[] = [];
 	const validations: EngineRequest[] = [];
 	const client = {
 		cat: { aliases: async () => ({ body: [] }) },
 		indices: {
 			getMapping: async ({ index }: { index: string }) => ({
-				body: { [index]: { mappings: { properties: INDEX_MAPPING } } },
+				body: { [index]: { mappings: { properties: mapping } } },
 			}),
 			validateQuery: async (request: EngineRequest) => {
 				validations.push(request);
@@ -115,13 +116,16 @@ const withConsoleCaptured = async <Result>(work: () => Promise<Result>): Promise
 	}
 };
 
-/** Builds a router over `engine`, returning the probe its onIndexMapping hook was handed. */
-const probeOf = async (engine: ReturnType<typeof createSearchEngine>): Promise<IndexProbe> => {
+/** Builds a router over `engine` from `configs`, returning the probe its onIndexMapping hook was handed. */
+const probeOf = async (
+	engine: ReturnType<typeof createSearchEngine>,
+	configs: Record<string, unknown> = CATALOGUE_CONFIGS,
+): Promise<IndexProbe> => {
 	const probes: IndexProbe[] = [];
 
 	await withConsoleCaptured(() =>
 		arrangerRouter({
-			configs: CATALOGUE_CONFIGS,
+			configs,
 			esClient: engine.client,
 			onIndexMapping: (mappingFromIndex, indexProbe) => {
 				probes.push(indexProbe);
@@ -362,5 +366,90 @@ suite('IndexProbe.countRecordsAndValues', () => {
 		// Then counting the records and values of the sample types rejects, before any search
 		await assertRejectsCarrying(probe.countRecordsAndValues('samples.sample_type'), 'nested field "samples"');
 		assert.deepEqual(engine.searches, []);
+	});
+});
+
+suite('IndexProbe over root fields beside a nestingPrefix envelope', () => {
+	/** A catalogue whose records hold study_id and organization beside the data envelope, listing study_id alone. */
+	const ROOT_FIELDS_MAPPING = {
+		...INDEX_MAPPING,
+		organization: { type: 'keyword' },
+		study_id: { type: 'keyword' },
+	};
+	const ROOT_FIELDS_CONFIGS = { ...CATALOGUE_CONFIGS, rootFields: ['study_id'] };
+
+	const conditionOn = (fieldName: string): SqonNode => ({
+		content: [{ content: { fieldName, value: ['A'] }, op: 'in' }],
+		op: 'and',
+	});
+	const COMPILED_ROOT_CONDITION = { bool: { must: [{ terms: { boost: 0, study_id: ['A'] } }] } };
+
+	test('validates a condition on a listed root field compiled against the root path, not the envelope', async () => {
+		// Given a probe of a catalogue listing study_id as a root field
+		const engine = createSearchEngine({ mapping: ROOT_FIELDS_MAPPING });
+		const probe = await probeOf(engine, ROOT_FIELDS_CONFIGS);
+
+		// When a condition on _study_id is validated
+		const validation = await probe.validate(conditionOn('_study_id'));
+
+		// Then the engine was asked about the query on study_id itself
+		assert.deepEqual(engine.validations, [
+			{ all_shards: true, body: { query: COMPILED_ROOT_CONDITION }, explain: true, index: ES_INDEX },
+		]);
+		assert.deepEqual(validation, { valid: true });
+	});
+
+	test('counts the records matching a condition on a listed root field at the root path', async () => {
+		// Given a probe of a catalogue listing study_id as a root field
+		const engine = createSearchEngine({ mapping: ROOT_FIELDS_MAPPING });
+		const probe = await probeOf(engine, ROOT_FIELDS_CONFIGS);
+
+		// When the records matching a condition on _study_id are counted
+		const count = await probe.countMatching(conditionOn('_study_id'));
+
+		// Then the search sent the condition on study_id itself
+		assert.equal(count, 3);
+		assert.deepEqual(engine.searches.at(-1)?.body, { query: COMPILED_ROOT_CONDITION, track_total_hits: true });
+	});
+
+	test("counts a listed root field's records and values at the root path", async () => {
+		// Given a probe of a catalogue listing study_id as a root field
+		const engine = createSearchEngine({
+			mapping: ROOT_FIELDS_MAPPING,
+			search: async () => countResponse({ total: 4, values: 4 }),
+		});
+		const probe = await probeOf(engine, ROOT_FIELDS_CONFIGS);
+
+		// When the records and values of _study_id are counted
+		const counts = await probe.countRecordsAndValues('_study_id');
+
+		// Then the one search asked about study_id itself, not data._study_id
+		assert.deepEqual(counts, { records: 4, values: 4 });
+		assert.deepEqual(engine.searches.at(-1), recordsAndValuesSearch('study_id'));
+	});
+
+	test('resolves a condition on an unlisted root field as not valid, naming the field, and asks the engine nothing', async () => {
+		// Given a probe of a catalogue that does not list organization
+		const engine = createSearchEngine({ mapping: ROOT_FIELDS_MAPPING });
+		const probe = await probeOf(engine, ROOT_FIELDS_CONFIGS);
+
+		// When a condition on _organization is validated
+		const validation = await probe.validate(conditionOn('_organization'));
+
+		// Then it is not valid, naming the field and the rule, and the engine was never asked
+		assert.equal(validation.valid, false);
+		assert.match(validation.valid ? '' : validation.explanation, /"_organization".*does not list in rootFields/u);
+		assert.deepEqual(engine.validations, []);
+	});
+
+	test('rejects counting an unlisted root field, asking the engine nothing', async () => {
+		// Given a probe of a catalogue that does not list organization
+		const engine = createSearchEngine({ mapping: ROOT_FIELDS_MAPPING });
+		const probe = await probeOf(engine, ROOT_FIELDS_CONFIGS);
+		const searchesBefore = engine.searches.length;
+
+		// When the records and values of _organization are counted, Then it rejects naming the field
+		await assertRejectsCarrying(probe.countRecordsAndValues('_organization'), '"_organization"');
+		assert.equal(engine.searches.length, searchesBefore);
 	});
 });

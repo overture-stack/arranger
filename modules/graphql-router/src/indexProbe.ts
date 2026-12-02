@@ -74,21 +74,35 @@ const engineExplanationOf = ({ error, explanations = [] }: SearchClientIndicesVa
  * mapping is fetched, so a missing client or index means construction has already gone wrong.
  *
  * @param nestedFieldNames the catalogue's nested fields, unprefixed, as the router's resolvers hand them to `buildQuery`.
+ * @param rootFieldNames the catalogue's root fields listed in `rootFields`, without their marker, so a condition or
+ *   field naming `_name` is read at `name` as every resolver reads it.
+ * @param unlistedRootFieldNames the catalogue's root fields that no `rootFields` entry lists, which no condition may name.
  */
 export const createIndexProbe = ({
 	index,
 	nestedFieldNames,
 	nestingPrefix,
+	rootFieldNames,
 	searchClient,
+	unlistedRootFieldNames,
 }: {
 	index?: string;
 	nestedFieldNames: string[];
 	nestingPrefix?: string;
+	rootFieldNames?: string[];
 	searchClient?: SearchClient;
+	unlistedRootFieldNames?: string[];
 }): IndexProbe => {
 	if (index && searchClient) {
 		const compile = (condition: SqonNode): object =>
-			buildQuery({ caller: 'indexProbe', filters: condition, nestedFieldNames, nestingPrefix });
+			buildQuery({
+				caller: 'indexProbe',
+				filters: condition,
+				nestedFieldNames,
+				nestingPrefix,
+				rootFieldNames,
+				unlistedRootFieldNames,
+			});
 
 		const compileForValidation = (condition: SqonNode): { explanation: string } | { query: object } => {
 			try {
@@ -151,7 +165,9 @@ export const createIndexProbe = ({
 				const nestedFieldName = nestedFieldHolding(fieldName, nestedFieldNames);
 
 				if (nestedFieldName === undefined) {
-					const fieldPath = applyNestingPrefix(fieldName, nestingPrefix) ?? fieldName;
+					const fieldPath =
+						applyNestingPrefix(fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
+						fieldName;
 					const failureMessage = `The search engine could not count the records and values of "${fieldName}".`;
 					const { aggregations, total } = await searchExactly({
 						aggs: { values: { value_count: { field: fieldPath } } },

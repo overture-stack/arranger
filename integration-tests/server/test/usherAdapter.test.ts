@@ -11,6 +11,8 @@ import {
 	RETRY_AFTER_SECONDS,
 	SUSPENDED_HEADER,
 } from '@overture-stack/usher-bridge--express';
+import type { SqonNode } from '@overture-stack/sqon';
+import { type CategoryName, canonicalRecordNarrowing, type Enforcement } from '@overture-stack/usher-types';
 import axios from 'axios';
 import dotenv from 'dotenv';
 import express, { type RequestHandler } from 'express';
@@ -33,9 +35,11 @@ import {
 	ABSENT_CATEGORIES_REGISTRATION,
 	ABSENT_CATEGORIES_UNMARKED,
 	ARTIFACT_CREATE,
+	type CatalogueRecord,
 	CATEGORY_CONDITIONS,
 	CATEGORY_FIELD,
 	categoryCondition,
+	CONFIGURED_RESOURCES,
 	CONTROLLED_ONLY_ANONYMOUS,
 	CONTROLLED_ONLY_REGISTRATION,
 	createRecordingLogger,
@@ -168,7 +172,13 @@ const recordRequestId: RequestHandler = (_request, response, next) => {
 	next();
 };
 
-type Catalogue = Readonly<{ esIndex: string; registration: KeyRegistration; setsIndex: string }>;
+type Catalogue = Readonly<{
+	/** Settings the catalogue adds to what every test catalogue sets, such as a nestingPrefix and its rootFields. */
+	configs?: Readonly<Record<string, unknown>>;
+	esIndex: string;
+	registration: KeyRegistration;
+	setsIndex: string;
+}>;
 
 type UsherHost = Served &
 	Readonly<{
@@ -211,7 +221,7 @@ const startUsherHost = async ({
 	// Each router gets what the image gives it, through the image's own wiring, so the two cannot drift.
 	const usherCatalogs = withUsherFilters(
 		Object.fromEntries(
-			Object.entries(catalogues).map(([id, { esIndex, setsIndex }]) => [
+			Object.entries(catalogues).map(([id, { configs, esIndex, setsIndex }]) => [
 				id,
 				{
 					documentType: DOCUMENT_TYPE,
@@ -219,6 +229,7 @@ const startUsherHost = async ({
 					esIndex,
 					sets: { index: setsIndex },
 					...(downloads && { downloads }),
+					...configs,
 				},
 			]),
 		),
@@ -303,8 +314,11 @@ const SAVE_SET_MUTATION = `mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TY
 const postGraphql = (target: Target, query: string, variables: Record<string, unknown> = {}) =>
 	axios.post(`${target.base}/graphql`, { query, variables }, { headers: target.headers, validateStatus: () => true });
 
-/** Posts an export of the identifying column, asking for `maxRows` when given, and returns the whole response. */
-const postExport = (target: Target, maxRows?: number) =>
+/**
+ * Posts an export of the identifying column, asking for `maxRows` when given, filtered by `sqon` when given, and
+ * returns the whole response.
+ */
+const postExport = (target: Target, maxRows?: number, sqon: Sqon | null = null) =>
 	axios.post(
 		`${target.base}/download`,
 		new URLSearchParams({
@@ -331,7 +345,7 @@ const postExport = (target: Target, maxRows?: number) =>
 						fileName: 'usher.tsv',
 						fileType: 'tsv',
 						...(maxRows !== undefined && { maxRows }),
-						sqon: null,
+						sqon,
 					},
 				],
 			}),
@@ -1511,6 +1525,280 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 				[[EVENTS.conditionRefused, 'error', CATALOGUE, 'global.embargoed']],
 			);
 			assert.ok(String(lines[0]?.fields['explanation'] ?? '').length > 0, JSON.stringify(lines));
+		});
+	});
+});
+
+suite('access fields that are root fields beside a nestingPrefix envelope', { concurrency: false }, () => {
+	const esIndex = 'testing-usher-adapter-root-fields';
+	const setsIndex = `${esIndex}-sets`;
+	const CATALOGUE = 'enveloped';
+	const ROOT_CATEGORY_FIELD = `_${CATEGORY_FIELD}`;
+	const ROOT_RESOURCE_FIELD = `_${RESOURCE_FIELD}`;
+	const SYSTEM_ID = 'systemId';
+
+	/** Every record field but the category and resource lives in the data envelope; organization is never listed. */
+	const ENVELOPED_MAPPING = {
+		[CATEGORY_FIELD]: { type: 'keyword' },
+		data: {
+			properties: {
+				files: INDEX_MAPPING.files,
+				name: INDEX_MAPPING.name,
+				sample_type: INDEX_MAPPING.sample_type,
+			},
+		},
+		organization: { type: 'keyword' },
+		[RESOURCE_FIELD]: { type: 'keyword' },
+		[SYSTEM_ID]: { type: 'keyword' },
+	};
+
+	const configsListing = (rootFields: readonly string[]) => ({ nestingPrefix: 'data', rootFields: [...rootFields] });
+	const LISTING_EVERY_ACCESS_FIELD = configsListing([CATEGORY_FIELD, RESOURCE_FIELD, SYSTEM_ID]);
+
+	/** A record of the shared fixture, enveloped, with h3 of HEART_STUDY lacking the category field. */
+	const enveloped = ({ data_category, study_id, ...data }: CatalogueRecord): Record<string, unknown> => ({
+		...(data_category === undefined ? {} : { [CATEGORY_FIELD]: data_category }),
+		data,
+		organization: 'SECRETORG',
+		[RESOURCE_FIELD]: study_id,
+		[SYSTEM_ID]: `SYS-${data.name}`,
+	});
+	const ENVELOPED_RECORDS = [
+		...RECORDS,
+		{ files: [{ file_type: 'bam' }], name: 'h3', sample_type: 'blood', study_id: 'HEART_STUDY' },
+	].map(enveloped);
+
+	const rootCategoryCondition = (value: string): SqonNode => ({
+		content: { fieldName: ROOT_CATEGORY_FIELD, value: [value] },
+		op: 'in',
+	});
+	const ROOT_CONDITIONS = {
+		'global.community-governed': rootCategoryCondition('community-governed'),
+		'global.controlled': rootCategoryCondition('controlled'),
+	};
+	const ROOT_REGISTRATION: RecordKeyRegistration = {
+		categories: { global: ROOT_CONDITIONS },
+		kind: 'record',
+		resourceFieldName: ROOT_RESOURCE_FIELD,
+		resources: [...CONFIGURED_RESOURCES],
+	};
+
+	/** HEART_STUDY held with its unmarked records and `heldCategories`, rendered on the root fields as the Bridge does. */
+	const heartHolding = (heldCategories: CategoryName[]): Enforcement => ({
+		kind: 'narrow',
+		sqon: canonicalRecordNarrowing({
+			globalCategories: ROOT_CONDITIONS,
+			heldResources: [{ heldCategories, resource: 'HEART_STUDY', resourceCategories: {}, unmarkedHeld: true }],
+			knownResources: [...CONFIGURED_RESOURCES],
+			resourceFieldName: ROOT_RESOURCE_FIELD,
+		}),
+	});
+	const HELD = {
+		heartControlled: heartHolding(['global.controlled']),
+		heartEvery: heartHolding(['global.community-governed', 'global.controlled']),
+		heartUnmarked: heartHolding([]),
+	};
+	const ROOT_TABLE: FakeBridgeTable = {
+		anonymous: { [CATALOGUE]: { kind: 'deny', reason: 'no-grants' } },
+		principals: Object.fromEntries(
+			Object.entries(HELD).map(([name, result]) => [
+				name,
+				{
+					artifactCreate: { [CATALOGUE]: result },
+					results: { [CATALOGUE]: result },
+					subject: `subject-${name}`,
+				},
+			]),
+		),
+	};
+
+	const rootReaders = readersFor({
+		documentType: DOCUMENT_TYPE,
+		facets: [ROOT_RESOURCE_FIELD, ROOT_CATEGORY_FIELD, 'sample_type'],
+		idField: ID_FIELD,
+	});
+
+	const startOver = (
+		registration: KeyRegistration,
+		configs: Readonly<Record<string, unknown>> = LISTING_EVERY_ACCESS_FIELD,
+		recording = createRecordingLogger(),
+	) =>
+		startUsherHost({
+			catalogues: { [CATALOGUE]: { configs, esIndex, registration, setsIndex } },
+			recording,
+			table: ROOT_TABLE,
+		});
+
+	const seedEnveloped = (records: Record<string, unknown>[]) =>
+		seedIndex({
+			esClient,
+			esIndex,
+			idField: SYSTEM_ID,
+			mappings: { mappings: { properties: structuredClone(ENVELOPED_MAPPING) } },
+			records,
+		});
+
+	const refusalOf = (startup: Promise<UsherHost>): Promise<string> =>
+		startup.then(
+			async (host) => {
+				await closeAll(host);
+				return 'started';
+			},
+			(error: unknown) => (error instanceof Error ? error.message : String(error)),
+		);
+
+	let host: UsherHost;
+	const recording = createRecordingLogger();
+
+	before(async () => {
+		await dropIndices(esClient, setsIndex);
+		await seedEnveloped(ENVELOPED_RECORDS);
+		host = await startOver(ROOT_REGISTRATION, LISTING_EVERY_ACCESS_FIELD, recording);
+	});
+
+	after(async () => {
+		await closeAll(host);
+		await dropIndices(esClient, esIndex, setsIndex);
+		assert.deepEqual(host?.bridge.unexpected ?? [], []);
+	});
+
+	test('starts, finding each condition and the resource field at their root paths, so no category matches nothing', () => {
+		// Then the catalogue registered, and startup logged nothing, where a probe reading the envelope would have
+		// counted no record for either category
+		assert.deepEqual(host.bridge.registered, [{ [CATALOGUE]: ROOT_REGISTRATION }]);
+		assert.deepEqual(recording.lines, []);
+	});
+
+	for (const [principal, visible] of [
+		['heartUnmarked', ['h2']],
+		['heartControlled', ['h1', 'h2']],
+		['heartEvery', ['h1', 'h2', 'h3']],
+	] as const) {
+		test(`${principal} sees ${visible.join(', ')} on every read path: a record lacking the root category field is restricted as carrying every category`, async () => {
+			assertRecordsAre(await rootReaders.recordsFor(host.targetFor(CATALOGUE, principal), null), visible);
+		});
+	}
+
+	test('refuses a catalogue whose root resource field holds several values in some record, naming the catalogue and the field', async () => {
+		// Given an index where one record holds two resource identifiers in the root resource field
+		const [first] = ENVELOPED_RECORDS;
+		await seedEnveloped([
+			...ENVELOPED_RECORDS,
+			{ ...first, [RESOURCE_FIELD]: ['HEART_STUDY', 'LUNG_COHORT'], [SYSTEM_ID]: 'SYS-h9' },
+		]);
+
+		try {
+			// When a host verifies the catalogue, Then startup is refused naming the catalogue and the root field
+			const refusal = await refusalOf(startOver(ROOT_REGISTRATION));
+			assert.ok(
+				[CATALOGUE, `"${ROOT_RESOURCE_FIELD}"`, 'more than one value'].every((name) => refusal.includes(name)),
+				refusal,
+			);
+		} finally {
+			await seedEnveloped(ENVELOPED_RECORDS);
+		}
+	});
+
+	test('refuses a category condition naming an unlisted root field, naming the catalogue, the category and the field', async () => {
+		// Given a category reading organization, which the catalogue does not list
+		const registration: RecordKeyRegistration = {
+			...ROOT_REGISTRATION,
+			categories: {
+				global: {
+					...ROOT_CONDITIONS,
+					'global.controlled': { content: { fieldName: '_organization', value: ['SECRETORG'] }, op: 'in' },
+				},
+			},
+		};
+
+		// When a host verifies the catalogue, Then startup is refused naming the catalogue, the category and the field
+		const refusal = await refusalOf(startOver(registration));
+		assert.ok(
+			[CATALOGUE, '"global.controlled"', '"_organization"'].every((name) => refusal.includes(name)),
+			refusal,
+		);
+		assert.equal(refusal.includes('RootFieldResolutionError'), false, refusal);
+	});
+
+	suite('a set saved by a root-field path', () => {
+		const SAVE_BY_SYSTEM_ID = `mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TYPE}, sqon: $sqon, path: "_${SYSTEM_ID}") { setId size } }`;
+		const SET_BY_ID = `query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { setId ids size } } } } }`;
+		const filtersFor = (setId: string) => asUisSend(clause('in', 'setId', [setId]));
+		let setId: string;
+
+		before(async () => {
+			const saved = await postGraphql(host.targetFor(CATALOGUE, 'heartControlled'), SAVE_BY_SYSTEM_ID, {
+				sqon: naming(['h1']),
+			});
+			assert.deepEqual(errorsOf(saved), []);
+			setId = saved.data.data?.saveSet?.setId;
+			assert.equal(typeof setId, 'string', JSON.stringify(saved.data));
+		});
+
+		test('passes the artifact-create check and is read back for its owner, matched on the root path', async () => {
+			// When its owner reads it from the sets connection
+			const { answer, calls } = await during(host, () =>
+				postGraphql(host.targetFor(CATALOGUE, 'heartControlled'), SET_BY_ID, { filters: filtersFor(setId) }),
+			);
+
+			// Then the owner is served it whole, checked by a search matching its values on systemId itself
+			assert.deepEqual(errorsOf(answer), []);
+			assert.deepEqual(answer.data.data?.sets?.hits?.edges?.[0]?.node, { ids: ['SYS-h1'], setId, size: 1 });
+			assert.ok(
+				calls.some(({ body }) => JSON.stringify(body).includes(`"terms":{"${SYSTEM_ID}":["SYS-h1"]}`)),
+				JSON.stringify(calls),
+			);
+		});
+
+		suite('once the catalogue stops listing that root field', () => {
+			let unlisting: UsherHost;
+
+			before(async () => {
+				unlisting = await startOver(ROOT_REGISTRATION, configsListing([CATEGORY_FIELD, RESOURCE_FIELD]));
+			});
+
+			after(async () => {
+				await closeAll(unlisting);
+			});
+
+			test("fails closed on the set's contents, logging an error naming the field", async (context) => {
+				// Given the server's error log
+				const errors = context.mock.method(console, 'error', () => undefined);
+
+				// When the owner reads the set
+				const answer = await postGraphql(unlisting.targetFor(CATALOGUE, 'heartControlled'), SET_BY_ID, {
+					filters: filtersFor(setId),
+				});
+
+				// Then its ids and size are refused with the server's fixed text, never read at another path, and the
+				// server logged the field
+				const node = answer.data.data?.sets?.hits?.edges?.[0]?.node;
+				assert.equal(node?.ids ?? null, null, JSON.stringify(answer.data));
+				assert.equal(node?.size ?? null, null, JSON.stringify(answer.data));
+				assert.ok(errorsOf(answer).length > 0, JSON.stringify(answer.data));
+				assert.equal(JSON.stringify(answer.data).includes(SYSTEM_ID), false, JSON.stringify(answer.data));
+				assert.ok(
+					errors.mock.calls.some(
+						(call) =>
+							eventOf(call) === 'graphql.failed' &&
+							String(JSON.parse(String(call.arguments[0])).error?.message).includes(`"_${SYSTEM_ID}"`),
+					),
+					JSON.stringify(errors.mock.calls.map((call) => call.arguments)),
+				);
+			});
+
+			test('refuses an export filtering on the field by the set, naming the field, and exports nothing', async () => {
+				// When the owner exports the records the set names on _systemId
+				const exported = await postExport(
+					unlisting.targetFor(CATALOGUE, 'heartControlled'),
+					undefined,
+					asUisSend(clause('in', `_${SYSTEM_ID}`, [`set_id:${setId}`])),
+				);
+
+				// Then the export is refused as the client's mistake, naming the field
+				assert.equal(exported.status, 400, exported.data);
+				assert.match(String(exported.data), new RegExp(`_${SYSTEM_ID}`, 'u'));
+			});
 		});
 	});
 });
