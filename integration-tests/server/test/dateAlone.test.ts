@@ -111,7 +111,7 @@ const startRouter = async ({ esIndex, nestingPrefix, setsIndex }: Layout) => {
 			documentType: DOCUMENT_TYPE,
 			enableSets: true,
 			esIndex,
-			...(nestingPrefix && { nestingPrefix }),
+			...(nestingPrefix && { nestingPrefix, rootFields: [] }),
 			sets: { index: setsIndex },
 		},
 		esClient,

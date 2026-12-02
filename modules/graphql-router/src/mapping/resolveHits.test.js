@@ -179,3 +179,26 @@ suite('hitsToEdges with a field the schema types as JSON', () => {
 		assert.deepEqual(warnings, []);
 	});
 });
+
+suite('hitsToEdges with root fields: one multi-value warning per value', () => {
+	test('warns once for the alias of an array-valued root field under a prefix, skipping the raw root field', async () => {
+		// Given an enveloped hit whose root tags holds several values, as unwrapSource leaves it
+		const hits = {
+			hits: [{ _id: 'DO_1', _source: { data: {}, tags: ['a', 'b'], _tags: ['a', 'b'] } }],
+		};
+
+		// When the hit is walked under the data prefix, with tags as a root field
+		const { results, warnings } = await hitsToEdges({
+			hits,
+			nestedFieldNames: [],
+			nestingPrefix: 'data',
+			rootFieldNames: ['tags'],
+			Parallel,
+		});
+
+		// Then one warning names the alias, and the alias holds the first value
+		assert.equal(warnings.length, 1);
+		assert.equal(warnings[0].fullPath, '_tags');
+		assert.equal(results[0].node._tags, 'a');
+	});
+});

@@ -6,6 +6,7 @@ import { graphql } from 'graphql';
 import { GraphQLJSON } from 'graphql-type-json';
 
 import getDefaultServerSideFilter from '#accessControl/getDefaultServerSideFilter.js';
+import { NESTING_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 
 import getAggregationsResolver from './resolveAggregations.js';
 
@@ -98,4 +99,90 @@ suite('getAggregationsResolver', () => {
 		const emitted = searchCalls[0].body.aggs;
 		assert.equal((emitted['bmi:global']?.aggs ?? emitted).bmi.terms.field, 'bmi');
 	});
+
+	test('aggregates a root field under its _name at the engine path without the envelope prefix, when nestingPrefix is configured', async () => {
+		// Given a catalogue with envelope data and a root field organization
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const searchCalls: any[] = [];
+		const esClient = {
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			search: async (params: any) => {
+				searchCalls.push(params);
+				return {
+					body: {
+						aggregations: {
+							_organization: { buckets: [{ key: 'OICR', doc_count: 2 }] },
+							'_organization:missing': { doc_count: 0 },
+						},
+					},
+				};
+			},
+		};
+		const schema = makeExecutableSchema({
+			typeDefs: `
+				scalar JSON
+				type Bucket { key: String, doc_count: Int }
+				type Aggregations { bucket_count: Int, buckets: [Bucket] }
+				type AggregationsMap { _organization: Aggregations }
+				type Query { aggregations(filters: JSON): AggregationsMap }
+			`,
+			resolvers: {
+				JSON: GraphQLJSON,
+				Query: {
+					aggregations: getAggregationsResolver({
+						type: buildType({ nestingPrefix: 'data', [NESTING_ROOT_FIELD_NAMES]: ['organization'] }),
+						getServerSideFilter: getDefaultServerSideFilter,
+					}),
+				},
+			},
+		});
+
+		// When the root field is aggregated
+		const result = await graphql({
+			schema,
+			source: `query { aggregations { _organization { bucket_count buckets { key doc_count } } } }`,
+			contextValue: { esClient },
+		});
+
+		// Then the aggregation queries organization, and the response stays keyed by _organization
+		assert.equal(result.errors, undefined);
+		const emitted = searchCalls[0].body.aggs;
+		const builtAggs = emitted['_organization:global']?.aggs ?? emitted;
+		assert.equal(builtAggs._organization.terms.field, 'organization');
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		assert.equal((result.data as any).aggregations._organization.buckets[0].key, 'OICR');
+	});
+
+	test('applies a server-side filter naming _systemId as the engine field, under a prefix', async () => {
+		// Given a server-side filter on the root field _systemId, under a prefix
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const searchCalls: any[] = [];
+		const esClient = {
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			search: async (params: any) => {
+				searchCalls.push(params);
+				return { body: { aggregations: { bmi: { buckets: [] }, 'bmi:missing': { doc_count: 0 } } } };
+			},
+		};
+		const type = buildType({ nestingPrefix: 'data', [NESTING_ROOT_FIELD_NAMES]: ['systemId'] });
+		const resolver = getAggregationsResolver({
+			type,
+			getServerSideFilter: () => ({ op: 'in', content: { fieldName: '_systemId', value: ['SYS1'] } }),
+		});
+		const schema = buildSchema(resolver);
+
+		// When the aggregations are read
+		const result = await graphql({
+			schema,
+			source: `query { aggregations { bmi { bucket_count } } }`,
+			contextValue: { esClient },
+		});
+
+		// Then the engine query filters on systemId, not on data._systemId
+		assert.equal(result.errors, undefined);
+		const query = JSON.stringify(searchCalls[0].body.query);
+		assert.ok(query.includes('"systemId"'), query);
+		assert.equal(query.includes('_systemId'), false, query);
+	});
+
 });

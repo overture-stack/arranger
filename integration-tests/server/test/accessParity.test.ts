@@ -466,3 +466,104 @@ suite(
 		}
 	},
 );
+
+suite("a facet's top_hits keeps to the access filter", { concurrency: false }, () => {
+	const esIndex = 'testing-access-top-hits';
+	const setsIndex = 'testing-access-top-hits-sets';
+	const routers: Record<string, Served> = {};
+
+	/**
+	 * Resources A and C, so categories x and y each mix permitted records with resource B's withheld ones, while
+	 * every category keeps a bucket, so a `top_hits` that ignored the access filter would show only in its record, not in the bucket keys.
+	 */
+	const PERMITTED_RESOURCES = ['A', 'C'];
+	const PERMITTED = RECORDS.filter(({ resource }) => PERMITTED_RESOURCES.includes(resource)).map(({ name }) => name);
+	const CATEGORY_OF: Readonly<Record<string, string | undefined>> = Object.fromEntries(
+		RECORDS.map(({ category, name }) => [name, category]),
+	);
+
+	/**
+	 * Each category bucket's key and the record name its `top_hits` returns, asking for as many records as there
+	 * are; the GraphQL router answers with the first alone, and none for the bucket of records missing a category.
+	 */
+	const topHitsOf = async (target: Served, filters: Sqon | null): Promise<{ key: string; name: string }[]> => {
+		const data = await graphql(
+			target,
+			`query ($filters: JSON) { ${DOCUMENT_TYPE} { aggregations(filters: $filters, aggregations_filter_themselves: false) { category { buckets { key top_hits(_source: ["name"], size: ${RECORDS.length}) } } } } }`,
+			{ filters },
+		);
+		const buckets: { key: string; top_hits: Record<string, unknown> }[] =
+			data[DOCUMENT_TYPE].aggregations.category.buckets;
+
+		return buckets
+			.filter(({ key }) => key !== '__missing__')
+			.map(({ key, top_hits }) => ({ key, name: String(top_hits.name) }));
+	};
+
+	/**
+	 * The withheld records are indexed first, in one shard, so they come first among a bucket's equal scores and a
+	 * `top_hits` that ignored the access filter would return one of them, so the test would see the leak.
+	 */
+	before(async () => {
+		await seedIndex({
+			esClient,
+			esIndex,
+			idField: 'name',
+			mappings: { ...MAPPINGS, settings: { number_of_shards: 1 } },
+			records: RECORDS.filter(({ name }) => PERMITTED.includes(name)),
+			recordsFirst: RECORDS.filter(({ name }) => !PERMITTED.includes(name)),
+		});
+		routers.none = await startCatalogue(esIndex, setsIndex);
+		routers.granted = await startCatalogue(esIndex, setsIndex, () => clause('in', 'resource', PERMITTED_RESOURCES));
+	});
+
+	after(async () => {
+		await closeAll(routers);
+		await dropIndices(esClient, esIndex, setsIndex);
+	});
+
+	test('returns a record of its own from every category with no access control, a withheld one first in each mixed category', async () => {
+		// Given no access control, When the category facet returns its top_hits
+		const buckets = await topHitsOf(routers.none, null);
+
+		// Then every category has a bucket, each carrying a record of its own
+		assert.deepEqual(buckets.map(({ key }) => key).sort(), ['x', 'y', 'z']);
+		assert.ok(
+			buckets.every(({ key, name }) => CATEGORY_OF[name] === key),
+			JSON.stringify(buckets),
+		);
+
+		// And each mixed category's first record is a withheld one, without which the cases below could not fail
+		assert.ok(
+			buckets.filter(({ key }) => ['x', 'y'].includes(key)).every(({ name }) => !PERMITTED.includes(name)),
+			`a mixed category no longer leads with a withheld record, so the cases below test nothing: ${JSON.stringify(buckets)}`,
+		);
+	});
+
+	for (const [description, filters] of [
+		['no client filter', null],
+		[
+			'a client filter on the faceted field, which the facet sets aside',
+			asUisSend(clause('in', 'category', ['x', 'y', 'z'])),
+		],
+	] as [string, Sqon | null][]) {
+		test(`each bucket's top_hits is a permitted record of its own, given ${description}`, async () => {
+			// Given an access filter permitting resources A and C, whose categories x and y also hold withheld records
+			const withheld = RECORDS.filter(({ name }) => !PERMITTED.includes(name));
+			assert.ok(
+				['x', 'y'].every((category) => withheld.some((record) => record.category === category)),
+				'no category mixes permitted and withheld records, so top_hits has nothing to pick wrongly',
+			);
+
+			// When the category facet returns its top_hits
+			const buckets = await topHitsOf(routers.granted, filters);
+
+			// Then each bucket carries a permitted record of its own, and the buckets are the permitted categories
+			assert.ok(
+				buckets.every(({ key, name }) => PERMITTED.includes(name) && CATEGORY_OF[name] === key),
+				JSON.stringify(buckets),
+			);
+			assert.deepEqual(buckets.map(({ key }) => key).sort(), ['x', 'y', 'z']);
+		});
+	}
+});

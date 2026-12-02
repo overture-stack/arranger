@@ -126,3 +126,39 @@ suite('middleware/injectNestedFiltersToAggs', () => {
 	});
 
 });
+
+suite('injectNestedFiltersToAggs with root fields', () => {
+	test('compares a root field aggregation, _organization, against a nested filter on its engine path', () => {
+		// Given a nested aggregation on the root field _organization, and a nested filter on organization
+		const aggs = {
+			'_organization:nested': {
+				nested: { path: 'organization' },
+				aggs: {
+					_organization: {
+						terms: { field: 'organization', size: 300000 },
+					},
+				},
+			},
+		};
+
+		const nestedSqonFilters = {
+			organization: [
+				{
+					op: 'in',
+					content: { fieldName: 'organization', value: ['OICR'] },
+				},
+			],
+		};
+
+		// When the nested filters are injected, with systemId and organization as root fields
+		const result = injectNestedFiltersToAggs({
+			aggs,
+			nestedSqonFilters,
+			nestingPrefix: 'data',
+			rootFieldNames: ['organization'],
+		});
+
+		// Then the filter on the same field is excluded from the aggregation's own should clause
+		assert.deepEqual(result['_organization:nested'].aggs['organization:filtered'].filter.bool.should, []);
+	});
+});

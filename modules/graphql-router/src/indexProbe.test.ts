@@ -13,7 +13,7 @@ type EngineRequest = Record<string, unknown>;
 type EngineAnswer = (request: EngineRequest) => Promise<{ body: Record<string, unknown> }>;
 
 const ES_INDEX = 'donor_index';
-const CATALOGUE_CONFIGS = { documentType: 'donor', esIndex: ES_INDEX, nestingPrefix: 'data' };
+const CATALOGUE_CONFIGS = { documentType: 'donor', esIndex: ES_INDEX, nestingPrefix: 'data', rootFields: [] };
 const INDEX_MAPPING = {
 	data: {
 		properties: {

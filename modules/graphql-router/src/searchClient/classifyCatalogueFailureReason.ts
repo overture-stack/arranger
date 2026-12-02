@@ -5,6 +5,8 @@ export const catalogueErrorCodes = {
 	MAPPING_FETCH_ERROR: 'mapping_fetch_error',
 	NESTING_PREFIX_NOT_FOUND: 'nesting_prefix_not_found',
 	PERMISSION_DENIED: 'permission_denied',
+	ROOT_FIELD_NAME_CONFLICT: 'root_field_name_conflict',
+	ROOT_FIELDS_INVALID: 'root_fields_invalid',
 	SCHEMA_BUILD_ERROR: 'schema_build_error',
 	UNKNOWN_ERROR: 'unknown_error',
 } as const;
@@ -22,6 +24,12 @@ export const SCHEMA_BUILD_ERROR_NAME = 'SchemaBuildError';
 
 /** `Error.name` set when a catalogue's configured `nestingPrefix` doesn't match anything in its real index mapping. */
 export const NESTING_PREFIX_NOT_FOUND_ERROR_NAME = 'NestingPrefixNotFoundError';
+
+/** `Error.name` set when a catalogue's root field would expose a name the rule for `_name` root fields refuses. */
+export const ROOT_FIELD_NAME_CONFLICT_ERROR_NAME = 'RootFieldNameConflictError';
+
+/** `Error.name` set when `nestingPrefix` and `rootFields` are not both set, or both left out, so the rule that they go together fails. */
+export const ROOT_FIELDS_INVALID_ERROR_NAME = 'RootFieldsInvalidError';
 
 // Names used by both @elastic/elasticsearch and @opensearch-project/opensearch client errors
 // for a failure to reach or get a timely response from the cluster, as opposed to a valid
@@ -55,6 +63,12 @@ const isSchemaBuildError = (value: unknown): value is Error =>
 
 const isNestingPrefixNotFoundError = (value: unknown): value is Error =>
 	value instanceof Error && value.name === NESTING_PREFIX_NOT_FOUND_ERROR_NAME;
+
+const isRootFieldNameConflictError = (value: unknown): value is Error =>
+	value instanceof Error && value.name === ROOT_FIELD_NAME_CONFLICT_ERROR_NAME;
+
+const isRootFieldsInvalidError = (value: unknown): value is Error =>
+	value instanceof Error && value.name === ROOT_FIELDS_INVALID_ERROR_NAME;
 
 /**
  * Classifies why a catalogue failed to load into a machine-readable error code and a curated,
@@ -98,6 +112,24 @@ export const classifyCatalogueFailureReason = (error: unknown): CatalogueErrorDe
 		return {
 			code: catalogueErrorCodes.NESTING_PREFIX_NOT_FOUND,
 			message: nestingPrefixError.message,
+		};
+	}
+
+	const rootFieldConflictError = findInCauseChain(error, isRootFieldNameConflictError);
+
+	if (rootFieldConflictError) {
+		return {
+			code: catalogueErrorCodes.ROOT_FIELD_NAME_CONFLICT,
+			message: rootFieldConflictError.message,
+		};
+	}
+
+	const rootFieldsInvalidError = findInCauseChain(error, isRootFieldsInvalidError);
+
+	if (rootFieldsInvalidError) {
+		return {
+			code: catalogueErrorCodes.ROOT_FIELDS_INVALID,
+			message: rootFieldsInvalidError.message,
 		};
 	}
 

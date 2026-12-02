@@ -136,6 +136,7 @@ export const dataStream = async ({ ctx: givenContext, getRequester, getServerSid
 
 	const source = await getAllData({
 		chunkSize: chunkSize ?? defaultChunkSize,
+		columns,
 		ctx,
 		getRequester,
 		getServerSideFilter,

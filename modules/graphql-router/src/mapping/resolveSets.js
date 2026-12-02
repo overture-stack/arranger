@@ -10,7 +10,15 @@ import {
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import includeEverything, { isIncludeEverythingFilter } from '#accessControl/includeEverything.js';
 import { buildQuery } from '#middleware/index.js';
-import { applyNestingPrefix, unwrapHits } from '#middleware/utils/nestingPrefix.js';
+import {
+	applyNestingPrefix,
+	assertListedPath,
+	assertListedRootFields,
+	NESTING_ROOT_FIELD_NAMES,
+	NESTING_UNLISTED_ROOT_FIELD_NAMES,
+	restrictedSourceOf,
+	unwrapHits,
+} from '#middleware/utils/nestingPrefix.js';
 import { setFilterResolverFor } from '#sets/resolveSetFilters.js';
 import { requesterOf, savedAttributionFor } from '#sets/setsAccess.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
@@ -30,6 +38,8 @@ const retrieveSetIds = async ({
 	path,
 	sort,
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	BULK_SIZE = 1000,
 	trackTotalHits = true,
 }) => {
@@ -39,6 +49,8 @@ const retrieveSetIds = async ({
 	const sourcePath = `_source.${path.split('__').join('.')}`;
 
 	const search = async ({ searchAfter } = {}) => {
+		// Under a prefix the engine returns only the envelope and listed root fields (see restrictedSourceOf).
+		const source = restrictedSourceOf(nestingPrefix, rootFieldNames);
 		const body = {
 			...(!isEmpty(query) && { query }),
 			...(searchAfter && {
@@ -48,18 +60,20 @@ const retrieveSetIds = async ({
 
 		const response = await searchCatalogue({
 			index,
-			// `_id` is an ES meta field, never part of the document's own data, so it must never be
-			// prefixed even when the catalogue's real fields live under a nestingPrefix envelope.
+			// `applyNestingPrefix` passes the engine's `_id` through unchanged, so the default sort's `_id` is never
+			// prefixed, even when the catalogue's real fields live under a nestingPrefix envelope.
 			sort: engineSort.map(
 				({ fieldName, order }) =>
-					`${fieldName === '_id' ? fieldName : applyNestingPrefix(fieldName, nestingPrefix)}:${order || 'asc'}`,
+					`${applyNestingPrefix(fieldName, nestingPrefix, rootFieldNames, unlistedRootFieldNames)}:${order || 'asc'}`,
 			),
 			size: BULK_SIZE,
 			track_total_hits: trackTotalHits,
+			...(source && { _source: source }),
 			body,
 		});
 
-		const hits = unwrapHits(response?.body?.hits, nestingPrefix)?.hits ?? [];
+		const hits =
+			unwrapHits(response?.body?.hits, nestingPrefix, rootFieldNames, unlistedRootFieldNames)?.hits ?? [];
 		// A hit lacking the path saves its `_id` as its value, and is reported apart so a check can match it by `_id`.
 		const pathlessHits = hits.filter((hit) => get(hit, sourcePath) === undefined);
 
@@ -256,6 +270,19 @@ export const saveSet =
 		const catalogueType = types.find(([, x]) => x.name === type)[1];
 		const { nested_fieldNames: nestedFieldNames, index, config } = catalogueType;
 		const nestingPrefix = config?.[configOptionalProperties.NESTING_PREFIX];
+		const rootFieldNames = config?.[NESTING_ROOT_FIELD_NAMES];
+		const unlistedRootFieldNames = config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES];
+
+		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertListedRootFields({
+			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
+			nestingPrefix,
+			sqon,
+			unlistedRootFieldNames,
+		});
+
+		// The path is read from each hit, so a path naming an unlisted root field is refused before any search.
+		assertListedPath({ nestingPrefix, path, unlistedRootFieldNames });
 
 		const resolveSets = setFilterResolverFor({ context, enableSets, esClient, getRequester, setsIndex, setsScope });
 		const compiledFilter = compileFilter({
@@ -270,6 +297,8 @@ export const saveSet =
 			legacyDateFieldNames: catalogueType.legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: compiledFilter,
 			resolvedSets,
 			setsIndex,
@@ -280,6 +309,8 @@ export const saveSet =
 			query,
 			path,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			searchCatalogue: catalogueSearch({
 				catalogue: catalogueType.label ?? catalogueType.name,
 				esClient,

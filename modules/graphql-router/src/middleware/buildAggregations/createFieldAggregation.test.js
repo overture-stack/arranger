@@ -354,3 +354,28 @@ suite("a bucket's filter_by_term", () => {
 		);
 	});
 });
+
+suite('createFieldAggregation top_hits with a prefix and root fields', () => {
+	test('resolves each top_hits _source entry through the envelope prefix and the root field names', () => {
+		// Given a term aggregation on bmi whose top hits ask for a root field and an envelope field
+		const input = {
+			esFieldName: 'data.bmi',
+			fieldName: 'bmi',
+			graphqlField: {
+				buckets: {
+					top_hits: {
+						__arguments: [{ _source: { value: ['_systemId', 'bmi'] } }, { size: { value: 1 } }],
+					},
+				},
+			},
+			nestingPrefix: 'data',
+			rootFieldNames: ['systemId'],
+		};
+
+		// When the aggregation is built
+		const output = JSON.stringify(createFieldAggregation(input));
+
+		// Then the top hits request the engine path of each entry
+		assert.ok(output.includes('"_source":["systemId","data.bmi"]'), output);
+	});
+});

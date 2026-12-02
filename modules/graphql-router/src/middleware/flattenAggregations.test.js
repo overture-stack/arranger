@@ -337,3 +337,33 @@ suite('middleware/flattenAggregtions', () => {
 	});
 
 });
+
+suite('flattenAggregations top_hits with root fields', () => {
+	test('exposes a root field in a top_hits bucket as its _name, beside the envelope fields', () => {
+		// Given a top_hits bucket whose _source holds an envelope and a root field systemId
+		const input = {
+			bmi: {
+				buckets: [
+					{
+						key: 'normal',
+						doc_count: 1,
+						'bmi.hits': {
+							hits: { hits: [{ _source: { data: { bmi: 22.5 }, systemId: 'SYS1' } }] },
+						},
+					},
+				],
+			},
+		};
+
+		// When the aggregations are flattened with systemId as a root field
+		const output = flattenAggregations({
+			aggregations: input,
+			nestingPrefix: 'data',
+			rootFieldNames: ['systemId'],
+		});
+
+		// Then the bucket's top hit carries _systemId
+		assert.equal(output.bmi.buckets[0].top_hits._systemId, 'SYS1');
+		assert.equal(output.bmi.buckets[0].top_hits.bmi, 22.5);
+	});
+});

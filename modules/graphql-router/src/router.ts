@@ -23,8 +23,8 @@ import { createIndexProbe, type IndexProbe } from '#indexProbe.js';
 import { buildCatalogueIntrospectionBody } from '#introspection/buildCatalogueIntrospection.js';
 import getNestedFields from '#mapping/getNestedFields.js';
 import resolveCatalogueFields from '#mapping/resolveCatalogueFields.js';
-import { getIndexMapping } from '#searchClient/index.js';
-import buildSearchClient, { type SearchClient } from '#searchClient/index.js';
+import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
+import buildSearchClient, { getIndexMappingWithRootFields, type SearchClient } from '#searchClient/index.js';
 import type { SetsIndexPeer } from '#sets/setsIndexGroups.js';
 import type { SetsIndexResolution } from '#sets/resolveSetsIndex.js';
 import { type GetRequesterFn, narrowsSetRecords } from '#sets/setsAccess.js';
@@ -176,7 +176,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			});
 		}
 
-		const { enableAdmin, enableDebug, esHost, esPass, esUser, searchEngine, ...configs } = validateConfigs(
+		const { enableAdmin, enableDebug, esHost, esPass, esUser, searchEngine, ...validatedConfigs } = validateConfigs(
 			aggregatedConfigs,
 			customEsClient,
 		);
@@ -193,12 +193,26 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 				username: esUser,
 			}));
 
-		const mappingFromIndex = await getIndexMapping({
+		const {
+			mapping: mappingFromIndex,
+			rootFieldNames,
+			unlistedRootFieldNames,
+		} = await getIndexMappingWithRootFields({
+			catalogue: label,
 			enableDebug,
-			nestingPrefix: configs[configOptionalProperties.NESTING_PREFIX],
+			nestingPrefix: validatedConfigs[configOptionalProperties.NESTING_PREFIX],
+			rootFields: validatedConfigs[configOptionalProperties.ROOT_FIELDS],
 			searchClient: esClient,
-			esIndex: configs[configRootProperties.ES_INDEX],
+			esIndex: validatedConfigs[configRootProperties.ES_INDEX],
 		});
+
+		// The root fields travel with the config to every resolver and export, so each prefixed or root-field name
+		// resolves to its engine path (see NESTING_ROOT_FIELD_NAMES in middleware/utils/nestingPrefix.ts).
+		const configs = {
+			...validatedConfigs,
+			[NESTING_ROOT_FIELD_NAMES]: rootFieldNames,
+			[NESTING_UNLISTED_ROOT_FIELD_NAMES]: unlistedRootFieldNames,
+		};
 
 		onIndexMapping?.(
 			structuredClone(mappingFromIndex),

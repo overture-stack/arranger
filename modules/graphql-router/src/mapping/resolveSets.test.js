@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
 import getDefaultServerSideFilter from '#accessControl/getDefaultServerSideFilter.js';
+import { NESTING_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import { isSetsDisabledError } from '#sets/SetsDisabledError.js';
 
 import { saveSet } from './resolveSets.js';
@@ -695,5 +696,40 @@ suite('saveSet records the catalogue a set was saved from', () => {
 			JSON.stringify(searchCalls[0]?.body?.query ?? {}),
 			/"terms":\{"submitter_donor_id":\[\],"boost":0\}/u,
 		);
+	});
+});
+
+suite('saveSet with root fields', () => {
+	test('sorts a saved set on a root field by its plain engine field, under a prefix', async () => {
+		// Given a prefixed catalogue whose root field systemId is exposed as _systemId
+		const searchCalls = [];
+		const esClient = {
+			search: async (params) => {
+				searchCalls.push(params);
+				return { body: { hits: { hits: [], total: { value: 0 } } } };
+			},
+			index: async () => undefined,
+		};
+
+		// When a set is saved sorted on _systemId
+		await saveSet({
+			enableSets: true,
+			getServerSideFilter: getDefaultServerSideFilter,
+			setsIndex: 'arranger-sets',
+			types: buildTypes({ nestingPrefix: 'data', [NESTING_ROOT_FIELD_NAMES]: ['systemId'] }),
+		})(
+			null,
+			{
+				type: 'donor',
+				userId: 'user-1',
+				sqon: { op: 'and', content: [] },
+				path: 'submitter_donor_id',
+				sort: [{ fieldName: '_systemId', order: 'asc' }],
+			},
+			{ esClient },
+		);
+
+		// Then the sort goes to systemId, not data._systemId
+		assert.deepEqual(searchCalls[0].sort, ['systemId:asc', '_id:asc']);
 	});
 });

@@ -86,7 +86,7 @@ const startRouter = async (
 	getServerSideFilter?: (context: unknown) => Sqon,
 ) => {
 	const router = await arrangerRouter({
-		configs: { documentType: DOCUMENT_TYPE, esIndex, ...(nestingPrefix && { nestingPrefix }) },
+		configs: { documentType: DOCUMENT_TYPE, esIndex, ...(nestingPrefix && { nestingPrefix, rootFields: [] }) },
 		esClient,
 		...(getServerSideFilter && { getServerSideFilter: getServerSideFilter as never }),
 	});

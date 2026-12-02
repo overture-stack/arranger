@@ -6,7 +6,14 @@ import { chunk, isObject, flattenDeep } from 'lodash-es';
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 // import { ENV_CONFIG } from '#config/index.js';
 import { buildQuery, isESValueSafeJSInt } from '#middleware/index.js';
-import { applyNestingPrefix, applyNestingPrefixToFieldNames, unwrapHits } from '#middleware/utils/nestingPrefix.js';
+import {
+	applyNestingPrefix,
+	applyNestingPrefixToFieldNames,
+	assertListedRootFields,
+	NESTING_ROOT_FIELD_NAMES,
+	NESTING_UNLISTED_ROOT_FIELD_NAMES,
+	unwrapHits,
+} from '#middleware/utils/nestingPrefix.js';
 import { setFilterResolverFor } from '#sets/resolveSetFilters.js';
 
 import compileFilter from './utils/compileFilter.js';
@@ -52,6 +59,7 @@ const processChunk = ({
 	jsonFieldPaths = [],
 	nestedFieldNames,
 	nestingPrefix,
+	rootFieldNames = [],
 }) => {
 	const warnings = [];
 	// unwrapSource (middleware/utils/nestingPrefix.ts) merges the envelope's contents onto the top
@@ -62,6 +70,10 @@ const processChunk = ({
 	// (e.g. "data.x") no real GraphQL query can ever select. Skipping it here, not in nestingPrefix.ts,
 	// since this is the one place that leftover key's presence actually causes an observable problem.
 	const envelopeKey = nestingPrefix?.split('.')[0];
+
+	// Under a prefix, a root field beside the envelope is walked under its `_name` alone, so its raw key is skipped
+	// here, the way the envelope key is. Without a prefix there are no root fields, so nothing is skipped.
+	const isSkippedTopLevelKey = (fieldName) => Boolean(nestingPrefix) && rootFieldNames.includes(fieldName);
 
 	const resolveCopiedTo = ({ node }) => {
 		const foundValues = Object.entries(copyToSourceFields).reduce((acc, pair) => {
@@ -97,7 +109,7 @@ const processChunk = ({
 				const fieldName = entry[0];
 				const hits = entry[1];
 
-				if (parent === '' && fieldName === envelopeKey) {
+				if (parent === '' && (fieldName === envelopeKey || isSkippedTopLevelKey(fieldName))) {
 					return acc;
 				}
 
@@ -211,6 +223,7 @@ export const hitsToEdges = ({
 	nestedFieldNames,
 	nestingPrefix,
 	Parallel,
+	rootFieldNames = [],
 	systemCores = process?.env?.SYSTEM_CORES || 2,
 }) => {
 	const extendedFieldsObj = extendedFields.reduce(
@@ -240,6 +253,7 @@ export const hitsToEdges = ({
 			jsonFieldPaths,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
 		};
 
 		//Parallel.spawn output has a .then but it's not returning an actual promise
@@ -306,11 +320,23 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 		const fields = getFields(info);
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
-		const esNestedFieldNames = applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix) ?? nestedFieldNames;
+		const rootFieldNames = type.config?.[NESTING_ROOT_FIELD_NAMES];
+		const unlistedRootFieldNames = type.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES];
+		const esNestedFieldNames =
+			applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
+			nestedFieldNames;
 
 		const { esClient } = context;
 		const { extendedFields } = type;
 		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter, readPath: 'hits' });
+
+		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertListedRootFields({
+			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
+			nestingPrefix,
+			sqon: filters,
+			unlistedRootFieldNames,
+		});
 
 		const resolveSets = setFilterResolverFor({
 			context,
@@ -332,6 +358,8 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 			legacyDateFieldNames: type.legacyDateFieldNames,
 			nestedFieldNames,
 			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			filters: compiledFilter,
 			resolvedSets,
 			setsIndex: type.setsIndex,
@@ -346,7 +374,12 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 		if (sort && sort.length) {
 			// TODO: add query here to sort based on result. https://www.elastic.co/guide/en/elasticsearch/guide/current/nested-sorting.html
 			body.sort = sort.map(({ fieldName, missing, order, ...rest }) => {
-				const esFieldName = applyNestingPrefix(fieldName, nestingPrefix);
+				const esFieldName = applyNestingPrefix(
+					fieldName,
+					nestingPrefix,
+					rootFieldNames,
+					unlistedRootFieldNames,
+				);
 				const nested_path = esNestedFieldNames
 					.filter((nestedFieldName) => esFieldName.indexOf(nestedFieldName) === 0)
 					.reduce((deepestPath, path) => (deepestPath.length > path.length ? deepestPath : path), '');
@@ -383,7 +416,7 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 		// fields like `id` that never came from the mapping.
 		const rawTopLevelNames = type.graphqlNameRegistry?.rawTopLevelNamesByGraphqlName || {};
 		const sourceFields = nestingPrefix
-			? [nestingPrefix]
+			? [nestingPrefix, ...(rootFieldNames ?? [])]
 			: [
 					...((fields.edges &&
 						Object.keys(fields.edges.node || {}).map((name) => rawTopLevelNames[name] ?? name)) ||
@@ -407,7 +440,10 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 			body,
 		});
 
-		const hits = unwrapHits(searchResult?.body?.hits, nestingPrefix) || { hits: [], total: { value: 0 } };
+		const hits = unwrapHits(searchResult?.body?.hits, nestingPrefix, rootFieldNames, unlistedRootFieldNames) || {
+			hits: [],
+			total: { value: 0 },
+		};
 
 		return {
 			edges: () =>
@@ -420,6 +456,7 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 					nestedFieldNames,
 					nestingPrefix,
 					Parallel,
+					rootFieldNames,
 				}).then(({ results, warnings }) => {
 					if (warnings.length) {
 						// Aggregated per field, not logged per hit: a query touching many hits with the

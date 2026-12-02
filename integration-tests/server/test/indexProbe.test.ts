@@ -70,7 +70,7 @@ suite("the index probe answers from the catalogue's own index", { concurrency: f
 		await esClient.indices.refresh({ index: ES_INDEX });
 
 		await arrangerRouter({
-			configs: { documentType: 'record', esIndex: ES_INDEX, nestingPrefix: NESTING_PREFIX },
+			configs: { documentType: 'record', esIndex: ES_INDEX, nestingPrefix: NESTING_PREFIX, rootFields: [] },
 			esClient,
 			onIndexMapping: (mappingFromIndex, indexProbe) => {
 				probe = indexProbe;

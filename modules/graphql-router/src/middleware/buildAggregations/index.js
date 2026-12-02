@@ -140,6 +140,8 @@ function wrapWithFilters({
  * @param {string[]} [args.legacyDateFieldNames] Date fields whose format holds the legacy pattern.
  * @param {string[]} [args.nestedFieldNames] Paths mapped as `nested`.
  * @param {string} [args.nestingPrefix] Prefix applied to field names before compilation.
+ * @param {string[]} [args.rootFieldNames] Names exposed as `_name` beside the envelope, resolved without the prefix.
+ * @param {string[]} [args.unlistedRootFieldNames] Top-level names beside the envelope that are not exposed; resolving one throws.
  * @param {Record<string, string>} [args.rawPathsByGraphqlFlatName] Each flattened GraphQL name's ES path.
  * @param {object} [args.serverSideQuery] The access-control filter, compiled alone.
  * @param {string} [args.setsIndex] The catalogue's own sets index.
@@ -155,6 +157,8 @@ const buildAggregations = ({
 	legacyDateFieldNames: rawLegacyDateFieldNames = [],
 	nestedFieldNames: rawNestedFieldNames,
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	rawPathsByGraphqlFlatName = {},
 	serverSideQuery,
 	setsIndex,
@@ -162,13 +166,20 @@ const buildAggregations = ({
 	sqon,
 }) => {
 	const legacyDateFieldNames =
-		applyNestingPrefixToFieldNames(rawLegacyDateFieldNames, nestingPrefix) ?? rawLegacyDateFieldNames;
+		applyNestingPrefixToFieldNames(
+			rawLegacyDateFieldNames,
+			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
+		) ?? rawLegacyDateFieldNames;
 	const nestedFieldNames =
-		applyNestingPrefixToFieldNames(rawNestedFieldNames, nestingPrefix) ?? rawNestedFieldNames ?? [];
+		applyNestingPrefixToFieldNames(rawNestedFieldNames, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
+		rawNestedFieldNames ??
+		[];
 	// Where client filters are disabled, no facet reads the client's filter, as the query does not.
 	const normalizedSqon = disableClientFilters
 		? undefined
-		: normalizeFilters(applyNestingPrefixToSqon(sqon, nestingPrefix));
+		: normalizeFilters(applyNestingPrefixToSqon(sqon, nestingPrefix, rootFieldNames, unlistedRootFieldNames));
 	const aggs = Object.entries(graphqlFields).reduce((aggregations, [fieldKey, graphqlField]) => {
 		const fieldName = fieldKey.replace(/__/g, '.');
 		// `fieldName` stays the response key; only the ES path is translated back. Undoing `__`
@@ -176,7 +187,7 @@ const buildAggregations = ({
 		// Elasticsearch as `qc_metrics.batch_id` and match nothing. Also feeds the raw-name
 		// comparisons below.
 		const rawFieldPath = rawPathsByGraphqlFlatName[fieldKey] ?? fieldName;
-		const esFieldName = applyNestingPrefix(rawFieldPath, nestingPrefix);
+		const esFieldName = applyNestingPrefix(rawFieldPath, nestingPrefix, rootFieldNames, unlistedRootFieldNames);
 		const nestedPaths = getNestedPathsInField({ fieldName: esFieldName, nestedFieldNames });
 		const innermostPath = nestedPaths.at(-1);
 		const contentsFiltered = (normalizedSqon?.content || []).filter((c) =>
@@ -208,6 +219,9 @@ const buildAggregations = ({
 			graphqlField,
 			isNested: nestedPaths.length,
 			legacyDateFieldNames,
+			nestingPrefix,
+			rootFieldNames,
+			unlistedRootFieldNames,
 			setsIndex,
 			resolvedSets,
 			termFilters,
@@ -245,6 +259,8 @@ const buildAggregations = ({
 		legacyDateFieldNames,
 		nestedSqonFilters,
 		nestingPrefix,
+		rootFieldNames,
+		unlistedRootFieldNames,
 		setsIndex,
 		resolvedSets,
 	});

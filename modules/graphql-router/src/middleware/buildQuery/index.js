@@ -438,6 +438,8 @@ export const opSwitch = ({
  * @param {boolean} [args.enableSets] Whether saved sets are enabled. Absent means they are not, so a `set_id:` value is refused before any lookup.
  * @param {string[]} [args.nestedFieldNames] Paths mapped as `nested`, so their clauses are wrapped.
  * @param {string} [args.nestingPrefix] Prefix applied to field names before compilation.
+ * @param {string[]} [args.rootFieldNames] Names exposed as `_name` beside the envelope, resolved without the prefix.
+ * @param {string[]} [args.unlistedRootFieldNames] Top-level names beside the envelope that are not exposed; resolving one throws.
  * @param {string} [args.setsIndex] The catalogue's own sets index, where a `set_id:` value is looked up.
  * @param {ReadonlyMap<string, readonly string[] | null>} [args.resolvedSets] The saved sets a request resolved under
  *   `getRequester`, which a `set_id:` value is compiled from in place of an engine lookup.
@@ -453,6 +455,8 @@ export default function ({
 	legacyDateFieldNames = [],
 	nestedFieldNames = [],
 	nestingPrefix,
+	rootFieldNames,
+	unlistedRootFieldNames,
 	setsIndex,
 	resolvedSets,
 }) {
@@ -460,10 +464,19 @@ export default function ({
 
 	return opSwitch({
 		enableSets,
-		filter: normalizeFilters(applyNestingPrefixToSqon(rawFilters, nestingPrefix)),
+		filter: normalizeFilters(
+			applyNestingPrefixToSqon(rawFilters, nestingPrefix, rootFieldNames, unlistedRootFieldNames),
+		),
 		legacyDateFieldNames:
-			applyNestingPrefixToFieldNames(legacyDateFieldNames, nestingPrefix) ?? legacyDateFieldNames,
-		nestedFieldNames: applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix) ?? nestedFieldNames,
+			applyNestingPrefixToFieldNames(
+				legacyDateFieldNames,
+				nestingPrefix,
+				rootFieldNames,
+				unlistedRootFieldNames,
+			) ?? legacyDateFieldNames,
+		nestedFieldNames:
+			applyNestingPrefixToFieldNames(nestedFieldNames, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
+			nestedFieldNames,
 		setsIndex,
 		resolvedSets,
 	});
