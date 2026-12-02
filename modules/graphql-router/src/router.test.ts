@@ -1508,3 +1508,34 @@ suite('saved sets whose index does not resolve', () => {
 		);
 	});
 });
+
+suite('the startup warning for a type declared in the extended config', () => {
+	const IGNORED_TYPE_WARNING = 'Ignoring the "type" declared in the extended config';
+
+	test('warns once per catalogue, naming the field', async () => {
+		// Given a catalogue whose extended config declares a type on one field
+		const configs = {
+			...CATALOGUE_CONFIGS,
+			extended: [{ displayName: 'Study', fieldName: 'study', type: 'keyword' }],
+		};
+
+		// When the router is built, which extends the mapping for both introspection and GraphQL
+		const { logLines } = await buildRouter({ configs });
+
+		// Then the warning is logged exactly once, and it names the field
+		const warnings = logLines.filter((line) => line.includes(IGNORED_TYPE_WARNING));
+		assert.equal(warnings.length, 1, `expected one warning, got ${JSON.stringify(warnings)}`);
+		assert.ok(warnings[0]?.includes('study'));
+	});
+
+	test('stays silent when no extended entry declares a type', async () => {
+		// Given a catalogue whose extended config has no type declarations
+		const configs = { ...CATALOGUE_CONFIGS, extended: [{ displayName: 'Study', fieldName: 'study' }] };
+
+		// When the router is built
+		const { logLines } = await buildRouter({ configs });
+
+		// Then no warning about a declared type is logged
+		assert.equal(logLines.filter((line) => line.includes(IGNORED_TYPE_WARNING)).length, 0);
+	});
+});

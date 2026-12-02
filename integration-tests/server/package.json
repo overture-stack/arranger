@@ -13,11 +13,13 @@
 	"devDependencies": {
 		"@types/lodash-es": "^4.17.12",
 		"prettier": "^3.4.2",
+		"testcontainers": "^12.2.2",
 		"tsx": "^4.19.3"
 	},
 	"private": true,
 	"scripts": {
-		"test": "tsx --test"
+		"test": "tsx --test",
+		"test:secured": "tsx scripts/secured-opensearch.ts"
 	},
 	"type": "module"
 }

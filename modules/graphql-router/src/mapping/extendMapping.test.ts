@@ -3,7 +3,7 @@ import { mock, suite, test } from 'node:test';
 
 import type { ExtendedConfigs } from '@overture-stack/arranger-types/configs';
 
-import { extendFacets, extendFields } from './extendMapping.js';
+import { extendFacets, extendFields, warnOfIgnoredTypeDeclarations } from './extendMapping.js';
 import type { FieldFromMapping } from './types.js';
 
 suite('extendFacets', () => {
@@ -81,7 +81,7 @@ suite('extendFields', () => {
 		const warn = mock.method(console, 'warn', () => {});
 
 		try {
-			extendFields(
+			warnOfIgnoredTypeDeclarations(
 				mappingFields([{ fieldName: 'participants', type: 'nested' }]),
 				fileEntries([{ fieldName: 'participants', type: 'keyword' }]),
 			);
@@ -101,7 +101,7 @@ suite('extendFields', () => {
 		const warn = mock.method(console, 'warn', () => {});
 
 		try {
-			extendFields(
+			warnOfIgnoredTypeDeclarations(
 				mappingFields([
 					{ fieldName: 'participants', type: 'nested' },
 					{ fieldName: 'donors', type: 'nested' },
@@ -131,12 +131,30 @@ suite('extendFields', () => {
 		const warn = mock.method(console, 'warn', () => {});
 
 		try {
-			extendFields(
+			warnOfIgnoredTypeDeclarations(
 				mappingFields([{ fieldName: 'participants', type: 'nested' }]),
 				fileEntries([{ displayName: 'Participants', fieldName: 'participants' }]),
 			);
 
 			assert.equal(warn.mock.calls.length, 0, 'the ordinary case must not train operators to ignore warnings');
+		} finally {
+			warn.mock.restore();
+		}
+	});
+
+	test('writes no warning from extendFields, even when a file entry declares a type', () => {
+		// Given a file entry that declares a type the mapping already owns
+		const warn = mock.method(console, 'warn', () => undefined);
+
+		try {
+			// When the fields are extended
+			extendFields(
+				mappingFields([{ fieldName: 'participants', type: 'nested' }]),
+				fileEntries([{ fieldName: 'participants', type: 'keyword' }]),
+			);
+
+			// Then nothing is written: the warning belongs to warnOfIgnoredTypeDeclarations, reported once per catalogue
+			assert.equal(warn.mock.calls.length, 0, 'extendFields must stay silent so the warning is not repeated');
 		} finally {
 			warn.mock.restore();
 		}
