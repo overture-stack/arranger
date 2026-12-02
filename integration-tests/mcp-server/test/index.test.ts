@@ -186,7 +186,6 @@ suite('integration-tests/mcp-server', { concurrency: false }, () => {
 				disableFilters: false,
 				disablePlayground: false,
 				enableAdmin: false,
-				enableNetworkAggregation: undefined,
 				enableSets: false,
 				esClient,
 				serverPort: arrangerPort,
@@ -212,6 +211,7 @@ suite('integration-tests/mcp-server', { concurrency: false }, () => {
 					host: '127.0.0.1',
 					port: mcpPort,
 					path: '/mcp',
+					pingPath: '/ping',
 					// Spelled out rather than derived: these are what a loopback bind resolves to,
 					// and stating them keeps the suite honest if that defaulting ever changes.
 					allowedHosts: ['localhost', '127.0.0.1', '[::1]'],

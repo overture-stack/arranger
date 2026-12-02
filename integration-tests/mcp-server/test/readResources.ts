@@ -16,8 +16,8 @@ const readJsonResource = async (mcpClient: Client, uri: string) => {
 	const [first] = result.contents;
 	assert.equal(first.mimeType, 'application/json');
 	assert.equal(first.uri, uri);
-	assert.equal(typeof first.text, 'string');
-	return JSON.parse(first.text as string);
+	assert.ok('text' in first, `expected text contents for resource ${uri}`);
+	return JSON.parse(first.text);
 };
 
 export default ({ getClient, configuredCatalogues, expectedDocumentTypes, expectedFieldsByCatalogue }: ResourceEnv) => {
