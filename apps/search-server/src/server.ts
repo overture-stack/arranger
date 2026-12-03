@@ -15,16 +15,22 @@ import {
 	serverAggregateStatuses,
 	startEngineProbe,
 } from '#availability/index.js';
-import { catalogueAccessOf, logCatalogueAccess } from '#configs/fromEnv/accessEnforcement.js';
+import {
+	catalogueAccessOf,
+	logCatalogueAccess,
+	refuseUndeclaredCatalogues,
+} from '#configs/fromEnv/accessEnforcement.js';
 import loadAllConfigs from '#configs/index.js';
 import type { ExternalConfigs } from '#configs/types/index.js';
 import createIntrospectionRoutes from '#introspection/index.js';
 import {
 	checkIndexProtection,
+	checkUsherMarker,
 	refuseSetsIndexSharedAcrossEnforcement,
 	withProtectedSearchAccount,
 } from '#protectedIndices.js';
 import { cataloguesNamed, prepareUsher, stopUsherBridge, verifyAndStartUsher, withCatalogueAccess } from '#usher.js';
+import type { MarkedCatalogueAccess, UsherMarkerOutcome } from '#usherMarker.js';
 
 /**
  * Records a request identifier generated on the server, never read from the client, ahead of every
@@ -82,7 +88,6 @@ const arrangerServer = async ({
 		// own Bridge counts as Usher's settings.
 		const access = catalogueAccessOf({
 			catalogs,
-			catalogueSource,
 			filters: externalConfigs.filters,
 			getRequester: externalConfigs.getRequester,
 			usherConfigured: usherSeam !== undefined || usherSettingsPresent,
@@ -120,6 +125,13 @@ const arrangerServer = async ({
 		app.get(health.pingPath, (_req, res) => res.send({ message: 'Reporting for duty...' }));
 
 		const indices: Record<string, CatalogueIndex> = {};
+		const markers: Record<string, UsherMarkerOutcome> = {};
+		const accessOf = (catalogueId: string): MarkedCatalogueAccess =>
+			access.enforced.includes(catalogueId)
+				? 'enforced'
+				: access.unconfigured.includes(catalogueId)
+					? 'unconfigured'
+					: 'unenforced';
 		const {
 			router: arrangerRouter,
 			catalogueRouters,
@@ -138,15 +150,28 @@ const arrangerServer = async ({
 				access.enforced.includes(catalogueId)
 					? (protectedSearchClient ?? (protectedSearchAccount?.kind === 'present' ? undefined : esClient))
 					: esClient,
-			...(usher && {
-				// Only an enforced catalogue is the adapter's to verify; one declared unenforced is served without it.
-				onIndexMapping: (catalogueId: string, mapping: Record<string, unknown>, probe: IndexProbe) => {
-					if (access.enforced.includes(catalogueId)) {
-						indices[catalogueId] = { mapping, probe };
-					}
-				},
-			}),
+			// Every catalogue's index is checked for its usher value, read with the account its router reads with. Only an
+			// enforced catalogue is the adapter's to verify; one declared unenforced is served without it.
+			onIndexMapping: async (catalogueId: string, mapping: Record<string, unknown>, probe: IndexProbe) => {
+				await checkUsherMarker({
+					access: accessOf(catalogueId),
+					catalogueId,
+					configs: catalogs[catalogueId] ?? {},
+					esClient,
+					onMarker: (outcome) => {
+						markers[catalogueId] = outcome;
+					},
+					probe,
+					protectedAccountSet: protectedSearchAccount?.kind === 'present',
+				});
+
+				if (usher && access.enforced.includes(catalogueId)) {
+					indices[catalogueId] = { mapping, probe };
+				}
+			},
 		});
+
+		refuseUndeclaredCatalogues({ catalogueSource, markers, undeclared: access.undeclared });
 
 		if (usher) {
 			await verifyAndStartUsher({ indices, usher });

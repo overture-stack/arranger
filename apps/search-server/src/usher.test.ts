@@ -72,6 +72,7 @@ const INDICES: Readonly<Record<string, CatalogueIndex>> = {
 		probe: {
 			countMatching: async () => 1,
 			countRecordsAndValues: async () => ({ records: 0, values: 0 }),
+			readMappingMeta: async () => ({ 'catalogue-k7': { usher: 'protected' } }),
 			validate: async () => ({ valid: true }),
 		},
 	},
@@ -320,7 +321,7 @@ suite('every catalogue as the image serves it', () => {
 		const unenforced = { esIndex: 'k8' };
 		const catalogs = withCatalogueAccess(
 			{ 'catalogue-k7': { esIndex: 'k7' }, 'catalogue-k8': unenforced },
-			{ enforced: [], unconfigured: ['catalogue-k7'], unenforced: ['catalogue-k8'] },
+			{ enforced: [], unconfigured: ['catalogue-k7'], undeclared: [], unenforced: ['catalogue-k8'] },
 			undefined,
 		);
 

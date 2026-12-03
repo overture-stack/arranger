@@ -23,7 +23,7 @@ export type CatalogueMappingHook = (
 	catalogueId: string,
 	mappingFromIndex: Record<string, unknown>,
 	indexProbe: IndexProbe,
-) => void;
+) => Promise<void> | void;
 
 /** A catalogue's sets index as the planning of every catalogue's sets settles it, before its router is built. */
 type PlannedSets = Readonly<{ peers: SetsIndexPeer[]; resolution?: SetsIndexResolution }>;

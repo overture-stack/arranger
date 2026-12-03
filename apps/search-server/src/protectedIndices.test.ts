@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { suite, test } from 'node:test';
+import { suite, test, type TestContext } from 'node:test';
 
-import type { SearchClient } from '@overture-stack/arranger-graphql-router';
+import { ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME, type SearchClient } from '@overture-stack/arranger-graphql-router';
 
 import type { CataloguesMap } from '#configs/types/index.js';
 
 import { eventNameOf } from './eventLines.fixture.js';
 import {
 	checkIndexProtection,
+	checkUsherMarker,
 	refuseSetsIndexSharedAcrossEnforcement,
 	setsIndicesOf,
 	withProtectedSearchAccount,
@@ -230,5 +231,235 @@ suite("checking at startup that an enforced catalogue's indices are protected", 
 		await checkIndexProtection({ account: PROTECTED_ACCOUNT, catalogs: CATALOGS, enforced: [], esClient: client });
 
 		assert.deepEqual(reads, []);
+	});
+});
+
+suite("checking a catalogue's usher value as its router builds", () => {
+	const CONFIGS: CataloguesMap[string] = { enableSets: true, esIndex: 'donors', sets: { index: 'donors-sets' } };
+
+	/** Each JSON event line logged at any level, as its fields. */
+	const eventsLogged = (context: TestContext) => {
+		const calls = (['error', 'info', 'warn'] as const).map((level) =>
+			context.mock.method(console, level, () => undefined),
+		);
+
+		return () =>
+			calls
+				.flatMap((method) => method.mock.calls)
+				.filter(({ arguments: args }) => eventNameOf(args) !== undefined)
+				.map(({ arguments: args }) => JSON.parse(String(args[0])) as Record<string, unknown>);
+	};
+
+	/** An ES_USER client whose reads answer as `answerFor` says for each index, recording each index read. */
+	const esUserAnswering = (answerFor: (index: string) => Promise<unknown>) => {
+		const reads: string[] = [];
+		const client = {
+			search: ({ index }: { index: string }) => {
+				reads.push(index);
+				return answerFor(index);
+			},
+		} as unknown as SearchClient;
+		return { client, reads };
+	};
+
+	const refusedWith = (statusCode: number) => () =>
+		Promise.reject(Object.assign(new Error('refused'), { meta: { statusCode } }));
+
+	/** Runs the check over indices declaring `metaByIndex`, recording the outcome it reports, and settles to its error. */
+	const check = async ({
+		access = 'enforced',
+		esClient = esUserAnswering(refusedWith(403)).client,
+		metaByIndex = { donors: { usher: 'protected' } },
+		protectedAccountSet = true,
+		readMappingMeta = async () => metaByIndex,
+	}: {
+		access?: 'enforced' | 'unconfigured' | 'unenforced';
+		esClient?: SearchClient;
+		metaByIndex?: Record<string, unknown>;
+		protectedAccountSet?: boolean;
+		readMappingMeta?: () => Promise<Record<string, unknown>>;
+	} = {}) => {
+		const outcomes: string[] = [];
+		const error = await checkUsherMarker({
+			access,
+			catalogueId: 'donor',
+			configs: CONFIGS,
+			esClient,
+			onMarker: (outcome) => outcomes.push(outcome),
+			probe: { readMappingMeta },
+			protectedAccountSet,
+		}).then(
+			() => undefined,
+			(rejection: unknown) => rejection,
+		);
+
+		return { error, outcomes };
+	};
+
+	const assertRefused = (error: unknown, events: Record<string, unknown>[], rule: string) => {
+		assert.ok(error instanceof Error, 'the catalogue was not failed');
+		assert.equal(error.name, ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME);
+		const refusals = events.filter(({ event }) => event === 'access_enforcement.catalogue_refused');
+		assert.deepEqual(
+			refusals.map(({ catalogue, level, rule: loggedRule }) => [level, catalogue, loggedRule]),
+			[['error', 'donor', rule]],
+		);
+		assert.equal(refusals[0]?.message, error.message);
+	};
+
+	test('serves a protected, enforced catalogue whose every index the engine refuses ES_USER with 403, reading each', async (context) => {
+		// Given an alias over two indices, both protected, and ES_USER refused everywhere
+		const events = eventsLogged(context);
+		const { client, reads } = esUserAnswering(refusedWith(403));
+
+		// When the check runs
+		const { error, outcomes } = await check({
+			esClient: client,
+			metaByIndex: { 'donors-v1': { usher: 'protected' }, 'donors-v2': { usher: 'protected' } },
+		});
+
+		// Then the catalogue is served, every name it may read was tried, and nothing was logged
+		assert.equal(error, undefined);
+		assert.deepEqual(outcomes, ['protected']);
+		assert.deepEqual(reads.sort(), ['donors', 'donors-sets', 'donors-v1', 'donors-v2']);
+		assert.deepEqual(events(), []);
+	});
+
+	test('fails a protected, enforced catalogue when ES_USER can read one of its indices, naming that index', async (context) => {
+		// Given ES_USER answered on the saved-sets index alone
+		const events = eventsLogged(context);
+		const { client } = esUserAnswering((index) =>
+			index === 'donors-sets' ? Promise.resolve({ body: {} }) : refusedWith(403)(),
+		);
+
+		// When the check runs
+		const { error } = await check({ esClient: client });
+
+		// Then the catalogue fails under its rule, naming the readable index and no other
+		assertRefused(error, events(), 'marked_protected_readable_with_es_user');
+		assert.deepEqual(events().find(({ event }) => event === 'access_enforcement.catalogue_refused')?.indices, [
+			'donors-sets',
+		]);
+
+		// And, the index being a saved-sets index, it offers one of the catalogue's own beside narrowing ES_USER's role
+		assert.match(
+			error instanceof Error ? error.message : '',
+			/Narrow ES_USER's role.*give the catalogue a saved-sets index of its own instead, with "sets": \{ "index": \.\.\. \}/u,
+		);
+	});
+
+	test("offers no saved-sets index of the catalogue's own when only its records index can be read with ES_USER", async (context) => {
+		eventsLogged(context);
+		const { client } = esUserAnswering((index) =>
+			index === 'donors' ? Promise.resolve({ body: {} }) : refusedWith(403)(),
+		);
+
+		const { error } = await check({ esClient: client });
+
+		assert.ok(error instanceof Error);
+		assert.match(error.message, /Narrow ES_USER's role/u);
+		assert.doesNotMatch(error.message, /saved-sets index of its own/u);
+	});
+
+	[404, 500].forEach((statusCode) => {
+		test(`fails a protected, enforced catalogue when ES_USER's read fails with ${statusCode}, which confirms nothing`, async (context) => {
+			const events = eventsLogged(context);
+			const { client } = esUserAnswering((index) =>
+				index === 'donors-sets' ? refusedWith(statusCode)() : refusedWith(403)(),
+			);
+
+			const { error } = await check({ esClient: client });
+
+			assertRefused(error, events(), 'marked_protected_unconfirmed');
+		});
+	});
+
+	test('fails a protected, enforced catalogue with the protected account unset, reading nothing with ES_USER', async (context) => {
+		const events = eventsLogged(context);
+		const { client, reads } = esUserAnswering(refusedWith(403));
+
+		const { error } = await check({ esClient: client, protectedAccountSet: false });
+
+		assertRefused(error, events(), 'marked_protected_without_protected_account');
+		assert.deepEqual(reads, []);
+	});
+
+	test('fails a protected catalogue with no auth.json', async (context) => {
+		const events = eventsLogged(context);
+
+		const { error, outcomes } = await check({ access: 'unenforced' });
+
+		assertRefused(error, events(), 'marked_protected_without_auth_json');
+		assert.deepEqual(outcomes, ['protected']);
+	});
+
+	(['enforced', 'unconfigured'] as const).forEach((access) => {
+		test(`fails an unprotected catalogue with an auth.json, ${access}`, async (context) => {
+			const events = eventsLogged(context);
+
+			const { error } = await check({ access, metaByIndex: { donors: { usher: 'unprotected' } } });
+
+			assertRefused(error, events(), 'marked_unprotected_with_auth_json');
+		});
+	});
+
+	test('serves an unprotected catalogue with no auth.json, reading nothing with ES_USER, and logs nothing', async (context) => {
+		const events = eventsLogged(context);
+		const { client, reads } = esUserAnswering(() => Promise.resolve({ body: {} }));
+
+		const { error, outcomes } = await check({
+			access: 'unenforced',
+			esClient: client,
+			metaByIndex: { donors: { usher: 'unprotected' } },
+		});
+
+		assert.equal(error, undefined);
+		assert.deepEqual(outcomes, ['unprotected']);
+		assert.deepEqual(reads, []);
+		assert.deepEqual(events(), []);
+	});
+
+	(['enforced', 'unconfigured', 'unenforced'] as const).forEach((access) => {
+		test(`serves an unset catalogue, ${access}, warning once that its value is unset, naming the catalogue and index`, async (context) => {
+			const events = eventsLogged(context);
+			const { client, reads } = esUserAnswering(() => Promise.resolve({ body: {} }));
+
+			const { error, outcomes } = await check({ access, esClient: client, metaByIndex: { donors: undefined } });
+
+			assert.equal(error, undefined);
+			assert.deepEqual(outcomes, ['unset']);
+			assert.deepEqual(reads, []);
+			assert.deepEqual(
+				events().map(({ catalogue, event, indices, level }) => [level, event, catalogue, indices]),
+				[['warn', 'access_enforcement.usher_marker_unset', 'donor', ['donors']]],
+			);
+		});
+	});
+
+	test('fails a catalogue whose usher value is invalid, reporting it as invalid', async (context) => {
+		const events = eventsLogged(context);
+
+		const { error, outcomes } = await check({ metaByIndex: { donors: { Usher: 'protected' } } });
+
+		assertRefused(error, events(), 'usher_marker_invalid');
+		assert.deepEqual(outcomes, ['invalid']);
+		assert.match(error instanceof Error ? error.message : '', /"Usher"/u);
+	});
+
+	test("fails a catalogue whose mapping's _meta cannot be read, with the engine's own error, reporting no value", async (context) => {
+		// Given the engine refusing the read
+		const events = eventsLogged(context);
+		const engineError = Object.assign(new Error('refused'), { meta: { statusCode: 403 } });
+
+		// When the check runs
+		const { error, outcomes } = await check({ readMappingMeta: () => Promise.reject(engineError) });
+
+		// Then the catalogue fails with the engine's error, logged as unread, and no value is recorded
+		assert.equal(error, engineError);
+		assert.deepEqual(outcomes, []);
+		assert.deepEqual(
+			events().map(({ catalogue, event, level }) => [level, event, catalogue]),
+			[['error', 'access_enforcement.usher_marker_unread', 'donor']],
+		);
 	});
 });

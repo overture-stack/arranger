@@ -1,7 +1,8 @@
-import { configRootProperties } from '@overture-stack/arranger-types/configs/constants';
 import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
+import { configRootProperties } from '@overture-stack/arranger-types/configs/constants';
 
 import type { CataloguesMap, ExternalConfigs, UsherRegistrations } from '#configs/types/index.js';
+import { USHER_MARKER_KEY, type UsherMarkerOutcome } from '#usherMarker.js';
 
 /**
  * The variables that once decided whether access is enforced. A catalogue's `auth.json` decides it now, so either one
@@ -35,6 +36,11 @@ export type CatalogueAccess = Readonly<{
 	enforced: readonly string[];
 	/** Holding an `auth.json` with no access configured, so serving nothing. */
 	unconfigured: readonly string[];
+	/**
+	 * Among the unenforced, those beside Usher's settings declaring nothing in their `base.json`, served only where
+	 * their index's `usher` value is `unprotected` (see `refuseUndeclaredCatalogues`).
+	 */
+	undeclared: readonly string[];
 	/** Holding no `auth.json`, so served as without Usher. */
 	unenforced: readonly string[];
 }>;
@@ -49,6 +55,44 @@ const quotedList = (values: readonly string[]): string => values.map((value) => 
 export const startupRefusal = (reason: string): Error => {
 	logEvent('error', 'access_enforcement.startup_refused', { message: reason });
 	return new Error(reason);
+};
+
+/**
+ * The refusal of catalogues served beside Usher's settings without anything declaring how their access is served.
+ *
+ * @param undeclared the catalogues declaring nothing.
+ * @param catalogueSource where the catalogues were configured.
+ */
+const undeclaredRefusal = (undeclared: readonly string[], catalogueSource: CatalogueSource): Error =>
+	startupRefusal(
+		catalogueSource === 'environment'
+			? `Usher's settings are present, and the catalogue is configured from the environment alone, which can hold neither an ${REGISTRATION_FILE} nor a declaration of how its access is served, and its index does not declare "${USHER_MARKER_KEY}": "unprotected" in its mapping's _meta. Configure it from a configs folder, with an ${REGISTRATION_FILE} beside its base.json to enforce its access, or "${ACCESS_KEY}": "${ACCESS_UNENFORCED}" in its base.json to serve it unenforced, or set "_meta": { "${USHER_MARKER_KEY}": "unprotected" } in its index's mapping.`
+			: `Usher's settings are present, and catalogue ${quotedList(undeclared)} has no ${REGISTRATION_FILE}, does not declare itself unenforced, and its index does not declare "${USHER_MARKER_KEY}": "unprotected" in its mapping's _meta. Add an ${REGISTRATION_FILE} beside its base.json to enforce its access, or set "${ACCESS_KEY}": "${ACCESS_UNENFORCED}" in its base.json, or "_meta": { "${USHER_MARKER_KEY}": "unprotected" } in its index's mapping, to serve it unenforced.`,
+	);
+
+/**
+ * Refuses startup when a catalogue served beside Usher's settings declares nothing about its access and its index's
+ * `usher` value does not make up for it: only `unprotected` does. A catalogue whose `usher` value is `protected` or
+ * invalid has already failed on that value alone, so it is not refused here; one whose value is unset, or was never
+ * read, is.
+ *
+ * @param details where the catalogues were configured, each one's `usher` value as read, and the undeclared ones.
+ * @throws {Error} logged as `access_enforcement.startup_refused`, naming each such catalogue.
+ */
+export const refuseUndeclaredCatalogues = ({
+	catalogueSource = 'folder',
+	markers,
+	undeclared,
+}: {
+	catalogueSource?: CatalogueSource;
+	markers: Readonly<Record<string, UsherMarkerOutcome>>;
+	undeclared: readonly string[];
+}): void => {
+	const unresolved = undeclared.filter((catalogueId) => [undefined, 'unset'].includes(markers[catalogueId]));
+
+	if (unresolved.length > 0) {
+		throw undeclaredRefusal(unresolved, catalogueSource);
+	}
 };
 
 /**
@@ -73,27 +117,26 @@ export const refuseRetiredAccessVariables = (setVariables: readonly string[]): v
  * Decides how each catalogue is served, or refuses startup where that cannot be done safely.
  *
  * - A catalogue's `access` key, when set, must be `unenforced`, and a catalogue with an `auth.json` may not set it.
- * - With Usher's settings present, a catalogue without an `auth.json` must declare itself unenforced. Without them,
- *   the declaration is accepted and changes nothing.
+ * - With Usher's settings present, a catalogue without an `auth.json` that does not declare itself unenforced is listed
+ *   as `undeclared`, to be served only where its index's `usher` value is `unprotected`. Without them, the declaration
+ *   is accepted and changes nothing.
  * - A catalogue with an `auth.json` never takes the host's own `filters` or `getRequester`, which are refused while
  *   any catalogue has one, and never configures network search, which access enforcement does not serve yet.
  *
  * Each refusal is logged as `access_enforcement.startup_refused`.
  *
- * @param details every loaded catalogue, each one's `auth.json`, where the catalogues were configured, whether Usher's
- *   settings are present, and the host's own `filters` and `getRequester`.
+ * @param details every loaded catalogue, each one's `auth.json`, whether Usher's settings are present, and the host's
+ *   own `filters` and `getRequester`.
  * @throws {Error} on any of the refusals above.
  */
 export const catalogueAccessOf = ({
 	catalogs,
-	catalogueSource = 'folder',
 	filters,
 	getRequester,
 	usherConfigured,
 	usherRegistrations,
 }: {
 	catalogs: CataloguesMap;
-	catalogueSource?: CatalogueSource;
 	filters: ExternalConfigs['filters'];
 	getRequester: ExternalConfigs['getRequester'];
 	usherConfigured: boolean;
@@ -108,9 +151,7 @@ export const catalogueAccessOf = ({
 		const declaration = declarationOf(catalogueId);
 		return declaration !== undefined && declaration !== ACCESS_UNENFORCED;
 	});
-	const declaredUnenforced = catalogueIds.filter(
-		(catalogueId) => declarationOf(catalogueId) === ACCESS_UNENFORCED,
-	);
+	const declaredUnenforced = catalogueIds.filter((catalogueId) => declarationOf(catalogueId) === ACCESS_UNENFORCED);
 
 	if (misdeclared.length > 0) {
 		throw startupRefusal(
@@ -127,14 +168,6 @@ export const catalogueAccessOf = ({
 	}
 
 	const undeclared = unregistered.filter((catalogueId) => !declaredUnenforced.includes(catalogueId));
-
-	if (usherConfigured && undeclared.length > 0) {
-		throw startupRefusal(
-			catalogueSource === 'environment'
-				? `Usher's settings are present, and the catalogue is configured from the environment alone, which can hold neither an ${REGISTRATION_FILE} nor a declaration of how its access is served. Configure it from a configs folder, with an ${REGISTRATION_FILE} beside its base.json to enforce its access, or "${ACCESS_KEY}": "${ACCESS_UNENFORCED}" in its base.json to serve it unenforced.`
-				: `Usher's settings are present, and catalogue ${quotedList(undeclared)} has no ${REGISTRATION_FILE} and does not declare itself unenforced. Add an ${REGISTRATION_FILE} beside its base.json to enforce its access, or set "${ACCESS_KEY}": "${ACCESS_UNENFORCED}" in its base.json to serve it unenforced.`,
-		);
-	}
 
 	if (registered.length > 0 && filters !== undefined) {
 		throw startupRefusal(
@@ -159,8 +192,8 @@ export const catalogueAccessOf = ({
 	}
 
 	return usherConfigured
-		? { enforced: registered, unconfigured: [], unenforced: unregistered }
-		: { enforced: [], unconfigured: registered, unenforced: unregistered };
+		? { enforced: registered, unconfigured: [], undeclared, unenforced: unregistered }
+		: { enforced: [], unconfigured: registered, undeclared: [], unenforced: unregistered };
 };
 
 /**

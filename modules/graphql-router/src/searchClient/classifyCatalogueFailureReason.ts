@@ -1,5 +1,6 @@
 /** Machine-readable classification for a catalogue that failed to load, extend as new failure modes are identified. */
 export const catalogueErrorCodes = {
+	ACCESS_ENFORCEMENT_REFUSED: 'access_enforcement_refused',
 	CONNECTION_ERROR: 'connection_error',
 	INDEX_NOT_FOUND: 'index_not_found',
 	MAPPING_FETCH_ERROR: 'mapping_fetch_error',
@@ -19,6 +20,12 @@ export type CatalogueErrorDetail = {
 	message: string;
 };
 
+/**
+ * `Error.name` a host sets when its access enforcement refuses to serve a catalogue as its index declares it must be
+ * served. The error's own message, naming the rule, is the host's to log; the catalogue's status carries a fixed one.
+ */
+export const ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME = 'AccessEnforcementRefusedError';
+
 /** `Error.name` a caller sets to mark "this catalogue's GraphQL schema or endpoint failed to build", so it can be classified here without importing anything from the module that throws it. */
 export const SCHEMA_BUILD_ERROR_NAME = 'SchemaBuildError';
 
@@ -34,7 +41,12 @@ export const ROOT_FIELDS_INVALID_ERROR_NAME = 'RootFieldsInvalidError';
 // Names used by both @elastic/elasticsearch and @opensearch-project/opensearch client errors
 // for a failure to reach or get a timely response from the cluster, as opposed to a valid
 // response reporting a client-side problem (e.g. a 404 for a missing index).
-const CONNECTION_ERROR_NAMES = new Set(['ConnectionError', 'NoLivingConnectionsError', 'TimeoutError', 'RequestAbortedError']);
+const CONNECTION_ERROR_NAMES = new Set([
+	'ConnectionError',
+	'NoLivingConnectionsError',
+	'TimeoutError',
+	'RequestAbortedError',
+]);
 
 const MAX_CAUSE_DEPTH = 5;
 
@@ -58,6 +70,9 @@ const isSearchClientError = (value: unknown): value is SearchClientErrorShape =>
 	value !== null &&
 	('statusCode' in value || CONNECTION_ERROR_NAMES.has((value as Error).name));
 
+const isAccessEnforcementRefusedError = (value: unknown): value is Error =>
+	value instanceof Error && value.name === ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME;
+
 const isSchemaBuildError = (value: unknown): value is Error =>
 	value instanceof Error && value.name === SCHEMA_BUILD_ERROR_NAME;
 
@@ -76,6 +91,14 @@ const isRootFieldsInvalidError = (value: unknown): value is Error =>
  * carry internal hostnames, ports, or other infra detail) into the returned message.
  */
 export const classifyCatalogueFailureReason = (error: unknown): CatalogueErrorDetail => {
+	if (findInCauseChain(error, isAccessEnforcementRefusedError)) {
+		return {
+			code: catalogueErrorCodes.ACCESS_ENFORCEMENT_REFUSED,
+			message:
+				"This catalogue's index declares access requirements its configuration does not meet; the server log names the rule.",
+		};
+	}
+
 	const searchClientError = findInCauseChain(error, isSearchClientError);
 
 	if (searchClientError?.statusCode === 404) {
@@ -88,7 +111,8 @@ export const classifyCatalogueFailureReason = (error: unknown): CatalogueErrorDe
 	if (searchClientError?.statusCode === 401 || searchClientError?.statusCode === 403) {
 		return {
 			code: catalogueErrorCodes.PERMISSION_DENIED,
-			message: 'Access was denied while connecting to the search engine. Check the configured search engine user permissions.',
+			message:
+				'Access was denied while connecting to the search engine. Check the configured search engine user permissions.',
 		};
 	}
 

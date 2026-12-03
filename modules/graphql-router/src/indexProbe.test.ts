@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { mock, suite, test } from 'node:test';
-import { format } from 'node:util';
 
 import type { SqonNode } from '@overture-stack/sqon';
 
@@ -77,18 +76,28 @@ const countResponse = ({
 
 /** A search engine holding `mapping`, answering searches and query validations as told and recording each. */
 const createSearchEngine = ({
+	getMapping,
 	mapping = INDEX_MAPPING,
 	search = async () => countResponse({ total: 3 }),
 	validateQuery = async () => ({ body: { valid: true } }),
-}: { mapping?: Record<string, unknown>; search?: EngineAnswer; validateQuery?: EngineAnswer } = {}) => {
+}: {
+	getMapping?: EngineAnswer;
+	mapping?: Record<string, unknown>;
+	search?: EngineAnswer;
+	validateQuery?: EngineAnswer;
+} = {}) => {
+	const mappingReads: EngineRequest[] = [];
 	const searches: EngineRequest[] = [];
 	const validations: EngineRequest[] = [];
 	const client = {
 		cat: { aliases: async () => ({ body: [] }) },
 		indices: {
-			getMapping: async ({ index }: { index: string }) => ({
-				body: { [index]: { mappings: { properties: mapping } } },
-			}),
+			getMapping: async (request: EngineRequest) => {
+				mappingReads.push(request);
+				return getMapping
+					? getMapping(request)
+					: { body: { [String(request.index)]: { mappings: { properties: mapping } } } };
+			},
 			validateQuery: async (request: EngineRequest) => {
 				validations.push(request);
 				return validateQuery(request);
@@ -100,7 +109,7 @@ const createSearchEngine = ({
 		},
 	} as unknown as SearchClient;
 
-	return { client, searches, validations };
+	return { client, mappingReads, searches, validations };
 };
 
 const CONSOLE_METHODS = ['debug', 'error', 'info', 'log', 'warn'] as const;
@@ -451,5 +460,68 @@ suite('IndexProbe over root fields beside a nestingPrefix envelope', () => {
 		// When the records and values of _organization are counted, Then it rejects naming the field
 		await assertRejectsCarrying(probe.countRecordsAndValues('_organization'), '"_organization"');
 		assert.equal(engine.searches.length, searchesBefore);
+	});
+});
+
+suite('IndexProbe.readMappingMeta', () => {
+	/** An engine whose configured index is an alias over two indices, one carrying `_meta` and one without. */
+	const aliasedEngine = (meta: unknown = { owner: 'genomics', usher: 'protected' }) =>
+		createSearchEngine({
+			getMapping: async () => ({
+				body: {
+					[ES_INDEX]: { mappings: { _meta: meta, properties: INDEX_MAPPING } },
+					[`${ES_INDEX}_previous`]: { mappings: { properties: INDEX_MAPPING } },
+				},
+			}),
+		});
+
+	test("resolves each covered index's _meta under its own name, undefined where its mapping has none", async () => {
+		// Given a probe of a catalogue whose configured name covers two indices
+		const engine = aliasedEngine();
+		const probe = await probeOf(engine);
+		const readsBefore = engine.mappingReads.length;
+
+		// When the mapping's metadata is read
+		const metaByIndex = await probe.readMappingMeta();
+
+		// Then each index answers with its own _meta, read once through the configured name
+		assert.deepEqual(metaByIndex, {
+			[ES_INDEX]: { owner: 'genomics', usher: 'protected' },
+			[`${ES_INDEX}_previous`]: undefined,
+		});
+		assert.deepEqual(engine.mappingReads.slice(readsBefore), [{ index: ES_INDEX }]);
+	});
+
+	test('reads the engine again on every call', async () => {
+		// Given a probe, and an engine whose _meta changes with every mapping read, the router's own included
+		const metas = [{ usher: 'unset by the router' }, { usher: 'unprotected' }, { usher: 'protected' }];
+		const engine = createSearchEngine({
+			getMapping: async () => ({
+				body: { [ES_INDEX]: { mappings: { _meta: metas.shift(), properties: INDEX_MAPPING } } },
+			}),
+		});
+		const probe = await probeOf(engine);
+
+		// When the metadata is read twice, Then each read answers with the engine's value at that moment
+		assert.deepEqual(await probe.readMappingMeta(), { [ES_INDEX]: { usher: 'unprotected' } });
+		assert.deepEqual(await probe.readMappingMeta(), { [ES_INDEX]: { usher: 'protected' } });
+	});
+
+	test('rejects when the engine refuses the read, carrying its reason', async () => {
+		// Given a probe, and an engine refusing every mapping read after the router's own
+		const reads = { count: 0 };
+		const engine = createSearchEngine({
+			getMapping: async () => {
+				reads.count += 1;
+				if (reads.count === 1) {
+					return { body: { [ES_INDEX]: { mappings: { properties: INDEX_MAPPING } } } };
+				}
+				throw new Error('security_exception: no permissions for [indices:admin/mappings/get]');
+			},
+		});
+		const probe = await probeOf(engine);
+
+		// When the metadata is read, Then it rejects with the engine's reason in its causes
+		await assertRejectsCarrying(probe.readMappingMeta(), 'indices:admin/mappings/get');
 	});
 });

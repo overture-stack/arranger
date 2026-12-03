@@ -115,9 +115,10 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 	/**
 	 * Called once with a copy of the index mapping the router fetched, before the router resolves, so a
 	 * host can check fields against it, and with a probe for the checks the mapping cannot answer. The
-	 * probe stays usable after the hook returns. A throw fails this router's construction.
+	 * probe stays usable after the hook returns. A promise it returns is awaited, and a throw or a
+	 * rejection fails this router's construction.
 	 */
-	onIndexMapping?: (mappingFromIndex: Record<string, unknown>, indexProbe: IndexProbe) => void;
+	onIndexMapping?: (mappingFromIndex: Record<string, unknown>, indexProbe: IndexProbe) => Promise<void> | void;
 	setsIndexPeers?: readonly SetsIndexPeer[];
 	setsIndexResolution?: SetsIndexResolution;
 }): Promise<Router> => {
@@ -214,7 +215,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			[NESTING_UNLISTED_ROOT_FIELD_NAMES]: unlistedRootFieldNames,
 		};
 
-		onIndexMapping?.(
+		await onIndexMapping?.(
 			structuredClone(mappingFromIndex),
 			createIndexProbe({
 				index: configs[configRootProperties.ES_INDEX],

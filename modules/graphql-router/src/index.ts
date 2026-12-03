@@ -21,6 +21,7 @@ export { default as includeEverything } from './accessControl/includeEverything.
 export { createSchemasFromConfigs, default as getGraphQLRoutes, logSeparator } from './graphqlRoutes.js';
 export { default } from './router.js';
 export {
+	ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME,
 	default as buildSearchClient,
 	type CatalogueErrorCode,
 	catalogueErrorCodes,

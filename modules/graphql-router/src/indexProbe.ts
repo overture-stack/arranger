@@ -29,6 +29,12 @@ export type IndexProbe = {
 	 */
 	countRecordsAndValues: (fieldName: string) => Promise<{ records: number; values: number }>;
 	/**
+	 * Resolves to the `_meta` of each index the catalogue's configured index or alias covers, keyed by that index's
+	 * own name, `undefined` where its mapping has none. Read fresh on every call, with the router's own search client;
+	 * rejects when the engine refuses or fails the read.
+	 */
+	readMappingMeta: () => Promise<Readonly<Record<string, unknown>>>;
+	/**
 	 * Resolves to whether the engine accepts `condition`'s query, with the engine's explanation when not.
 	 * A condition that will not compile resolves as not valid, with the compiler's message; an engine
 	 * that fails to answer rejects.
@@ -187,6 +193,15 @@ export const createIndexProbe = ({
 
 				throw new Error(
 					`Cannot count the records and values of "${fieldName}": it lies inside the nested field "${nestedFieldName}", whose objects hold its values rather than the record.`,
+				);
+			},
+			readMappingMeta: async () => {
+				const { body } = await searchClient.indices.getMapping({ index }).catch((cause: unknown) => {
+					throw new Error("The search engine could not read the index mapping's metadata.", { cause });
+				});
+
+				return Object.fromEntries(
+					Object.entries(body ?? {}).map(([indexName, entry]) => [indexName, entry?.mappings?._meta]),
 				);
 			},
 			validate: async (condition) => {

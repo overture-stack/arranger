@@ -76,7 +76,7 @@ Whether a catalogue's access is enforced is decided by its own configuration, no
 | --- | --- | --- |
 | `enforced` | The catalogue has an `auth.json`, and Usher's settings are present | Through the Usher adapter: each read is filtered by what Usher grants the person asking; see [With access enforcement on](#with-access-enforcement-on) |
 | `unconfigured` | The catalogue has an `auth.json`, and Usher's settings are absent: its access is to be enforced, and nothing is configured to grant any | Nothing, to anyone. Every read and write is answered as to a principal holding no grants, and its index is never searched |
-| `unenforced` | The catalogue has no `auth.json`. With Usher's settings present, its `base.json` must declare `"access": "unenforced"` | As without Usher. An embedding application's `filters` option applies |
+| `unenforced` | The catalogue has no `auth.json`. With Usher's settings present, its `base.json` must declare `"access": "unenforced"`, or its index's [`usher` value](#an-indexs-usher-value) be `unprotected` | As without Usher. An embedding application's `filters` option applies |
 
 `unconfigured` names the catalogue's access, not its configuration files: its `base.json` and the rest load as usual. The startup log's `access_enforcement.catalogues` line counts each, as `access enforcement: 1 enforced, 0 unconfigured, 2 unenforced`, and lists the catalogues under `enforced`, `unconfigured` and `unenforced`. Each unconfigured catalogue is also warned of under `access_enforcement.catalogue_unconfigured`.
 
@@ -84,7 +84,7 @@ Whether a catalogue's access is enforced is decided by its own configuration, no
 
 The server refuses to start, under `access_enforcement.startup_refused`:
 
-- **with Usher's settings present, for a catalogue with no `auth.json` that does not declare itself unenforced**, naming it and both fixes. A catalogue configured from the environment alone, with no configs folder, can hold neither file, so it is refused too, and the refusal says to use a configs folder. Without Usher's settings, the declaration is accepted and changes nothing;
+- **with Usher's settings present, for a catalogue with no `auth.json` that does not declare itself unenforced, and whose index's `usher` value is unset or could not be read**, naming it and each fix, once the catalogues have loaded and before the server listens. A catalogue configured from the environment alone, with no configs folder, can hold neither file, so it is refused too unless its index's value is `unprotected`, and the refusal says to use a configs folder. Without Usher's settings, the declaration is accepted and changes nothing;
 - **for a catalogue with an `auth.json` whose `base.json` also declares it unenforced**, as contradictory, with or without Usher's settings;
 - **for an `access` value other than `unenforced`**, naming the catalogue;
 - **when the code starting the server passes it a `filters` or `getRequester` function while any catalogue has an `auth.json`**, naming each such catalogue: each catalogue takes one filter and Usher's fills it, and who made a request comes from Usher alone;
@@ -134,7 +134,7 @@ The names are the search engine's action names; where access is granted in anoth
 | Privilege | Request | Why |
 | --- | --- | --- |
 | Search (`indices:data/read/search`) | `POST <index>/_search` | To serve reads, and at startup to count the records and the values they hold in the resource field |
-| Reading the mapping (`indices:admin/mappings/get`) | `GET <index>/_mapping` | To build the catalogue's schema, which every deployment needs, and to check each registration's fields against it |
+| Reading the mapping (`indices:admin/mappings/get`) | `GET <index>/_mapping` | To build the catalogue's schema, which every deployment needs, to read its [`usher` value](#an-indexs-usher-value), on every index an alias covers, and to check each registration's fields against it |
 | Validating a query (`indices:admin/validate/query`) | `POST <index>/_validate/query` | To check, at startup, that the search engine accepts each category's condition; only access control needs it |
 
 With saved sets enabled, it also needs these on the sets index, since a saved set belongs to the principal who saved it only where the index records how each set was saved:
@@ -155,9 +155,9 @@ An enforced catalogue's index and its saved-sets index can be kept behind the se
 | `SEARCH_ENGINE_PROTECTED_USER` | The search engine account every enforced catalogue's index and saved-sets index are read with |
 | `SEARCH_ENGINE_PROTECTED_PASSWORD` | A secret: that account's password, handled as `ES_PASS` is and never logged |
 
-The two are set together or not at all: one without the other refuses startup, naming both and never a value. While they are unset, enforced catalogues are read with `ES_USER`. Unenforced and unconfigured catalogues are always read with `ES_USER`; an unconfigured catalogue whose index `ES_USER` cannot read fails to load, which changes nothing, since it serves nothing either way. A host building the server itself passes the account's client as `protectedSearchClient`, beside `esClient`.
+The two are set together or not at all: one without the other refuses startup, naming both and never a value. While they are unset, enforced catalogues are read with `ES_USER`, except one whose index's [`usher` value](#an-indexs-usher-value) is `protected`, which fails. Unenforced and unconfigured catalogues are always read with `ES_USER`; an unconfigured catalogue whose index `ES_USER` cannot read fails to load, which changes nothing, since it serves nothing either way. A host building the server itself passes the account's client as `protectedSearchClient`, beside `esClient`.
 
-At startup, once Usher's checks pass, the server reads each enforced catalogue's index and saved-sets index once with `ES_USER`, and warns of each it can read, as `access_enforcement.index_unprotected`, naming the catalogue and the index: that index is not protected at the search engine, so whoever holds `ES_USER`'s credentials reads it whatever Usher grants. The warning is given for every enforced catalogue while `SEARCH_ENGINE_PROTECTED_USER` is unset, and says so. A read the engine refuses with `401` or `403` passes silently. An index that does not exist is logged at info as `access_enforcement.index_protection_unchecked`, with status `404`: of the two saved-sets indices a catalogue without its own `sets.index` may resolve to, the one it does not use always answers so. A read failing in any other way is warned of under the same event, naming the status, so a check that could not run never reads as passed. The check never refuses startup.
+At startup, once Usher's checks pass, the server reads each enforced catalogue's index and saved-sets index once with `ES_USER`, and warns of each it can read, as `access_enforcement.index_unprotected`, naming the catalogue and the index: that index is not protected at the search engine, so whoever holds `ES_USER`'s credentials reads it whatever Usher grants. The warning is given for every enforced catalogue while `SEARCH_ENGINE_PROTECTED_USER` is unset, and says so. A read the engine refuses with `401` or `403` passes silently. An index that does not exist is logged at info as `access_enforcement.index_protection_unchecked`, with status `404`: of the two saved-sets indices a catalogue without its own `sets.index` may resolve to, the one it does not use always answers so. A read failing in any other way is warned of under the same event, naming the status, so a check that could not run never reads as passed. The check never refuses startup. A catalogue whose index's `usher` value is `protected` has a stricter check, which fails it instead, as [An index's `usher` value](#an-indexs-usher-value) describes.
 
 The server refuses to start, under `access_enforcement.startup_refused`, when an enforced catalogue's saved-sets index may also be the saved-sets index of a catalogue that is not enforced: its own `sets.index`, or, with none configured, the shared index `ES_ARRANGER_SETS_INDEX` names, which every catalogue without its own may resolve to. That catalogue would read the index with `ES_USER`, so it could not be protected. Give each enforced catalogue a sets index of its own.
 
@@ -166,9 +166,48 @@ The roles, as the search engine's own permissions grant them:
 - **`ES_USER`'s role** keeps what it holds on every unenforced catalogue's index and saved-sets index, and holds nothing on an enforced catalogue's. No wildcard pattern or alias in it may reach an enforced catalogue's index or its saved-sets index, since a pattern or an alias grants every index it resolves to.
 - **The protected account's role** holds, on each enforced catalogue's index and saved-sets index, the privileges listed above for an enforced catalogue.
 
-Raise `ACCESS_CONTROL_FILTER_CLAUSE_LIMIT` only together with the engine's `indices.query.bool.max_clause_count`, and never above it. The Bridge weighs a filter so the engine's limit binds no earlier than its own, so a filter too large is denied with the Bridge's reason, `filter-limit`, before the engine would fail the query. The Bridge can deny a filter the engine would have run.
+#### An index's `usher` value
 
-Once running:
+An index declares whether its content needs Usher's enforcement with its `usher` value, a marker in the `_meta` of its mapping, so the data says what it needs whatever a catalogue's configuration says. The search engine stores `_meta` and never reads it.
+
+| `_meta` | Means |
+| --- | --- |
+| `{ "usher": "protected" }` | The index's content needs Usher's enforcement |
+| `{ "usher": "unprotected" }` | It needs none |
+| No `usher` key | Unset |
+
+Values match exactly, case included. Every catalogue's value is read at startup, with the account its mapping is read with, from every index its configured index or alias covers, and decides:
+
+| `usher` value | Catalogue | Result |
+| --- | --- | --- |
+| `protected` | No `auth.json` | Fails |
+| `protected` | An `auth.json`, and Usher's settings present | Enforced. Fails while `SEARCH_ENGINE_PROTECTED_USER` is unset, or when the engine does not refuse `ES_USER` a read of any index the catalogue may read |
+| `protected` | An `auth.json`, and Usher's settings absent | `unconfigured`, serving nothing, as without the value |
+| `unprotected` | An `auth.json` | Fails |
+| `unprotected` | No `auth.json` | `unenforced`, read with `ES_USER`. Beside Usher's settings, the value stands in for `"access": "unenforced"`, which may also be set |
+| Unset | Any | As the catalogue's configuration alone decides, warned of under `access_enforcement.usher_marker_unset`, naming the catalogue and its indices, on every start |
+
+The value is also refused, failing the catalogue, when it is neither of the two, when a `_meta` key equals `usher` but for its case, such as `Usher`, and when the indices an alias covers disagree, an unset one included. A value that cannot be read fails the catalogue too, logged under `access_enforcement.usher_marker_unread`.
+
+**A catalogue fails alone.** It reports `failed`, with error code `access_enforcement_refused` and a message saying the server log names the rule, while the others keep serving. The log names it under `access_enforcement.catalogue_refused`, at error, with the catalogue, the indices concerned and the rule.
+
+**Confirming a `protected` catalogue's protection.** Once its `usher` value is read, an enforced `protected` catalogue read with the protected account has every index it may read searched once with `ES_USER`: its configured index or alias, each index the alias covers, and its saved-sets index, whether or not that exists yet. Only a refusal with `401` or `403` confirms it. A search answered fails the catalogue, as does a `404` or any other failure, since a check that cannot confirm protection must not pass. The fix is to narrow `ES_USER`'s role, except where the index is one of the catalogue's saved-sets indices, such as the shared one `ES_ARRANGER_SETS_INDEX` names, which unenforced catalogues may still read with `ES_USER`: give the catalogue a saved-sets index of its own instead, with `"sets": { "index": ... }` in its `base.json`. So:
+
+- **The engine has to refuse a name outside `ES_USER`'s role with `403`**, whether or not an index exists under it, as Elasticsearch and OpenSearch with their security on do. OpenSearch's `do_not_fail_on_forbidden` leaves forbidden indices out of a search's answer instead of refusing it, so with it on, a `protected` catalogue fails on every start.
+- **An engine running without security answers every read**, so a `protected` catalogue always fails on it. Leave the value unset, or `unprotected`, for local development against such an engine.
+
+**Setting the value.** Arranger never writes it. Set it on each index, with an account holding `indices:admin/mapping/put` on that index:
+
+```
+PUT <index>/_mapping
+{ "_meta": { "usher": "protected" } }
+```
+
+The change takes effect at the server's next start, with no reindex. The request replaces `_meta` whole, so include every other key it holds. Set `protected` only once the protected account and both roles are in place, since the catalogue fails until they are.
+
+#### Once running
+
+Raise `ACCESS_CONTROL_FILTER_CLAUSE_LIMIT` only together with the engine's `indices.query.bool.max_clause_count`, and never above it. The Bridge weighs a filter so the engine's limit binds no earlier than its own, so a filter too large is denied with the Bridge's reason, `filter-limit`, before the engine would fail the query. The Bridge can deny a filter the engine would have run.
 
 - **The liveness route never depends on the Bridge.** Readiness answers `503` while the Bridge has not yet completed its first check, since it answers every request `503` until then, and otherwise follows the catalogues' status as without access control.
 - **A catalogue that fails to load serves nothing**, and is reported `failed` as without access control, while the others serve normally.

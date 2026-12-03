@@ -267,6 +267,7 @@ const buildSearchClient = async (options: { client?: string; node?: string; pass
 export default buildSearchClient;
 
 export {
+	ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME,
 	type CatalogueErrorCode,
 	catalogueErrorCodes,
 	type CatalogueErrorDetail,

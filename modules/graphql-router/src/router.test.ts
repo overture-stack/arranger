@@ -1344,6 +1344,44 @@ suite("arrangerRouter's onIndexMapping hook", () => {
 			'Failed to initialize Arranger server <- study is not mapped as a keyword',
 		);
 	});
+
+	test("resolves the router only once the hook's promise settles", async () => {
+		// Given a hook whose work finishes after a delay
+		const events: string[] = [];
+		const routerBuilt = buildRouter({
+			onIndexMapping: async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				events.push('hook settled');
+			},
+		}).then(() => events.push('router resolved'));
+
+		// When the router is built, Then the hook settled first
+		await routerBuilt;
+		assert.deepEqual(events, ['hook settled', 'router resolved']);
+	});
+
+	test("fails the router's construction when the hook's promise rejects", async () => {
+		// Given a hook rejecting after reading the engine
+		const { result: failure } = await withConsoleCaptured(() =>
+			arrangerRouter({
+				configs: CATALOGUE_CONFIGS,
+				esClient: createSearchEngine().client,
+				onIndexMapping: async () => {
+					await Promise.resolve();
+					throw new Error('the index declares requirements this catalogue does not meet');
+				},
+			}).then(
+				() => undefined,
+				(error: unknown) => error,
+			),
+		);
+
+		// Then construction rejects, carrying the hook's rejection
+		assert.equal(
+			messageChainOf(failure),
+			'Failed to initialize Arranger server <- the index declares requirements this catalogue does not meet',
+		);
+	});
 });
 
 suite('arrangerRouter accepts only undefined or a non-async function as getArtifactCreateFilter', () => {

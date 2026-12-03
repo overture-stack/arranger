@@ -1,4 +1,9 @@
-import { buildSearchClient, type SearchClient } from '@overture-stack/arranger-graphql-router';
+import {
+	ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME,
+	buildSearchClient,
+	type IndexProbe,
+	type SearchClient,
+} from '@overture-stack/arranger-graphql-router';
 import { logEvent } from '@overture-stack/arranger-graphql-router/utils';
 import {
 	configFeatureFlagProperties,
@@ -10,6 +15,13 @@ import {
 import { startupRefusal } from '#configs/fromEnv/accessEnforcement.js';
 import type { ProtectedSearchAccount } from '#configs/fromEnv/protectedSearchAccount.js';
 import type { CataloguesMap } from '#configs/types/index.js';
+import {
+	type MarkedCatalogueAccess,
+	type UsherMarkerOutcome,
+	type UsherMarkerRule,
+	usherMarkerOf,
+	usherMarkerVerdictOf,
+} from '#usherMarker.js';
 
 /**
  * The indices a catalogue's saved sets may be kept in, with saved sets enabled: its own `sets.index` where configured,
@@ -129,6 +141,164 @@ const readOutcomeOf = (esClient: SearchClient, index: string): Promise<ReadOutco
 		);
 
 /**
+ * ES_USER's search client: the host's own where it gave one, otherwise one built from a catalogue's configuration as
+ * read before any change to the protected account. Undefined where none can be built.
+ */
+const esUserClientOf = (configs: CataloguesMap[string], esClient?: SearchClient): Promise<SearchClient | undefined> =>
+	esClient
+		? Promise.resolve(esClient)
+		: buildSearchClient({
+				client: configs[configRootProperties.SEARCH_ENGINE],
+				node: configs[configRootProperties.ES_HOST],
+				password: configs[configRequiredProperties.ES_PASS],
+				username: configs[configRequiredProperties.ES_USER],
+			}).catch(() => undefined);
+
+/**
+ * Logs a catalogue's refusal under `access_enforcement.catalogue_refused`, naming the rule, and returns the error
+ * failing that catalogue alone, which its public status reports as `access_enforcement_refused` without the detail.
+ */
+const catalogueRefusal = ({
+	catalogueId,
+	indexNames,
+	reason,
+	rule,
+}: {
+	catalogueId: string;
+	indexNames: readonly string[];
+	reason: string;
+	rule: UsherMarkerRule;
+}): Error => {
+	logEvent('error', 'access_enforcement.catalogue_refused', {
+		catalogue: catalogueId,
+		indices: [...indexNames],
+		message: reason,
+		rule,
+	});
+
+	return Object.assign(new Error(reason), { name: ACCESS_ENFORCEMENT_REFUSED_ERROR_NAME });
+};
+
+/**
+ * Reads a catalogue's `usher` value from its indices' mappings, as its router builds, and fails the catalogue where
+ * the value and its configuration disagree (see `usherMarkerVerdictOf`). A `protected` catalogue enforced with the
+ * protected account also has every index it may read refused to ES_USER: the indices its configured index covers, that
+ * name itself, and its saved-sets indices. Only a `401` or `403` confirms that, so a read answered, an index missing,
+ * or any other failure fails the catalogue, since a check that cannot confirm protection must not pass. An unset value
+ * is warned of under `access_enforcement.usher_marker_unset` and changes nothing; a read of the mappings that fails is
+ * logged under `access_enforcement.usher_marker_unread` and fails the catalogue. Never logs a credential.
+ *
+ * @param details the catalogue, how it is served, its configuration as read before any change to the protected
+ *   account, the host's ES_USER client where it gave one, the probe its router handed its hook, whether the protected
+ *   account is set, and where to record its `usher` value once read.
+ * @throws {Error} failing the catalogue, on any refusal above.
+ */
+export const checkUsherMarker = async ({
+	access,
+	catalogueId,
+	configs,
+	esClient,
+	onMarker,
+	probe,
+	protectedAccountSet,
+}: {
+	access: MarkedCatalogueAccess;
+	catalogueId: string;
+	configs: CataloguesMap[string];
+	esClient?: SearchClient;
+	onMarker: (outcome: UsherMarkerOutcome) => void;
+	probe: Pick<IndexProbe, 'readMappingMeta'>;
+	protectedAccountSet: boolean;
+}): Promise<void> => {
+	const metaByIndex = await probe.readMappingMeta().catch((error: unknown) => {
+		logEvent('error', 'access_enforcement.usher_marker_unread', {
+			catalogue: catalogueId,
+			message: `Catalogue "${catalogueId}"'s "usher" value could not be read from its index's mapping, so the catalogue is not served: ${error instanceof Error ? error.message : String(error)}`,
+		});
+		throw error;
+	});
+	const reading = usherMarkerOf(metaByIndex);
+
+	if (reading.kind === 'invalid') {
+		onMarker('invalid');
+		throw catalogueRefusal({
+			catalogueId,
+			indexNames: reading.indexNames,
+			reason: `Catalogue "${catalogueId}" is not served: ${reading.reason}.`,
+			rule: 'usher_marker_invalid',
+		});
+	}
+
+	onMarker(reading.marker);
+
+	if (reading.marker === 'unset') {
+		logEvent('warn', 'access_enforcement.usher_marker_unset', {
+			catalogue: catalogueId,
+			indices: [...reading.indexNames],
+			message: `Catalogue "${catalogueId}"'s index does not declare whether its content needs Usher's enforcement. Set "_meta": { "usher": "protected" } in its mapping if it does, or "_meta": { "usher": "unprotected" } if it does not.`,
+		});
+	}
+
+	const verdict = usherMarkerVerdictOf({ access, catalogueId, marker: reading.marker, protectedAccountSet });
+
+	if (verdict.kind === 'refuse') {
+		throw catalogueRefusal({
+			catalogueId,
+			indexNames: reading.indexNames,
+			reason: verdict.reason,
+			rule: verdict.rule,
+		});
+	}
+
+	if (verdict.kind === 'confirmProtection') {
+		const indexNames = [
+			...new Set([
+				configs[configRootProperties.ES_INDEX],
+				...reading.indexNames,
+				...setsIndicesOf(catalogueId, configs),
+			]),
+		].filter((index): index is string => typeof index === 'string' && index !== '');
+		const client = await esUserClientOf(configs, esClient);
+		const outcomes = await Promise.all(
+			indexNames.map(async (index) => ({
+				index,
+				outcome: client
+					? await readOutcomeOf(client, index)
+					: { kind: 'unchecked' as const, status: 'no search client' },
+			})),
+		);
+		const readable = outcomes.filter(({ outcome }) => outcome.kind === 'readable').map(({ index }) => index);
+		const setsIndices = setsIndicesOf(catalogueId, configs);
+		// Narrowing ES_USER's role would also take a shared saved-sets index from the unenforced catalogues reading it.
+		const ownSetsIndexFix = (indices: readonly string[]): string =>
+			indices.some((index) => setsIndices.includes(index))
+				? ' Where the index is one of its saved-sets indices, give the catalogue a saved-sets index of its own instead, with "sets": { "index": ... } in its base.json, since unenforced catalogues may read a shared one with ES_USER.'
+				: '';
+		const unconfirmed = outcomes
+			.filter(({ outcome }) => outcome.kind === 'absent' || outcome.kind === 'unchecked')
+			.map(({ index }) => index);
+
+		if (readable.length > 0) {
+			throw catalogueRefusal({
+				catalogueId,
+				indexNames: readable,
+				reason: `Catalogue "${catalogueId}"'s index declares "usher": "protected", and ${readable.map((index) => `"${index}"`).join(', ')} can be read with ES_USER. Narrow ES_USER's role so it reaches none of the catalogue's indices, its saved-sets index included.${ownSetsIndexFix(readable)}`,
+				rule: 'marked_protected_readable_with_es_user',
+			});
+		}
+
+		if (unconfirmed.length > 0) {
+			throw catalogueRefusal({
+				catalogueId,
+				indexNames: unconfirmed,
+				reason: `Catalogue "${catalogueId}"'s index declares "usher": "protected", and the search engine did not refuse ES_USER a read of ${unconfirmed.map((index) => `"${index}"`).join(', ')}, which confirms protection only with a 401 or 403. Narrow ES_USER's role so it reaches none of the catalogue's index names, whether or not an index exists under them yet, and check that the engine refuses forbidden indices rather than leaving them out of the answer.${ownSetsIndexFix(unconfirmed)}`,
+				rule: 'marked_protected_unconfirmed',
+			});
+		}
+	}
+};
+
+/**
  * Checks, once at startup, that each enforced catalogue's index and saved-sets index are protected at the search
  * engine: one read of each with ES_USER. A read answered is warned of as `access_enforcement.index_unprotected`, which
  * is always so where the protected search account is unset. A read refused with `401` or `403` passes silently. An
@@ -158,14 +328,7 @@ export const checkIndexProtection = async ({
 			const indices = [configs[configRootProperties.ES_INDEX], ...setsIndicesOf(catalogueId, configs)].filter(
 				(index): index is string => typeof index === 'string' && index !== '',
 			);
-			const client = await (esClient
-				? Promise.resolve(esClient)
-				: buildSearchClient({
-						client: configs[configRootProperties.SEARCH_ENGINE],
-						node: configs[configRootProperties.ES_HOST],
-						password: configs[configRequiredProperties.ES_PASS],
-						username: configs[configRequiredProperties.ES_USER],
-					}).catch(() => undefined));
+			const client = await esUserClientOf(configs, esClient);
 
 			await Promise.all(
 				indices.map(async (index) => {

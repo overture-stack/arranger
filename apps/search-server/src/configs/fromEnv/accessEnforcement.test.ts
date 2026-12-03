@@ -8,7 +8,7 @@ import { after, suite, test } from 'node:test';
 import type { CataloguesMap } from '#configs/types/index.js';
 
 import { parsedEventLine } from '../../eventLines.fixture.js';
-import { catalogueAccessOf } from './accessEnforcement.js';
+import { catalogueAccessOf, refuseUndeclaredCatalogues } from './accessEnforcement.js';
 
 const CHILD_TIMEOUT_MS = 30_000;
 const FOLDER_CATALOGUE_IDS = ['alpha', 'beta'];
@@ -676,13 +676,13 @@ suite("search-server image: Usher's settings", { concurrency: 4 }, () => {
 		assert.equal(refusalText(run).includes(USHER_SETTINGS.USHER_KEY), false, describeRun(run));
 	});
 
-	test('refuses to start when any is set beside a catalogue with no auth.json and no declaration, naming it and both fixes', async () => {
+	test('refuses to start when any is set beside a catalogue with no auth.json, no declaration and an unset usher value, naming it and each fix', async () => {
 		const run = await runImage({ configsLayout: 'mixed', environment: USHER_SETTINGS });
 
 		assertRefusedAtStartup(run);
 		assert.equal(
 			run.messages[0],
-			'Usher\'s settings are present, and catalogue "open" has no auth.json and does not declare itself unenforced. Add an auth.json beside its base.json to enforce its access, or set "access": "unenforced" in its base.json to serve it unenforced.',
+			'Usher\'s settings are present, and catalogue "open" has no auth.json, does not declare itself unenforced, and its index does not declare "usher": "unprotected" in its mapping\'s _meta. Add an auth.json beside its base.json to enforce its access, or set "access": "unenforced" in its base.json, or "_meta": { "usher": "unprotected" } in its index\'s mapping, to serve it unenforced.',
 			describeRun(run),
 		);
 	});
@@ -862,7 +862,7 @@ suite('catalogueAccessOf', () => {
 	test("with Usher's settings, enforces a catalogue with an auth.json and serves a declared one unenforced", () => {
 		assert.deepEqual(
 			decide({ held: catalogue(), open: catalogue({ access: 'unenforced' }) }, { held: REGISTRATION }, true),
-			{ enforced: ['held'], unconfigured: [], unenforced: ['open'] },
+			{ enforced: ['held'], unconfigured: [], undeclared: [], unenforced: ['open'] },
 		);
 	});
 
@@ -873,13 +873,54 @@ suite('catalogueAccessOf', () => {
 				{ held: REGISTRATION },
 				false,
 			),
-			{ enforced: [], unconfigured: ['held'], unenforced: ['declared', 'plain'] },
+			{ enforced: [], unconfigured: ['held'], undeclared: [], unenforced: ['declared', 'plain'] },
 		);
 	});
 
-	test("with Usher's settings, refuses a catalogue with neither an auth.json nor a declaration", () => {
-		assert.throws(() => decide({ held: catalogue(), plain: catalogue() }, { held: REGISTRATION }, true), {
-			message: /catalogue "plain" has no auth\.json and does not declare itself unenforced/u,
+	test("with Usher's settings, serves a catalogue with neither an auth.json nor a declaration unenforced, listed as undeclared until its usher value is read", () => {
+		assert.deepEqual(decide({ held: catalogue(), plain: catalogue() }, { held: REGISTRATION }, true), {
+			enforced: ['held'],
+			unconfigured: [],
+			undeclared: ['plain'],
+			unenforced: ['plain'],
+		});
+	});
+
+	suite('refuseUndeclaredCatalogues', () => {
+		test('refuses startup for an undeclared catalogue whose usher value is unset or was never read, naming each', () => {
+			assert.throws(
+				() =>
+					refuseUndeclaredCatalogues({
+						markers: { plain: 'unset' },
+						undeclared: ['failed', 'plain'],
+					}),
+				{
+					message:
+						'Usher\'s settings are present, and catalogue "failed", "plain" has no auth.json, does not declare itself unenforced, and its index does not declare "usher": "unprotected" in its mapping\'s _meta. Add an auth.json beside its base.json to enforce its access, or set "access": "unenforced" in its base.json, or "_meta": { "usher": "unprotected" } in its index\'s mapping, to serve it unenforced.',
+				},
+			);
+		});
+
+		test('serves an undeclared catalogue whose index declares "usher": "unprotected"', () => {
+			assert.doesNotThrow(() =>
+				refuseUndeclaredCatalogues({ markers: { plain: 'unprotected' }, undeclared: ['plain'] }),
+			);
+		});
+
+		test('leaves to its own failure an undeclared catalogue whose usher value is protected or invalid', () => {
+			assert.doesNotThrow(() =>
+				refuseUndeclaredCatalogues({
+					markers: { invalid: 'invalid', marked: 'protected' },
+					undeclared: ['invalid', 'marked'],
+				}),
+			);
+		});
+
+		test('says to use a configs folder or the usher value for a catalogue configured from the environment alone', () => {
+			assert.throws(
+				() => refuseUndeclaredCatalogues({ catalogueSource: 'environment', markers: {}, undeclared: ['file'] }),
+				{ message: /configured from the environment alone.*"_meta": \{ "usher": "unprotected" \}/u },
+			);
 		});
 	});
 
