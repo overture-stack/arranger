@@ -42,12 +42,12 @@ Not in place: a listing, any comparison across catalogues, unmarked counts, and 
 
 Startup is refused where it already is, and in one more case.
 
-| Refuses when                                                            | Status                                      |
-| ----------------------------------------------------------------------- | ------------------------------------------- |
-| A field a condition reads is not keyword, date or numeric, or is nested | Built                                       |
-| The engine refuses a compiled condition, date bounds included           | Built                                       |
-| A record holds more than one value in the resource field                | Built; the reason gains how many records do |
-| A global category is missing from a catalogue holding records           | New                                         |
+| Refuses when                                                            | Status |
+| ----------------------------------------------------------------------- | ------ |
+| A field a condition reads is not keyword, date or numeric, or is nested | Built  |
+| The engine refuses a compiled condition, date bounds included           | Built  |
+| A record holds more than one value in the resource field                | Built  |
+| A global category is missing from a catalogue holding records           | New    |
 
 **A global category is missing** when it is defined in one catalogue and neither defined nor declared absent in another catalogue holding records.
 

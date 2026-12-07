@@ -104,6 +104,18 @@ const logUnanswered = (
 	logger.error({ ...fields, cause: causeChainOf(cause), check }, ACCESS_CONTROL_EVENTS.startupCheckFailed);
 };
 
+/**
+ * How many records hold more than one value in a field, from the records holding it and the values they hold. A
+ * search can count those two without a script, but not which records hold several, so the bound is the values
+ * beyond one per record, capped by the records holding the field, and from 1 to 4 it is given as fewer than 5,
+ * as the startup listing gives small counts.
+ */
+const multiValuedRecordsOf = ({ records, values }: { records: number; values: number }): string => {
+	const bound = Math.min(values - records, records);
+
+	return bound < 5 ? 'fewer than 5 records' : `at most ${bound} records`;
+};
+
 const resourceFieldProblemOf = async ({
 	catalogueId,
 	logger,
@@ -121,7 +133,7 @@ const resourceFieldProblemOf = async ({
 	switch (answer.kind) {
 		case 'answered':
 			return answer.value.values > answer.value.records
-				? `catalogue "${catalogueId}": some records hold more than one value in ${field}, while access is enforced on a resource field holding one value per record`
+				? `catalogue "${catalogueId}": ${multiValuedRecordsOf(answer.value)} hold more than one value in ${field}, while access is enforced on a resource field holding one value per record`
 				: undefined;
 		case 'unanswered':
 			logUnanswered(logger, {

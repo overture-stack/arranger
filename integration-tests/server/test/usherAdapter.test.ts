@@ -1465,12 +1465,14 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 
 		// When a host verifies the catalogue
 		await startOver(RECORDS_REGISTRATION, (startup) => {
-			// Then startup is refused, naming the catalogue and the resource field, and saying some records hold
-			// more than one value there
+			// Then startup is refused, naming the catalogue and the resource field, and saying fewer than 5 records
+			// hold more than one value there
 			const refusal = describeStartup(startup);
 			assert.equal(startup.kind, 'refused', refusal);
 			assert.ok(
-				[CATALOGUE, `"${RESOURCE_FIELD}"`, 'more than one value'].every((name) => refusal.includes(name)),
+				[CATALOGUE, `"${RESOURCE_FIELD}"`, 'fewer than 5 records hold more than one value'].every((name) =>
+					refusal.includes(name),
+				),
 				refusal,
 			);
 		});
@@ -1692,7 +1694,9 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 			// When a host verifies the catalogue, Then startup is refused naming the catalogue and the root field
 			const refusal = await refusalOf(startOver(ROOT_REGISTRATION));
 			assert.ok(
-				[CATALOGUE, `"${ROOT_RESOURCE_FIELD}"`, 'more than one value'].every((name) => refusal.includes(name)),
+				[CATALOGUE, `"${ROOT_RESOURCE_FIELD}"`, 'fewer than 5 records hold more than one value'].every((name) =>
+					refusal.includes(name),
+				),
 				refusal,
 			);
 		} finally {

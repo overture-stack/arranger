@@ -381,6 +381,66 @@ suite('the adapter at startup', () => {
 			assert.deepEqual(recorder.registered, []);
 		});
 
+		for (const surplus of [1, 4]) {
+			test(`says fewer than 5 records hold more than one value where the values outnumber the records by ${surplus}`, async () => {
+				// Given an index whose resource field holds a few more values than records
+				const { accessControl } = adapterOver({ [NAMED_CATALOGUE]: RECORDS_REGISTRATION });
+				const { probe } = createStubProbe({
+					countRecordsAndValues: async () => ({ records: 20, values: 20 + surplus }),
+				});
+
+				// When the adapter verifies it
+				const refusal = await refusalOf(
+					accessControl.verify({ [NAMED_CATALOGUE]: indexOf(INDEX_MAPPING, probe) }),
+				);
+
+				// Then the refusal says fewer than 5 records do, and gives no bound of its own
+				assertNames(refusal, ['fewer than 5 records hold more than one value'], ['at most']);
+			});
+		}
+
+		for (const surplus of [5, 12]) {
+			test(`says at most ${surplus} records hold more than one value where the values outnumber the records by ${surplus}`, async () => {
+				// Given an index whose resource field holds at least 5 more values than records
+				const { accessControl } = adapterOver({ [NAMED_CATALOGUE]: RECORDS_REGISTRATION });
+				const { probe } = createStubProbe({
+					countRecordsAndValues: async () => ({ records: 20, values: 20 + surplus }),
+				});
+
+				// When the adapter verifies it
+				const refusal = await refusalOf(
+					accessControl.verify({ [NAMED_CATALOGUE]: indexOf(INDEX_MAPPING, probe) }),
+				);
+
+				// Then the refusal bounds how many records do by the surplus
+				assertNames(refusal, [`at most ${surplus} records hold more than one value`], ['fewer than']);
+			});
+		}
+
+		test('says fewer than 5 records hold more than one value where 3 records hold the field, however many values they hold', async () => {
+			// Given an index whose 3 records holding the resource field hold 10 values in it
+			const { accessControl } = adapterOver({ [NAMED_CATALOGUE]: RECORDS_REGISTRATION });
+			const { probe } = createStubProbe({ countRecordsAndValues: async () => ({ records: 3, values: 10 }) });
+
+			// When the adapter verifies it
+			const refusal = await refusalOf(accessControl.verify({ [NAMED_CATALOGUE]: indexOf(INDEX_MAPPING, probe) }));
+
+			// Then the refusal says fewer than 5 records do, since no more than the 3 can
+			assertNames(refusal, ['fewer than 5 records hold more than one value'], ['at most']);
+		});
+
+		test('says at most 6 records hold more than one value where 6 records hold the field, however many values they hold', async () => {
+			// Given an index whose 6 records holding the resource field hold 20 values in it
+			const { accessControl } = adapterOver({ [NAMED_CATALOGUE]: RECORDS_REGISTRATION });
+			const { probe } = createStubProbe({ countRecordsAndValues: async () => ({ records: 6, values: 20 }) });
+
+			// When the adapter verifies it
+			const refusal = await refusalOf(accessControl.verify({ [NAMED_CATALOGUE]: indexOf(INDEX_MAPPING, probe) }));
+
+			// Then the refusal bounds how many records do by the records holding the field
+			assertNames(refusal, ['at most 6 records hold more than one value'], ['at most 14', 'fewer than']);
+		});
+
 		test('refuses a catalogue whose count of records and values in the resource field could not run, saying so', async () => {
 			// Given an engine refusing the check, as one failing a shard does
 			const { accessControl, recorder } = adapterOver({ [NAMED_CATALOGUE]: RECORDS_REGISTRATION });

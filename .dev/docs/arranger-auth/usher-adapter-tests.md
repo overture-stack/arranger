@@ -259,7 +259,8 @@ the Bridge, per catalogue, rather than in the adapter at startup.
 index about every condition: a category matching no record is logged as
 `access_enforcement.category_matches_no_record`, at warn, and startup proceeds, while a resource
 field holding more than one value in some record, or a condition the engine refuses, refuses
-startup, naming the catalogue and the field or category.
+startup, naming the catalogue and the field or category, and, for the resource field, an upper bound
+on how many records hold several values, with 1 to 4 given as fewer than 5.
 
 ### The callback, as a pure function
 
