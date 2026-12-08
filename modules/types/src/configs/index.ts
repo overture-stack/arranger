@@ -30,12 +30,21 @@ export type AllFeatureFlagConfigs = Record<ValuesOf<typeof configFeatureFlagProp
 
 // Catalogue Configs
 
+/**
+ * What a catalogue provides for one aggregation (facet) in its `facets` configuration. Only `fieldName` is
+ * required: the GraphQL router fills `displayName` and `displayType` from the field's `extended` entry, and
+ * `isActive` and `show` default to `false`.
+ *
+ * What the GraphQL router builds from it, and the GraphQL `configs` query serves, is `EffectiveAggConfigs`, a type
+ * internal to the GraphQL router.
+ */
 export type AggConfigs = {
-	[dataFieldProperties.DISPLAY_NAME]: string;
-	[dataFieldProperties.DISPLAY_TYPE]: string;
+	[dataFieldProperties.DISPLAY_NAME]?: string;
+	[dataFieldProperties.DISPLAY_TYPE]?: string;
 	[dataFieldProperties.FIELD_NAME]: string;
-	[dataFieldProperties.IS_ACTIVE]: boolean; // TODO: what is this? active = API vs show = UI? "isActive"
-	[dataFieldProperties.SHOW]: boolean;
+	/** Read only by `LiveAdvancedFacetView`, which is not exported. `show` decides whether a facet is displayed and fetched. */
+	[dataFieldProperties.IS_ACTIVE]?: boolean;
+	[dataFieldProperties.SHOW]?: boolean;
 	// TODO: implement these
 	// can change show
 	// max results
@@ -46,19 +55,30 @@ export type ChartConfigs = {
 	[chartsProperties.QUERY]?: string;
 };
 
+/**
+ * What a catalogue provides for one column in its `table` configuration. Only `fieldName` is required: the GraphQL
+ * router fills every key left out from the field's `extended` entry or a default.
+ *
+ * What the GraphQL router builds from it, and the GraphQL `configs` query serves, is `EffectiveColumnConfigs`, a
+ * type internal to the GraphQL router.
+ */
 export type ColumnConfigs = {
-	[dataFieldProperties.ACCESSOR]: string;
-	[dataFieldProperties.CAN_CHANGE_SHOW]: boolean;
-	[dataFieldProperties.DISPLAY_FORMAT]: string;
-	[dataFieldProperties.DISPLAY_NAME]: string;
-	[dataFieldProperties.DISPLAY_TYPE]: string;
-	[dataFieldProperties.DISPLAY_VALUES]: Record<string, any>; // TODO: not "any". used for "readable" replacements e.g. true as "yes"
+	[dataFieldProperties.ACCESSOR]?: string;
+	[dataFieldProperties.CAN_CHANGE_SHOW]?: boolean;
+	[dataFieldProperties.DISPLAY_FORMAT]?: string;
+	[dataFieldProperties.DISPLAY_NAME]?: string;
+	[dataFieldProperties.DISPLAY_TYPE]?: string;
+	[dataFieldProperties.DISPLAY_VALUES]?: Record<string, any>; // TODO: not "any". used for "readable" replacements e.g. true as "yes"
 	[dataFieldProperties.FIELD_NAME]: string;
-	[dataFieldProperties.IS_ARRAY]: boolean | null; // is it many values, only one, or we don't know. 'undefined' avoided to identify old servers (MCP concern)
-	[dataFieldProperties.JSON_PATH]: string;
-	[dataFieldProperties.QUERY]: string;
-	[dataFieldProperties.SHOW]: boolean;
-	[dataFieldProperties.SORTABLE]: boolean;
+	/**
+	 * Whether the table lists every value of the column (`true`) or shows the first (`false` or `null`). Left out, it
+	 * follows the field's `isArray` in `extended`, where introspection and the MCP server read the field's cardinality.
+	 */
+	[dataFieldProperties.IS_ARRAY]?: boolean | null;
+	[dataFieldProperties.JSON_PATH]?: string;
+	[dataFieldProperties.QUERY]?: string;
+	[dataFieldProperties.SHOW]?: boolean;
+	[dataFieldProperties.SORTABLE]?: boolean;
 };
 
 export type DownloadsConfigs = {
@@ -75,20 +95,44 @@ export type DownloadsConfigs = {
 // TODO: make this a union of types
 export type DisplayType = 'all' | 'bits' | 'boolean' | 'bytes' | 'date' | 'list' | 'nested' | 'number';
 
+/**
+ * What a catalogue provides for one field in its `extended` configuration. Only `fieldName` is required: the
+ * GraphQL router fills every key left out from the index mapping or a default.
+ *
+ * What the GraphQL router builds from it, and the GraphQL `configs` query serves, is `EffectiveExtendedConfigs`,
+ * which the GraphQL router's package exports.
+ */
 export type ExtendedConfigs = {
-	[dataFieldProperties.DISPLAY_NAME]: string;
-	[dataFieldProperties.DISPLAY_TYPE]: string;
-	[dataFieldProperties.DISPLAY_VALUES]: Record<string, any>; // TODO: not "any"
+	[dataFieldProperties.DISPLAY_NAME]?: string;
+	[dataFieldProperties.DISPLAY_TYPE]?: string;
+	[dataFieldProperties.DISPLAY_VALUES]?: Record<string, any>; // TODO: not "any"
 	[dataFieldProperties.FIELD_NAME]: string;
-	[dataFieldProperties.IS_ACTIVE]: boolean; // TODO: what is this?
-	[dataFieldProperties.IS_ARRAY]: boolean;
-	[dataFieldProperties.PRIMARY_KEY]: boolean;
-	[dataFieldProperties.QUICKSEARCH_ENABLED]: boolean;
-	[dataFieldProperties.RANGE_STEP]: number;
-	[dataFieldProperties.TYPE]: DisplayType;
-	[dataFieldProperties.UNIT]: string;
+	/**
+	 * Has no effect: nothing in Arranger reads it, and the GraphQL router serves it unchanged.
+	 *
+	 * @deprecated Remove it from the configuration. See `docs/reference/08-Migration/v3.1.md#deprecated-config-keys`.
+	 */
+	[dataFieldProperties.IS_ACTIVE]?: boolean;
+	[dataFieldProperties.IS_ARRAY]?: boolean;
+	[dataFieldProperties.PRIMARY_KEY]?: boolean;
+	[dataFieldProperties.QUICKSEARCH_ENABLED]?: boolean;
+	[dataFieldProperties.RANGE_STEP]?: number;
+	/**
+	 * The index mapping decides a field's type, and a `type` provided here is ignored.
+	 *
+	 * @deprecated Remove it from the configuration. See `docs/reference/08-Migration/v3.1.md#deprecated-config-keys`.
+	 */
+	[dataFieldProperties.TYPE]?: DisplayType;
+	[dataFieldProperties.UNIT]?: string | null;
 };
 
+/**
+ * What a catalogue provides in its `facets` configuration. Left out, or empty, the GraphQL router derives up to ten
+ * aggregations from the `extended` fields.
+ *
+ * What the GraphQL router builds from it, and the GraphQL `configs` query serves, is `EffectiveFacetsConfigs`, a
+ * type internal to the GraphQL router.
+ */
 export type FacetsConfigs = {
 	[facetsProperties.AGGS]?: AggConfigs[];
 };
@@ -114,12 +158,30 @@ export type SetsConfigs = {
 	[setsProperties.TYPE]?: string;
 };
 
+/**
+ * What a catalogue provides for one default sort in its `table` configuration. Only `fieldName` is required:
+ * `desc` left out sorts ascending.
+ *
+ * What the GraphQL router serves from it is `EffectiveSortingConfigs`, a type internal to the GraphQL router.
+ */
 export type SortingConfigs = {
-	[tableProperties.DESCENDING]: boolean;
+	[tableProperties.DESCENDING]?: boolean;
 	[dataFieldProperties.FIELD_NAME]: string;
-	[dataFieldProperties.IS_ACTIVE]: boolean;
+	/**
+	 * Has no effect: nothing in Arranger reads it, and the GraphQL `configs` query does not serve it.
+	 *
+	 * @deprecated Remove it from the sort. See `docs/reference/08-Migration/v3.1.md#deprecated-config-keys`.
+	 */
+	[dataFieldProperties.IS_ACTIVE]?: boolean;
 };
 
+/**
+ * What a catalogue provides in its `table` configuration. Every key is optional, and with no `columns` the GraphQL
+ * router derives up to ten from the `extended` fields.
+ *
+ * What the GraphQL router builds from it, and the GraphQL `configs` query serves, is `EffectiveTableConfigs`, a
+ * type internal to the GraphQL router.
+ */
 export type TableConfigs = {
 	[tableProperties.COLUMNS]?: ColumnConfigs[];
 	[tableProperties.DEFAULT_SORTING]?: SortingConfigs[];

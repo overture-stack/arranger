@@ -1,4 +1,4 @@
-import type { ExtendedConfigs } from '@overture-stack/arranger-types/configs';
+import type { EffectiveExtendedConfigs } from '#mapping/effectiveConfigs.js';
 
 // Field type classification sets: verbatim from apps/search-server/src/introspection/serverDetails.ts.
 // Consolidation with modules/sqon operator rules is a separate tech-debt item.
@@ -6,7 +6,7 @@ const NUMERIC_TYPES = new Set(['double', 'float', 'integer', 'long', 'number']);
 const RANGE_TYPES = new Set(['date', ...NUMERIC_TYPES]);
 const ENUM_LIKE_TYPES = new Set(['bits', 'boolean', 'keyword', 'list']);
 
-const getFieldType = (field: ExtendedConfigs) => field.type || field.displayType || 'keyword';
+const getFieldType = (field: EffectiveExtendedConfigs) => field.type || field.displayType || 'keyword';
 
 const getValidFieldOperators = (fieldType: string): string[] => {
 	if (RANGE_TYPES.has(fieldType)) {
@@ -20,7 +20,7 @@ const getValidFieldOperators = (fieldType: string): string[] => {
 	return ['in', 'not-in', 'filter'];
 };
 
-const buildFields = (resolvedFields: ExtendedConfigs[]) =>
+const buildFields = (resolvedFields: EffectiveExtendedConfigs[]) =>
 	Object.fromEntries(
 		resolvedFields
 			.filter((field) => !!field.fieldName)
@@ -38,7 +38,7 @@ const buildFields = (resolvedFields: ExtendedConfigs[]) =>
 			]),
 	);
 
-const buildFieldOperators = (resolvedFields: ExtendedConfigs[]): Record<string, string[]> => {
+const buildFieldOperators = (resolvedFields: EffectiveExtendedConfigs[]): Record<string, string[]> => {
 	const types = [...new Set(resolvedFields.filter((field) => !!field.fieldName).map((field) => getFieldType(field)))];
 	return Object.fromEntries(types.map((type) => [type, getValidFieldOperators(type)]));
 };
@@ -57,7 +57,7 @@ export const buildCatalogueIntrospectionBody = ({
 	catalogId: string;
 	description?: string;
 	documentType: string;
-	resolvedFields: ExtendedConfigs[];
+	resolvedFields: EffectiveExtendedConfigs[];
 }) => ({
 	catalogId,
 	...(description ? { description } : {}),

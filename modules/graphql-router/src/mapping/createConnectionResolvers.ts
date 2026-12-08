@@ -1,11 +1,8 @@
 import { type IResolvers } from '@graphql-tools/utils';
-import {
-	configRootProperties,
-	type ExtendedConfigs,
-	type GetServerSideFilterFn,
-} from '@overture-stack/arranger-types/configs';
+import { configRootProperties, type GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
 import type ParallelPool from 'paralleljs';
 
+import type { EffectiveExtendedConfigs } from '#mapping/effectiveConfigs.js';
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { GetRequesterFn } from '#sets/setsAccess.js';
 import type { ArrangerBaseContext, Resolver, Root } from '#types.js';
@@ -52,7 +49,7 @@ const createConnectionResolvers = <Context extends ArrangerBaseContext>({
 		return {
 			downloads: type.config?.[configRootProperties.DOWNLOADS],
 			extended: fieldNames
-				? type.extendedFields.filter((extendedField: ExtendedConfigs) =>
+				? type.extendedFields.filter((extendedField: EffectiveExtendedConfigs) =>
 						fieldNames.includes(extendedField.fieldName),
 					)
 				: type.extendedFields,

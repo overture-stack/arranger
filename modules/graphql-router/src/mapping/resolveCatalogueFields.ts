@@ -1,5 +1,6 @@
 import type { ExtendedConfigs } from '@overture-stack/arranger-types/configs';
 
+import type { EffectiveExtendedConfigs } from './effectiveConfigs.js';
 import { extendFields, flattenMappingToFields } from './extendMapping.js';
 
 /**
@@ -15,7 +16,7 @@ import { extendFields, flattenMappingToFields } from './extendMapping.js';
  */
 const resolveCatalogueFields = (
 	mapping: Record<string, unknown>,
-	extendedConfigs: ExtendedConfigs[],
-): ExtendedConfigs[] => extendFields(flattenMappingToFields(mapping), extendedConfigs);
+	providedExtended: ExtendedConfigs[],
+): EffectiveExtendedConfigs[] => extendFields(flattenMappingToFields(mapping), providedExtended);
 
 export default resolveCatalogueFields;

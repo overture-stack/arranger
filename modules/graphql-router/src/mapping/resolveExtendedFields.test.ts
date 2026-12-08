@@ -27,9 +27,9 @@ suite('resolveExtendedFields', () => {
 
 	test('returns the extended fields when the configuration is present and extends cleanly', () => {
 		const result = resolveExtendedFields({
-			extendedConfigs: fileEntries([{ displayName: 'Participants', fieldName: 'participants' }]),
 			label: 'clinical',
 			mappingFields,
+			providedExtended: fileEntries([{ displayName: 'Participants', fieldName: 'participants' }]),
 		});
 
 		assert.equal(result[0]?.displayName, 'Participants');
@@ -41,9 +41,9 @@ suite('resolveExtendedFields', () => {
 
 		try {
 			resolveExtendedFields({
-				extendedConfigs: fileEntries([{ displayName: 'Participants', fieldName: 'participants' }]),
 				label: 'clinical',
 				mappingFields,
+				providedExtended: fileEntries([{ displayName: 'Participants', fieldName: 'participants' }]),
 			});
 
 			assert.equal(error.mock.calls.length, 0);
@@ -53,14 +53,14 @@ suite('resolveExtendedFields', () => {
 	});
 
 	test('treats an absent configuration as supported, returning an empty list', () => {
-		assert.deepEqual(resolveExtendedFields({ extendedConfigs: undefined, label: 'clinical', mappingFields }), []);
+		assert.deepEqual(resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: undefined }), []);
 	});
 
 	test('does not report an absent configuration as an error, because it is a valid deployment', () => {
 		const error = mock.method(console, 'error', () => {});
 
 		try {
-			resolveExtendedFields({ extendedConfigs: undefined, label: 'clinical', mappingFields });
+			resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: undefined });
 
 			assert.equal(
 				error.mock.calls.length,
@@ -76,7 +76,7 @@ suite('resolveExtendedFields', () => {
 		const error = mock.method(console, 'error', () => {});
 
 		try {
-			resolveExtendedFields({ extendedConfigs: malformed, label: 'clinical', mappingFields });
+			resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: malformed });
 
 			const messages = error.mock.calls.map((call) => String(call.arguments[0]));
 
@@ -93,7 +93,7 @@ suite('resolveExtendedFields', () => {
 		const error = mock.method(console, 'error', () => {});
 
 		try {
-			resolveExtendedFields({ extendedConfigs: malformed, label: 'clinical', mappingFields });
+			resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: malformed });
 
 			const messages = error.mock.calls.map((call) => String(call.arguments[0])).join('\n');
 
@@ -111,7 +111,7 @@ suite('resolveExtendedFields', () => {
 		const error = mock.method(console, 'error', () => {});
 
 		try {
-			resolveExtendedFields({ extendedConfigs: malformed, label: 'clinical', mappingFields });
+			resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: malformed });
 
 			const messages = error.mock.calls.map((call) => String(call.arguments[0])).join('\n');
 
@@ -127,25 +127,27 @@ suite('resolveExtendedFields', () => {
 
 	test('warns once, naming the field, when an entry declares a type', () => {
 		// Given an extended entry that declares a type the mapping owns
-		const warn = mock.method(console, 'warn', () => undefined);
+		const emitWarning = mock.method(process, 'emitWarning', () => undefined);
 
 		try {
 			// When the extended fields are resolved
 			resolveExtendedFields({
-				extendedConfigs: fileEntries([{ fieldName: 'participants', type: 'keyword' }]),
 				label: 'clinical',
 				mappingFields,
+				providedExtended: fileEntries([{ fieldName: 'participants', type: 'keyword' }]),
 			});
 
-			// Then the warning is written once, and it names the field
-			assert.equal(warn.mock.calls.length, 1, 'expected exactly one warning');
-			assert.match(String(warn.mock.calls[0]?.arguments[0]), /participants/);
+			// Then the warning is emitted once, and it names the field
+			assert.equal(emitWarning.mock.calls.length, 1, 'expected exactly one warning');
+			assert.match(String(emitWarning.mock.calls[0]?.arguments[0]), /participants/);
 		} finally {
-			warn.mock.restore();
+			emitWarning.mock.restore();
 		}
 	});
 
 	test('still falls back rather than failing the catalogue, so a display-config fault does not stop startup', () => {
-		assert.doesNotThrow(() => resolveExtendedFields({ extendedConfigs: malformed, label: 'clinical', mappingFields }));
+		assert.doesNotThrow(() =>
+			resolveExtendedFields({ label: 'clinical', mappingFields, providedExtended: malformed }),
+		);
 	});
 });

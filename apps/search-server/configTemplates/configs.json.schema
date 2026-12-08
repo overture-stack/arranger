@@ -58,7 +58,6 @@
 	// ES mapping customization, aka the Extended mapping
 	"extended": [
 		{
-			"isActive": false,
 			"displayName": "Analysis",
 			"displayType": "object", // custom "default" for aggs and columns
 			"displayValues": {},
@@ -67,8 +66,7 @@
 			"primaryKey": false,
 			"quickSearchEnabled": false,
 			"rangeStep": 1,
-			"unit": null,
-			"type": "object" // from the ES mapping
+			"unit": null
 		}
 		// ...
 	],

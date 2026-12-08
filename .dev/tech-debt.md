@@ -1702,7 +1702,7 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Severity:** low today (unreachable; would become medium the moment either is resuscitated, since the bug would then be live)
 **Kind:** bug (multicatalogue correctness) + dead export, in the same two files
 **Issue:** Both import `defaultApiFetcher`/the default `api` export from `utils/api.ts` directly rather than going through `useDataContext()`, so they ignore a `DataProvider`'s `apiUrl` entirely, always hitting the fetcher's own unscoped default (`ARRANGER_API`). Same shape as the `Aggregations` bug fixed 2026-08-05 (see CHANGELOG) and the still-open `AdvancedSqonBuilder` one below. Currently unreachable either way: both components' exports from `Arranger/index.js` are commented out (lines 4 and 5), and nothing else in the module renders them. Not treated as disposable cruft: these are planned to be resuscitated eventually, not deleted, so the bypass is debt to fix as part of that work, not now.
-**Fix:** When either is picked back up: re-wire through `useDataContext()` (or accept `apiUrl` as an explicit prop, matching whatever the resuscitation plan settles on) instead of importing the fetcher module directly, and re-export from `Arranger/index.js`. Do this before or alongside re-enabling the export, not after, so it's never live and broken at the same time.
+**Fix:** When either is picked back up: re-wire through `useDataContext()` (or accept `apiUrl` as an explicit prop, matching whatever the resuscitation plan settles on) instead of importing the fetcher module directly, and re-export from `Arranger/index.js`. Do this before or alongside re-enabling the export, not after, so it's never live and broken at the same time. The revival also decides whether the facets' and the match box's `isActive` become `canChangeShow`, matching columns' `show` and `canChangeShow`.
 **Standalone:** no; blocked on whatever "resuscitate these" work looks like, not a fix to do in isolation right now
 
 ### Quicksearch regex as potential injection / ReDoS vector
@@ -2137,15 +2137,6 @@ The preferred pattern is **(B)**. Mixing the two makes it harder to find tests, 
 **Fix:** Render the value with the same escaping as `stringToBool`, add an event name, and accept an optional variable name for the warning, passed from `localEnvs.ts`.
 **Standalone:** yes
 
-### `ExtendedConfigs` types `isArray` and `unit` as always set, while the router fills `null` for an undeclared field
-
-**Files:** `modules/types/src/configs/index.ts` (`ExtendedConfigs`), `modules/graphql-router/src/mapping/extendMapping.ts` (`extendFields`)
-**Severity:** low
-**Kind:** type accuracy
-**Issue:** `extendFields` defaults `isArray` and `unit` to `null` for a field declared by no configuration, since undeclared is not a confirmed single value, and `ColumnConfigs['isArray']` is already `boolean | null`. `ExtendedConfigs` still types `isArray` as `boolean` and `unit` as `string`, so TypeScript code reading the router's extended fields is told `null` cannot occur, and a falsy check then reads an undeclared field as single-valued, which is what the third state exists to prevent.
-**Fix:** type both as `| null`, matching what the router returns. Consumers' compiles then flag every unchecked read, so the change ships with a line in the migration guide's `is-array-null` section.
-**Standalone:** yes
-
 ### `MatchBoxConfigs` lacks the `isActive`, `keyFieldName` and `searchFieldNames` keys the match box reads
 
 **Files:** `modules/types/src/configs/index.ts` (`MatchBoxConfigs`), `modules/graphql-router/src/schema/configQuery.ts` (`MatchBoxMapping`), `modules/components/src/MatchBox/MatchBoxState.js` (`getActiveFields`)
@@ -2257,3 +2248,12 @@ Additionally: `integration-tests/import` resolves all deps via npm workspaces sy
 **Issue:** Catalogues load concurrently (`Promise.allSettled` in `apps/search-server/src/arrangerRoutes.ts`), and each catalogue's boot sequence is many separate `console.log`/`console.error` calls spread across several `await` points. Node's event loop is free to run a different catalogue's own pending print statements in the gaps between any two of them, so one catalogue's output can land in the middle of another's, confirmed directly: a multi-line error dump's closing brace for one catalogue immediately followed by an unrelated catalogue's own progress line, with no boundary between them. Labelling each divider with its catalogue name (`------ donor ------`) helps identify which block a line belongs to, but doesn't stop unrelated blocks from butting up against each other, since a single `console.log` call is atomic but the many separate calls making up one catalogue's whole sequence are not.
 **Fix:** Buffer each catalogue's own boot output (every `console.log`/`console.error`/`console.debug` call currently scattered across its `await`s) into a single string or array, and flush it with one `console.log`/`console.error` call once that catalogue's startup finishes, success or failure. Preserves concurrency (catalogues still load in parallel, no startup slowdown) while guaranteeing each catalogue's own block prints as one uninterrupted chunk; different catalogues' blocks can still land in any order relative to each other, just never interleaved inside one another.
 **Standalone:** no; touches every per-catalogue boot-log call site across four files, needs a small shared buffering helper rather than four independent fixes
+
+### When extending the extended, facets or table configuration fails, the provided configuration stands in, typed as the effective one
+
+**Files:** `modules/graphql-router/src/mapping/resolveExtendedFields.ts` (the `catch` branch), `modules/graphql-router/src/graphqlRoutes.ts` (the `catch` branches that build the facets and table configurations)
+**Severity:** low
+**Kind:** type accuracy
+**Issue:** `resolveExtendedFields` returns `EffectiveExtendedConfigs[]`, but its `catch` branch returns the provided `extended` entries through an assertion, `providedExtended as EffectiveExtendedConfigs[]`. The `catch` branches that build the facets and table configurations likewise return the provided `facets` and `table` configurations, or `[]`, where the effective ones are expected. Each fallback lacks the keys extending would have filled, so a reader of the type is told they are present when they are not. The assertion hides the gap rather than closing it.
+**Fix:** decide what the fallback should be, since honest types change what it returns: an effective configuration built from defaults alone, or a refusal to load the catalogue, as `arrangerRouter` already does for a failure to extend. Then remove the assertion, and the provided-or-effective ambiguity in the facets and table variables.
+**Standalone:** yes, though it changes behaviour for an integration that builds the GraphQL routes itself, so it ships with a migration-guide line

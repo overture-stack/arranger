@@ -174,8 +174,8 @@ Defines which fields appear as filterable facet panels.
 }
 ```
 
-- `isActive`: Whether this aggregation is computed. Set to `false` to disable a facet without removing it from the config.
-- `show`: Whether to display this facet panel in the UI.
+- `isActive`: Read only by the advanced facet view, which `@overture-stack/arranger-components` does not export, so it does not change the facets panel. Use `show` to hide a facet.
+- `show`: Whether to display this facet panel in the UI, `false` when left out, so a facet listed here without it is hidden. A facet that is not shown is not fetched.
 - `fieldName`: The field to aggregate on.
 
 `aggregations` is optional. If omitted, up to 10 facets are derived from `extended.json` instead, excluding ID fields and nested or object-typed fields.
@@ -193,7 +193,7 @@ Only fields with `keyword` or `boolean` types in the index mapping are suitable 
 - Keep `fieldName` values in sync with the actual field paths in your Elasticsearch index mapping. A mismatch silently returns no results for that field.
 - `extended.json` is your source of truth for display names; make sure every field a user might see is listed there.
 - Mark columns as `sortable: false` for nested or computed fields: Elasticsearch cannot sort directly on nested paths without a specific mapping configuration.
-- Use `isActive: false` in `facets.json` to temporarily disable a facet rather than deleting it; re-enabling is then a one-field change.
+- Use `show: false` in `facets.json` to hide a facet without removing it from the config; showing it again is then a one-field change.
 
 :::tip Portal customization guide
 

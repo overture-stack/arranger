@@ -33,6 +33,7 @@ export {
 	wrapElasticSearchClient,
 	wrapOpenSearchClient,
 } from './searchClient/index.js';
+export type { EffectiveExtendedConfigs } from './mapping/effectiveConfigs.js';
 export { default as resolveCatalogueFields } from './mapping/resolveCatalogueFields.js';
 export { resolveSetsIndex } from './sets/resolveSetsIndex.js';
 export { groupSetsIndexes, planSetsIndexes } from './sets/setsIndexGroups.js';

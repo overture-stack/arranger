@@ -98,9 +98,9 @@ const normalizeTableConfig = (fileDataJSON: any) => {
 				...fileDataJSON[configRootProperties.TABLE],
 				[tableProperties.DEFAULT_SORTING]: fileDataJSON[configRootProperties.TABLE][
 					tableProperties.DEFAULT_SORTING
-				].map((sorting: SortingConfigs) => ({
-					...sorting,
-					desc: sorting.desc || false,
+				].map((providedSorting: SortingConfigs) => ({
+					...providedSorting,
+					desc: providedSorting.desc || false,
 				})),
 			},
 		});

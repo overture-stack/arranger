@@ -1,9 +1,4 @@
-import type {
-	ColumnConfigs,
-	ExtendedConfigs,
-	FacetsConfigs,
-	TableConfigs,
-} from '@overture-stack/arranger-types/configs';
+import type { ExtendedConfigs, FacetsConfigs, TableConfigs } from '@overture-stack/arranger-types/configs';
 import {
 	dataFieldProperties,
 	facetsProperties,
@@ -12,6 +7,15 @@ import {
 import { sanitizeGraphqlFlatName } from '@overture-stack/arranger-types/tools';
 import { startCase } from 'lodash-es';
 
+import { MIGRATION_GUIDE_URL } from '#utils/migrationGuide.js';
+
+import type {
+	EffectiveAggConfigs,
+	EffectiveColumnConfigs,
+	EffectiveExtendedConfigs,
+	EffectiveFacetsConfigs,
+	EffectiveTableConfigs,
+} from './effectiveConfigs.js';
 import flattenMapping from './flattenMapping.js';
 import type { FieldFromMapping } from './types.js';
 import { toQuery } from './utils/columnsToGraphql.js';
@@ -26,19 +30,33 @@ import { toQuery } from './utils/columnsToGraphql.js';
 const matchesExtendedField = (aggFieldName: string, extendedFieldName: string): boolean =>
 	extendedFieldName === aggFieldName || extendedFieldName === aggFieldName.replace(/__/g, '.');
 
-export const extendColumns = (tableConfig: TableConfigs, extendedFields: ExtendedConfigs[]): TableConfigs => {
-	const columnsFromConfig = tableConfig?.[tableProperties.COLUMNS] ?? [];
-	const hasColumnsConfig = columnsFromConfig?.length > 0;
+const isPresent = <Item>(item: Item | null): item is Item => item !== null;
 
-	hasColumnsConfig || console.log('  - No Columns config present. Defaulting to first 10 extended fields.');
+/**
+ * Builds the effective table configuration: the provided one with its columns extended from the effective extended
+ * fields, or, where none are provided, the first ten of those fields as columns.
+ *
+ * @param providedTable - The catalogue's provided `table` configuration.
+ * @param effectiveExtended - The effective extended fields the columns are extended from.
+ */
+export const extendColumns = (
+	providedTable: TableConfigs,
+	effectiveExtended: EffectiveExtendedConfigs[],
+): EffectiveTableConfigs => {
+	const providedColumns = providedTable?.[tableProperties.COLUMNS] ?? [];
+	const hasProvidedColumns = providedColumns?.length > 0;
+
+	hasProvidedColumns || console.log('  - No Columns config present. Defaulting to first 10 extended fields.');
 
 	// TODO: D.R.Y. this thing -> invert by going through the mapping, then reaching into the configs' "extended"
 
-	const columns = (
-		hasColumnsConfig
-			? columnsFromConfig
+	const effectiveColumns = (
+		hasProvidedColumns
+			? providedColumns
 					.map((column) => {
-						const extendedObj = extendedFields?.find((obj) => obj.fieldName === column?.fieldName);
+						const effectiveExtendedField = effectiveExtended?.find(
+							(obj) => obj.fieldName === column?.fieldName,
+						);
 
 						return column.fieldName
 							? {
@@ -52,20 +70,22 @@ export const extendColumns = (tableConfig: TableConfigs, extendedFields: Extende
 									// to be used as the column's "Header"
 									[dataFieldProperties.DISPLAY_NAME]:
 										column[dataFieldProperties.DISPLAY_NAME] ??
-										extendedObj?.[dataFieldProperties.DISPLAY_NAME] ??
+										effectiveExtendedField?.[dataFieldProperties.DISPLAY_NAME] ??
 										'* ' + column[dataFieldProperties.FIELD_NAME],
 									// used to format the values in the cell differently from their type set in the mapping
 									[dataFieldProperties.DISPLAY_TYPE]:
 										column[dataFieldProperties.DISPLAY_TYPE] ??
-										extendedObj?.[dataFieldProperties.DISPLAY_TYPE],
+										effectiveExtendedField?.[dataFieldProperties.DISPLAY_TYPE],
 									// these likely are human readable values e.g. false means "no", true means "yes", etc.
 									[dataFieldProperties.DISPLAY_VALUES]:
 										column[dataFieldProperties.DISPLAY_VALUES] ??
-										extendedObj?.[dataFieldProperties.DISPLAY_VALUES] ??
+										effectiveExtendedField?.[dataFieldProperties.DISPLAY_VALUES] ??
 										{},
 									// should the cell be understood as a list of items, or a mere string
 									[dataFieldProperties.IS_ARRAY]:
-										extendedObj?.[dataFieldProperties.IS_ARRAY] ?? false,
+										column[dataFieldProperties.IS_ARRAY] ??
+										effectiveExtendedField?.[dataFieldProperties.IS_ARRAY] ??
+										null,
 									////////// TODO!!!!!!!!!! (field) JSON_PATH configs
 									[dataFieldProperties.JSON_PATH]:
 										column[dataFieldProperties.JSON_PATH] ??
@@ -81,9 +101,9 @@ export const extendColumns = (tableConfig: TableConfigs, extendedFields: Extende
 								}
 							: null;
 					})
-					.filter(Boolean)
+					.filter(isPresent)
 			: // Provides baseline configs in case none are given from file/props
-				extendedFields
+				effectiveExtended
 					?.map((column) => {
 						return ['nested', 'object'].includes(column[dataFieldProperties.DISPLAY_TYPE])
 							? null
@@ -113,28 +133,38 @@ export const extendColumns = (tableConfig: TableConfigs, extendedFields: Extende
 									[dataFieldProperties.SORTABLE]: false,
 								};
 					})
-					.filter(Boolean)
+					.filter(isPresent)
 					.slice(0, 10)
-	) as ColumnConfigs[]; // TODO: make this "{} as Type" better
+	) satisfies EffectiveColumnConfigs[];
 
 	return {
-		...tableConfig,
-		[tableProperties.COLUMNS]: columns,
+		...providedTable,
+		[tableProperties.COLUMNS]: effectiveColumns,
 	};
 };
 
-export const extendFacets = (facetsConfig: FacetsConfigs, extendedFields: ExtendedConfigs[]) => {
-	const aggsFromConfig = facetsConfig?.[facetsProperties.AGGS] ?? [];
-	const hasAggsConfig = aggsFromConfig?.length > 0;
+/**
+ * Builds the effective facets configuration: the provided one with its aggregations extended from the effective
+ * extended fields, or, where none are provided, the first ten of those fields as aggregations.
+ *
+ * @param providedFacets - The catalogue's provided `facets` configuration.
+ * @param effectiveExtended - The effective extended fields the aggregations are extended from.
+ */
+export const extendFacets = (
+	providedFacets: FacetsConfigs,
+	effectiveExtended: EffectiveExtendedConfigs[],
+): EffectiveFacetsConfigs => {
+	const providedAggs = providedFacets?.[facetsProperties.AGGS] ?? [];
+	const hasProvidedAggs = providedAggs?.length > 0;
 
-	hasAggsConfig || console.log('  - No Aggregations config present. Defaulting to first 10 extended fields.');
+	hasProvidedAggs || console.log('  - No Aggregations config present. Defaulting to first 10 extended fields.');
 
 	// TODO: D.R.Y. this thing
 
-	const aggs = hasAggsConfig
-		? aggsFromConfig
+	const effectiveAggs: EffectiveAggConfigs[] = hasProvidedAggs
+		? providedAggs
 				.map((agg) => {
-					const extendedObj = extendedFields?.find((obj) =>
+					const effectiveExtendedField = effectiveExtended?.find((obj) =>
 						matchesExtendedField(agg.fieldName, obj.fieldName),
 					);
 
@@ -143,20 +173,20 @@ export const extendFacets = (facetsConfig: FacetsConfigs, extendedFields: Extend
 								...agg,
 								[dataFieldProperties.DISPLAY_NAME]:
 									agg[dataFieldProperties.DISPLAY_NAME] ??
-									extendedObj?.[dataFieldProperties.DISPLAY_NAME],
+									effectiveExtendedField?.[dataFieldProperties.DISPLAY_NAME],
 								// defines aggregation type (component used in facets)
 								[dataFieldProperties.DISPLAY_TYPE]:
 									agg[dataFieldProperties.DISPLAY_TYPE] ??
-									extendedObj?.[dataFieldProperties.DISPLAY_TYPE],
-								// TODO: determine what "isActive" does, vs "show"
+									effectiveExtendedField?.[dataFieldProperties.DISPLAY_TYPE],
+								// How `isActive` differs from `show`: see .dev/tech-debt.md, the `LiveAdvancedFacetView`/`MatchBoxState` entry
 								[dataFieldProperties.IS_ACTIVE]: agg[dataFieldProperties.IS_ACTIVE] || false,
 								// should it be shown in the facets panel
 								[dataFieldProperties.SHOW]: agg[dataFieldProperties.SHOW] || false,
 							}
 						: null;
 				})
-				.filter(Boolean)
-		: extendedFields
+				.filter(isPresent)
+		: effectiveExtended
 				?.map((agg) => {
 					return agg[dataFieldProperties.FIELD_NAME].includes('_id') ||
 						['nested', 'object'].includes(agg[dataFieldProperties.DISPLAY_TYPE])
@@ -167,74 +197,122 @@ export const extendFacets = (facetsConfig: FacetsConfigs, extendedFields: Extend
 								),
 								// defines aggregation type (component used in facets)
 								[dataFieldProperties.DISPLAY_TYPE]: agg[dataFieldProperties.DISPLAY_TYPE],
-								// TODO: determine what "isActive" does, vs "show"
+								// How `isActive` differs from `show`: see .dev/tech-debt.md, the `LiveAdvancedFacetView`/`MatchBoxState` entry
 								[dataFieldProperties.IS_ACTIVE]: true,
 								// should it be shown in the facets panel
 								[dataFieldProperties.SHOW]: true,
 							};
 				})
-				.filter(Boolean)
+				.filter(isPresent)
 				.slice(0, 10);
 
 	return {
-		...facetsConfig,
-		[facetsProperties.AGGS]: aggs,
+		...providedFacets,
+		[facetsProperties.AGGS]: effectiveAggs,
 	};
 };
 
-/**
- * Warns, in one message for the whole catalogue, naming every field whose extended config declares
- * a `type`, which is ignored because a field's type comes from the index mapping. Call it once per
- * catalogue.
- *
- * @param mappingFields - The index mapping flattened to fields, which decides which fields are named.
- * @param extendedFromFile - The catalogue's `extended` configuration, read for declared types.
- */
-export const warnOfIgnoredTypeDeclarations = (
-	mappingFields: FieldFromMapping[],
-	extendedFromFile: ExtendedConfigs[],
-): void => {
-	// A field's type belongs to the index mapping: the search engine decides storage from it, and
-	// `nested` in particular decides whether a filter has to compile as a nested query. A type
-	// declared here has never been read, so say so rather than leaving it looking effective.
-	//
-	// Reported once for the whole catalogue rather than per field: the fix is a single edit to a
-	// single file, so the field list is detail rather than a finding each, and a per-field warning
-	// would bury the rest of startup output under it.
-	const fieldsDeclaringType = mappingFields
-		.map(({ fieldName }) => fieldName)
-		.filter((fieldName) => {
-			const fromFile = extendedFromFile.find((customData) => customData.fieldName === fieldName);
-			return fromFile !== undefined && 'type' in fromFile;
-		});
-
-	if (fieldsDeclaringType.length > 0) {
-		console.warn(
-			`  Ignoring the "type" declared in the extended config for: ${fieldsDeclaringType.join(', ')}.\n` +
-				`  A field's type comes from the index mapping, and a declaration here has no effect.`,
+/** Emits the deprecation warning for one key a catalogue declares where it has no effect, naming where. */
+const warnOfNoEffect = ({
+	fieldNames,
+	key,
+	reason,
+	where,
+}: {
+	fieldNames: string[];
+	key: string;
+	reason: string;
+	where: string;
+}): void => {
+	if (fieldNames.length > 0) {
+		process.emitWarning(
+			`Ignoring the "${key}" declared in ${where} for: ${fieldNames.join(', ')}. ${reason} ` +
+				`See ${MIGRATION_GUIDE_URL}#deprecated-config-keys`,
+			{ code: 'ARRANGER_CONFIG_NO_EFFECT', type: 'DeprecationWarning' },
 		);
 	}
 };
 
+/**
+ * Warns once for the catalogue about each key its extended config declares with no effect, `type` and `isActive`,
+ * naming the fields that declare it.
+ *
+ * @param mappingFields - The index mapping flattened to fields, which owns each field's `type`.
+ * @param providedExtended - The catalogue's provided `extended` configuration.
+ */
+export const warnOfIgnoredExtendedDeclarations = (
+	mappingFields: FieldFromMapping[],
+	providedExtended: ExtendedConfigs[],
+): void => {
+	// Reported once for the whole catalogue rather than per field: the fix is a single edit to a
+	// single file, so the field list is detail rather than a finding each, and a per-field warning
+	// would bury the rest of startup output under it.
+	const fieldsDeclaring = (key: string): string[] =>
+		mappingFields
+			.map(({ fieldName }) => fieldName)
+			.filter((fieldName) => {
+				const providedField = providedExtended.find((customData) => customData.fieldName === fieldName);
+				return providedField !== undefined && key in providedField;
+			});
+
+	// A field's type belongs to the index mapping: the search engine decides storage from it, and
+	// `nested` in particular decides whether a filter has to compile as a nested query.
+	warnOfNoEffect({
+		fieldNames: fieldsDeclaring(dataFieldProperties.TYPE),
+		key: dataFieldProperties.TYPE,
+		reason: "A field's type comes from the index mapping, and a declaration here has no effect.",
+		where: 'the extended config',
+	});
+	warnOfNoEffect({
+		fieldNames: fieldsDeclaring(dataFieldProperties.IS_ACTIVE),
+		key: dataFieldProperties.IS_ACTIVE,
+		reason: 'Nothing reads it, so a declaration here has no effect.',
+		where: 'the extended config',
+	});
+};
+
+/**
+ * Warns once for the catalogue when its table config's default sort declares `isActive`, which has no effect,
+ * naming the sort fields that declare it.
+ *
+ * @param providedTable - The catalogue's provided `table` configuration, absent when it has none.
+ */
+export const warnOfIgnoredSortDeclarations = (providedTable: TableConfigs | undefined): void => {
+	warnOfNoEffect({
+		fieldNames: (providedTable?.[tableProperties.DEFAULT_SORTING] ?? [])
+			.filter((sort) => dataFieldProperties.IS_ACTIVE in sort)
+			.map((sort) => sort[dataFieldProperties.FIELD_NAME]),
+		key: dataFieldProperties.IS_ACTIVE,
+		reason: 'Nothing reads it, so a declaration here has no effect.',
+		where: `the table config's ${tableProperties.DEFAULT_SORTING}`,
+	});
+};
+
+/**
+ * Builds the effective extended configuration of every field in the index mapping: the entry the catalogue
+ * provided for it, if any, with each key left out filled from the mapping or a default.
+ *
+ * @param mappingFields - The index mapping flattened to fields, which decides the fields and their types.
+ * @param providedExtended - The catalogue's provided `extended` configuration.
+ */
 export const extendFields = (
 	mappingFields: FieldFromMapping[],
-	extendedFromFile: ExtendedConfigs[],
-): ExtendedConfigs[] => {
-	// TODO: `type` from ExtendedConfigs and FieldFromMapping do not match, they need to be mapped. Issue with `byte`.
-	return mappingFields.map<ExtendedConfigs>(({ fieldName, type, ...rest }) => {
-		const fromFile = extendedFromFile.find((customData) => customData.fieldName === fieldName);
+	providedExtended: ExtendedConfigs[],
+): EffectiveExtendedConfigs[] => {
+	return mappingFields.map<EffectiveExtendedConfigs>(({ fieldName, type, ...rest }) => {
+		const providedField = providedExtended.find((customData) => customData.fieldName === fieldName);
 
 		const {
 			displayName = startCase(fieldName.replace(/\./g, ' ')),
 			displayType = type,
 			displayValues = {},
-			isActive = false, // TODO: what does "active" do in general?
+			isActive = false, // deprecated, and served unchanged
 			isArray = null, // null rather than false: undeclared is not a confirmed single-value
 			primaryKey = false,
 			quickSearchEnabled = false,
 			rangeStep = 0,
 			unit = null,
-		} = fromFile || {};
+		} = providedField || {};
 
 		return {
 			displayName,

@@ -1,6 +1,7 @@
 import type { ExtendedConfigs } from '@overture-stack/arranger-types/configs';
 
-import { extendFields, warnOfIgnoredTypeDeclarations } from './extendMapping.js';
+import type { EffectiveExtendedConfigs } from './effectiveConfigs.js';
+import { extendFields, warnOfIgnoredExtendedDeclarations } from './extendMapping.js';
 import type { FieldFromMapping } from './types.js';
 
 /**
@@ -10,30 +11,31 @@ import type { FieldFromMapping } from './types.js';
  * A catalogue configured without `extended.json` is supported and reports nothing. A failure to
  * extend the mapping is a fault, reports at error level, and names what degrades. Both still fall
  * back rather than stopping startup: what is lost is display configuration, not filtering, since
- * nested-field handling is read from the mapping. An entry declaring a `type` gets one warning for
- * the catalogue, since a field's type comes from the mapping.
+ * nested-field handling is read from the mapping. Each key declared with no effect, `type` or
+ * `isActive`, gets one warning for the catalogue.
  *
- * @param extendedConfigs - The catalogue's `extended` configuration, absent when it has none.
+ * @param providedExtended - The catalogue's provided `extended` configuration, absent when it has none.
  * @param label - The catalogue's name, so an operator knows which one reported.
  * @param mappingFields - The index mapping flattened to fields, which owns each field's `type`.
- * @returns The extended fields, or an empty list where there is nothing to extend.
+ * @returns The effective extended fields, or an empty list where there is nothing to extend. Where extending the
+ * mapping fails, the provided entries stand in for them, as the error logged says.
  */
 export const resolveExtendedFields = ({
-	extendedConfigs,
 	label,
+	providedExtended,
 	mappingFields,
 }: {
-	extendedConfigs: ExtendedConfigs[] | undefined;
 	label: string;
 	mappingFields: FieldFromMapping[];
-}): ExtendedConfigs[] => {
-	if (!extendedConfigs) {
+	providedExtended: ExtendedConfigs[] | undefined;
+}): EffectiveExtendedConfigs[] => {
+	if (!providedExtended) {
 		return [];
 	}
 
 	try {
-		warnOfIgnoredTypeDeclarations(mappingFields, extendedConfigs);
-		return extendFields(mappingFields, extendedConfigs);
+		warnOfIgnoredExtendedDeclarations(mappingFields, providedExtended);
+		return extendFields(mappingFields, providedExtended);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : `${error}`;
 
@@ -46,6 +48,7 @@ export const resolveExtendedFields = ({
 				`  Cause: ${message}`,
 		);
 
-		return Array.isArray(extendedConfigs) ? extendedConfigs : [];
+		// Provided entries stand in, without the keys extending would have filled: the error above says so.
+		return Array.isArray(providedExtended) ? (providedExtended as EffectiveExtendedConfigs[]) : [];
 	}
 };

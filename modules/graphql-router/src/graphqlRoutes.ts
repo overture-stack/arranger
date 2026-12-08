@@ -37,7 +37,12 @@ import {
 import { assertFilterCallback } from '#accessControl/filterCallback.js';
 import { initializeSets } from '#config/index.js';
 import { extendCharts } from '#mapping/extendCharts.js';
-import { extendColumns, extendFacets, flattenMappingToFields } from '#mapping/extendMapping.js';
+import {
+	extendColumns,
+	extendFacets,
+	flattenMappingToFields,
+	warnOfIgnoredSortDeclarations,
+} from '#mapping/extendMapping.js';
 import { addMappingsToTypes, resolveExtendedFields } from '#mapping/index.js';
 import mappingToAggregationFields from '#mapping/mappingToAggregationFields.js';
 import { buildGraphqlNameRegistry } from '#mapping/utils/graphqlNameRegistry.js';
@@ -116,20 +121,20 @@ const getTypesWithMappings = async <Context extends ArrangerBaseContext>({
 			}
 
 			// Combines the mapping from ES with the "extended" custom configs
-			const extendedFields = resolveExtendedFields({
-				extendedConfigs: configs?.[configRootProperties.EXTENDED],
+			const effectiveExtended = resolveExtendedFields({
 				label: label ?? FALLBACK_LABEL,
 				mappingFields: fieldsFromMapping,
+				providedExtended: configs?.[configRootProperties.EXTENDED],
 			});
 
 			// Uses the "extended" fields to enhance the "facets" custom configs
-			const extendedFacetsConfigs = await (async () => {
+			const effectiveFacets = await (async () => {
 				try {
-					const facetsConfigs = configs?.[configRootProperties.FACETS];
-					if (!facetsConfigs) {
+					const providedFacets = configs?.[configRootProperties.FACETS];
+					if (!providedFacets) {
 						throw new Error('No facets config provided.');
 					}
-					return extendFacets(facetsConfigs, extendedFields);
+					return extendFacets(providedFacets, effectiveExtended);
 				} catch (err) {
 					console.log(
 						'    Something happened while extending the facet mappings.\n' +
@@ -141,14 +146,16 @@ const getTypesWithMappings = async <Context extends ArrangerBaseContext>({
 				}
 			})();
 
+			warnOfIgnoredSortDeclarations(configs?.[configRootProperties.TABLE]);
+
 			// Uses the "extended" fields to enhance the "table" custom configs
-			const extendedTableConfigs = await (async () => {
+			const effectiveTable = await (async () => {
 				try {
-					const tableConfigs = configs?.[configRootProperties.TABLE];
-					if (!tableConfigs) {
+					const providedTable = configs?.[configRootProperties.TABLE];
+					if (!providedTable) {
 						throw new Error('No table configs provided.');
 					}
-					return extendColumns(tableConfigs, extendedFields);
+					return extendColumns(providedTable, effectiveExtended);
 				} catch (err) {
 					console.log(
 						'    Something happened while extending the column mappings.\n' +
@@ -161,19 +168,19 @@ const getTypesWithMappings = async <Context extends ArrangerBaseContext>({
 			})();
 
 			// Validate and enchance charts config with dynamic properties
-			const extendedChartsConfigs = extendCharts(configs?.[configRootProperties.CHARTS], extendedFields);
+			const extendedChartsConfigs = extendCharts(configs?.[configRootProperties.CHARTS], effectiveExtended);
 
 			const typesWithMappings = addMappingsToTypes({
 				graphQLType: {
 					config: {
 						...configs,
 						[configRootProperties.CHARTS]: extendedChartsConfigs,
-						[configRootProperties.FACETS]: extendedFacetsConfigs,
-						[configRootProperties.TABLE]: extendedTableConfigs,
+						[configRootProperties.FACETS]: effectiveFacets,
+						[configRootProperties.TABLE]: effectiveTable,
 					},
 					customFields: '',
 					enableSets,
-					extendedFields,
+					extendedFields: effectiveExtended,
 					index: configs?.[configRootProperties.ES_INDEX],
 					label,
 					name: configs?.[configRootProperties.DOCUMENT_TYPE],

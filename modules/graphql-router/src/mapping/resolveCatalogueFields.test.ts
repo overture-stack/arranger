@@ -41,7 +41,6 @@ suite('resolveCatalogueFields', () => {
 				primaryKey: false,
 				quickSearchEnabled: true,
 				rangeStep: 1,
-				type: 'long',
 				unit: 'year',
 			},
 		];
@@ -69,7 +68,6 @@ suite('resolveCatalogueFields', () => {
 				primaryKey: false,
 				quickSearchEnabled: false,
 				rangeStep: 0,
-				type: 'keyword',
 				unit: null,
 			},
 		];

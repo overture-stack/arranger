@@ -495,9 +495,9 @@ What a read fails with when access control cannot be evaluated for it. See [Expo
 
 What a read fails with when the search engine refuses it past its clause limit once the catalogue's access filter is applied, and the GraphQL error code it is answered with. See [GraphQL errors](#graphql-errors) and [Export routes](#export-routes).
 
-### `resolveCatalogueFields(mapping, extendedFields)`
+### `resolveCatalogueFields(mapping, providedExtended)`
 
-Transforms a raw ES/OS index mapping into Arranger's field descriptor format. Useful for custom introspection tooling.
+Transforms a raw ES/OS index mapping, with the catalogue's provided `extended` configuration (`ExtendedConfigs[]`), into Arranger's field descriptor format: an `EffectiveExtendedConfigs[]`, the type this package exports for it. Every field in the mapping gets an entry, with each key the provided one leaves out filled from the mapping or a default. Useful for custom introspection tooling.
 
 ### `mergeConfigs(fallback, custom)`
 

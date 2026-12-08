@@ -1512,6 +1512,20 @@ suite('saved sets whose index does not resolve', () => {
 suite('the startup warning for a type declared in the extended config', () => {
 	const IGNORED_TYPE_WARNING = 'Ignoring the "type" declared in the extended config';
 
+	/** Builds a router over `configs`, returning the messages of the warnings it emitted that concern a declared type. */
+	const typeWarningsBuilding = async (configs: Record<string, unknown>): Promise<string[]> => {
+		const emitWarning = mock.method(process, 'emitWarning', () => undefined);
+
+		try {
+			await buildRouter({ configs });
+			return emitWarning.mock.calls
+				.map((call) => String(call.arguments[0]))
+				.filter((message) => message.includes(IGNORED_TYPE_WARNING));
+		} finally {
+			emitWarning.mock.restore();
+		}
+	};
+
 	test('warns once per catalogue, naming the field', async () => {
 		// Given a catalogue whose extended config declares a type on one field
 		const configs = {
@@ -1520,10 +1534,9 @@ suite('the startup warning for a type declared in the extended config', () => {
 		};
 
 		// When the router is built, which extends the mapping for both introspection and GraphQL
-		const { logLines } = await buildRouter({ configs });
+		const warnings = await typeWarningsBuilding(configs);
 
-		// Then the warning is logged exactly once, and it names the field
-		const warnings = logLines.filter((line) => line.includes(IGNORED_TYPE_WARNING));
+		// Then the warning is emitted exactly once, and it names the field
 		assert.equal(warnings.length, 1, `expected one warning, got ${JSON.stringify(warnings)}`);
 		assert.ok(warnings[0]?.includes('study'));
 	});
@@ -1532,10 +1545,33 @@ suite('the startup warning for a type declared in the extended config', () => {
 		// Given a catalogue whose extended config has no type declarations
 		const configs = { ...CATALOGUE_CONFIGS, extended: [{ displayName: 'Study', fieldName: 'study' }] };
 
-		// When the router is built
-		const { logLines } = await buildRouter({ configs });
+		// When the router is built, Then no warning about a declared type is emitted
+		assert.deepEqual(await typeWarningsBuilding(configs), []);
+	});
 
-		// Then no warning about a declared type is logged
-		assert.equal(logLines.filter((line) => line.includes(IGNORED_TYPE_WARNING)).length, 0);
+	test('warns once per catalogue for an isActive in the extended config and one in the default sort', async () => {
+		// Given a catalogue whose extended config and default sort each declare isActive
+		const configs = {
+			...CATALOGUE_CONFIGS,
+			extended: [{ displayName: 'Study', fieldName: 'study', isActive: true }],
+			table: { defaultSorting: [{ fieldName: 'study', isActive: true }] },
+		};
+		const emitWarning = mock.method(process, 'emitWarning', () => undefined);
+
+		try {
+			// When the router is built
+			await buildRouter({ configs });
+
+			// Then each declaration gets one warning of its own, both under the no-effect code
+			const noEffectWarnings = emitWarning.mock.calls.filter(
+				(call) => (call.arguments[1] as { code?: string } | undefined)?.code === 'ARRANGER_CONFIG_NO_EFFECT',
+			);
+			const messages = noEffectWarnings.map((call) => String(call.arguments[0]));
+			assert.equal(messages.length, 2, `expected two warnings, got ${JSON.stringify(messages)}`);
+			assert.equal(messages.filter((message) => message.includes('extended config')).length, 1);
+			assert.equal(messages.filter((message) => message.includes('defaultSorting')).length, 1);
+		} finally {
+			emitWarning.mock.restore();
+		}
 	});
 });

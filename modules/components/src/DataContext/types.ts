@@ -21,7 +21,7 @@ export interface ColumnMappingInterface {
 	displayValues?: Record<string, string>;
 	fieldName: string;
 	id: string;
-	isArray?: boolean;
+	isArray?: boolean | null;
 	jsonPath?: string | null;
 	listStyle?: UnorderedListStyles;
 	query?: string | null;
@@ -41,7 +41,7 @@ export interface ExtendedMappingInterface {
 	displayValues: Record<string, string>;
 	fieldName: string;
 	isActive: boolean; // TODO: what does this do?
-	isArray: boolean;
+	isArray: boolean | null;
 	quickSearchEnabled: boolean;
 	rangeStep: number | null | undefined;
 	type: DisplayType;
