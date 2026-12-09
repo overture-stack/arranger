@@ -112,6 +112,7 @@ export const setsProperties = {
 	INDEX: 'index',
 	/** A shared sets index from before each catalogue had its own, read only to be migrated; see `SetsConfigs`. */
 	LEGACY_SHARED_INDEX: 'legacySharedIndex',
+	MAX_CONCURRENT_SEARCHES: 'maxConcurrentSearches',
 	TYPE,
 } as const;
 
@@ -148,6 +149,14 @@ export const tableProperties = {
 export const tableDefaults = {
 	MAX_RESULTS_WINDOW: 10000,
 	ROW_ID_FIELD_NAME: 'id',
+} as const;
+
+/**
+ * Defaults for saved sets: the most searches one request runs at once against a catalogue's saved sets, as
+ * `sets.maxConcurrentSearches` sets it.
+ */
+export const setsDefaults = {
+	MAX_CONCURRENT_SEARCHES: 5,
 } as const;
 
 // Charts Visualization Library

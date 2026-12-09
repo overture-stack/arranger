@@ -33,6 +33,12 @@ Omitting an argument does not mean "use everything" or "no limit applies." It me
 | Custom row caps (`ALLOW_CUSTOM_DOWNLOAD_MAX_ROWS`) | `false` | When `false`, requests cannot override the row cap above. Set to `true` to allow per-request row limits, which replace the cap above, or with `ENABLE_ACCESS_ENFORCEMENT` true apply only when smaller. |
 | Stream buffer (`DOWNLOAD_STREAM_BUFFER_SIZE`) | `2000` | Number of rows buffered per batch while streaming an export. |
 
+## Saved set reads
+
+| Variable | Default | Override |
+| -------- | ------- | -------- |
+| `sets.maxConcurrentSearches` | 5 searches per request | Set it in a catalogue's `base.json`, or `maxConcurrentSearches` on the GraphQL router. A positive integer. A `base.json` value that is not one refuses startup, naming the key; a router option that is not one refuses construction. It caps the searches one request runs at once against the catalogue's saved sets, lookups and chunks alike, across all of the request's sets. |
+
 ## Query validation limits
 
 | Variable            | Default                       | Override                                                                                     |

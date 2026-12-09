@@ -1019,6 +1019,18 @@ worth building before them rather than after.
 
 ---
 
+## Who is given a saved set's filter
+
+A saved set's stored filter (`sqon`) is given by its owner state and the reader's reach. The rule is Usher's: the Usher design's `adapter-integration.md`, on a saved set's query ("a principal's set serves its saved query to its creator alone"), and its `decisions.md` entry "An unowned set's saved query goes only to a reader reaching every record it lists", decided 2026-12-09.
+
+| Reader of the set | Set saved by a principal | Set with no owner (anonymous or unattributed) |
+| --- | --- | --- |
+| Its creator | Given the filter, whatever their reach | Not applicable: the creator is not a principal |
+| Any other reader whose access reaches every record the set lists | Not given (the set is not theirs) | Given the filter |
+| Any other reader reaching part of the set | Not given | Not given; the records are narrowed to their access, with `sqon` null and no error or extension |
+
+The public documentation states the rule without linking Usher's design files, since those are not published with Arranger.
+
 ## Resolved since this file was written
 
 **Absent resource handling. Reopened and re-decided: a filter matching nothing, not a

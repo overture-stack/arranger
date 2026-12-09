@@ -21,6 +21,7 @@ import {
 	refuseUndeclaredCatalogues,
 } from '#configs/fromEnv/accessEnforcement.js';
 import loadAllConfigs from '#configs/index.js';
+import { refuseMalformedSetsCaps } from '#configs/setsConcurrency.js';
 import type { ExternalConfigs } from '#configs/types/index.js';
 import createIntrospectionRoutes from '#introspection/index.js';
 import {
@@ -95,6 +96,7 @@ const arrangerServer = async ({
 		});
 		logCatalogueAccess(access);
 		refuseSetsIndexSharedAcrossEnforcement({ catalogs, enforced: access.enforced });
+		refuseMalformedSetsCaps(catalogs);
 
 		const usher =
 			access.enforced.length > 0

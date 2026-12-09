@@ -95,6 +95,7 @@ type CreateResolversArgs<Context extends ArrangerBaseContext> = {
 	getArtifactCreateFilter?: GetServerSideFilterFn<Context>;
 	getRequester?: GetRequesterFn<Context>;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
+	maxConcurrentSearches?: number;
 	rootTypes: any[];
 	scalarTypes: any[];
 	setsIndex?: string;
@@ -113,6 +114,7 @@ const createTypeConnectionResolvers = <Context extends ArrangerBaseContext>({
 	enableSets,
 	getRequester,
 	getServerSideFilter,
+	maxConcurrentSearches,
 	narrowed,
 	setsScope,
 	type,
@@ -122,6 +124,7 @@ const createTypeConnectionResolvers = <Context extends ArrangerBaseContext>({
 	enableSets: boolean;
 	getRequester: GetRequesterFn<Context> | undefined;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
+	maxConcurrentSearches?: number;
 	narrowed: boolean;
 	setsScope?: SetsScope;
 	type: SchemaTypesDefinition;
@@ -142,6 +145,7 @@ const createTypeConnectionResolvers = <Context extends ArrangerBaseContext>({
 		enableAdmin,
 		getRequester,
 		getServerSideFilter,
+		maxConcurrentSearches,
 		narrowed,
 		Parallel,
 		setsScope,
@@ -174,6 +178,7 @@ export const resolvers = <Context extends ArrangerBaseContext>({
 	getArtifactCreateFilter,
 	getRequester,
 	getServerSideFilter,
+	maxConcurrentSearches,
 	rootTypes,
 	scalarTypes,
 	setsIndex,
@@ -246,6 +251,7 @@ export const resolvers = <Context extends ArrangerBaseContext>({
 					enableSets,
 					getRequester,
 					getServerSideFilter,
+					maxConcurrentSearches,
 					narrowed: setRecordsNarrowed,
 					setsScope,
 					type,

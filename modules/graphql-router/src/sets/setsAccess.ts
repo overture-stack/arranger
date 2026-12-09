@@ -45,7 +45,8 @@ const LISTED_TO_EVERY_READER: readonly SetAttribution[] = ['unattributed'];
 
 /**
  * How a set carrying no `attribution` is read. Such a set was saved before marks were recorded, and is read as
- * unattributed: listed to everyone, its stored filter served, its records narrowed under a filter.
+ * unattributed: listed to everyone, its stored filter served to a reader reaching every record it lists under a filter,
+ * its records narrowed under a filter.
  */
 const UNMARKED_SETS_READ_AS: SetAttribution = 'unattributed';
 
@@ -164,8 +165,9 @@ export const savedAttributionFor = ({
 			: { attribution: 'anonymous', userId: null };
 
 /**
- * Whether a reader is given a set's stored filter: a set a principal saved gives it to that principal alone, and
- * any other set to everyone.
+ * Whether a reader is given a set's stored filter, as the ownership gate only: a set a principal saved passes it to
+ * that principal alone, and any other set passes it for everyone. Under a filter callback, an unowned set's filter is
+ * then given only to a reader reaching every record it lists, a check decided where `sqon` is resolved.
  *
  * @param details the stored set, and who is reading it.
  */
@@ -181,7 +183,8 @@ export const mayReadStoredFilterOf = ({
 /**
  * The sets connection's fields a reader may be given other than as stored: a set's `userId`, given to no one; under
  * a filter callback (`narrowed`), its `ids` and `size`, given narrowed to the reader's records; and with
- * `getRequester` (`owned`), its `sqon`, given to the principal that saved it alone. A client filtering, sorting or
+ * `getRequester` (`owned`), its `sqon`: a principal's set gives it to the principal that saved it, and any other set
+ * gives it to a reader reaching every record the set lists. A client filtering, sorting or
  * aggregating on one would learn from the stored value what the field withholds, so none is a filter or sort key,
  * and an aggregation on one answers nothing.
  *

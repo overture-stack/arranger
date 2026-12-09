@@ -21,6 +21,28 @@ suite('arrangerRoutes', () => {
 		await assert.rejects(arrangerRoutes({ catalogs: {}, enableDebug: false }), /No catalogues configured/);
 	});
 
+	test("passes a catalogue's configured cap on concurrent saved-set searches to the GraphQL router", async () => {
+		// Given a catalogue whose configs set sets.maxConcurrentSearches to 1, and a router builder that records its options
+		const received: { maxConcurrentSearches?: number }[] = [];
+
+		// When the real buildCatalogueRouter builds the catalogue's router
+		await buildCatalogueRouter({
+			arrangerRouterFn: async (options) => {
+				received.push(options);
+				return Router();
+			},
+			catalogueConfigs: { documentType: 'record', sets: { maxConcurrentSearches: 1 } } as never,
+			catalogueId: 'catalogue-cap',
+			enableDebug: false,
+		});
+
+		// Then the router is given the configured cap, not the default
+		assert.deepEqual(
+			received.map(({ maxConcurrentSearches }) => maxConcurrentSearches),
+			[1],
+		);
+	});
+
 	test("forwards each catalogue's own key as catalogueId to buildCatalogueRouterFn", async () => {
 		const receivedCatalogueIds: string[] = [];
 

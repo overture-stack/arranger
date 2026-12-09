@@ -151,6 +151,13 @@ export type SetsConfigs = {
 	 */
 	[setsProperties.LEGACY_SHARED_INDEX]?: string;
 	/**
+	 * The most searches one request runs at once against this catalogue's saved sets, lookups and chunks alike: a
+	 * positive integer. Absent, 5. The search server reads this key from the catalogue's configs and passes it to the
+	 * router's `maxConcurrentSearches` option. The router does not read it from its own `configs.sets`, so a host
+	 * embedding the router sets the option instead.
+	 */
+	[setsProperties.MAX_CONCURRENT_SEARCHES]?: number;
+	/**
 	 * Accepted but has no effect: nothing reads a saved set's type.
 	 *
 	 * @deprecated Nothing reads it, so remove it from the config.

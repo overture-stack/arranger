@@ -28,7 +28,7 @@ const isNotFound = (error: unknown): boolean =>
  * @param details the search client, the catalogue's sets index, and the set's id.
  * @throws whatever the engine rejects the get with, other than its not-found answer.
  */
-const fetchSet = async ({
+export const fetchSet = async ({
 	esClient,
 	setId,
 	setsIndex,

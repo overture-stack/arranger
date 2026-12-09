@@ -1,6 +1,6 @@
 import type { IResolvers } from '@graphql-tools/utils';
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
-import { configOptionalProperties } from '@overture-stack/arranger-types/configs/constants';
+import { configOptionalProperties, setsDefaults } from '@overture-stack/arranger-types/configs/constants';
 import type Parallel from 'paralleljs';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
@@ -12,9 +12,18 @@ import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#mi
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext } from '#types.js';
 
-import { narrowSetForReader } from './narrowSet.js';
-import { type SetFilterResolver, setFilterResolverFor } from './resolveSetFilters.js';
 import {
+	isNestedSetPath,
+	listedSizeOf,
+	type ListedCount,
+	type NarrowedSet,
+	type NarrowingDetails,
+	narrowSetForReader,
+} from './narrowSet.js';
+import { fetchSet, type SetFilterResolver, setFilterResolverFor } from './resolveSetFilters.js';
+import { checkedSearchCap, type SearchLimit, searchLimitOf } from './searchLimiter.js';
+import {
+	attributionOf,
 	type GetRequesterFn,
 	mayReadStoredFilterOf,
 	refuseUnusableSetFields,
@@ -28,8 +37,12 @@ import {
 /** The most sets one page of the sets connection holds while their records are narrowed, so a page's checks stay bounded. */
 export const SETS_PAGE_LIMIT = 20;
 
-/** The stored fields a set's narrowing and its creator check read, fetched whatever the client selected. */
-const STORED_SET_FIELDS = ['attribution', 'ids', 'path', 'size', 'sqon', 'type', 'userId'];
+/**
+ * The stored fields a set's narrowing and its creator check read, fetched whatever the client selected. A set's `ids`
+ * are not among them: they are loaded only when the client selects them, and a check that needs them without that
+ * fetches them by the set's id.
+ */
+const STORED_SET_FIELDS = ['attribution', 'path', 'size', 'sqon', 'type', 'userId'];
 
 type SetNode = Readonly<Record<string, unknown>>;
 
@@ -42,22 +55,25 @@ const isString = (value: unknown): value is string => typeof value === 'string';
  *
  * With `getRequester`, sets have owners, read from each set's `attribution`: a page lists a principal's own sets,
  * the sets with no owner and the sets the client names by id, and its aggregations count the same sets. Each is also
- * scoped to `setsScope`'s catalogue, so a set saved from another catalogue is listed to no one here. A set's
- * stored filter is given to the principal that saved it, and to everyone for a set with no owner. A suspended
- * principal reads as an anonymous request. Without it, every set is listed to everyone, with its filter.
+ * scoped to `setsScope`'s catalogue, so a set saved from another catalogue is listed to no one here. A principal's
+ * set gives its stored filter to the principal that saved it alone. A suspended principal reads as an anonymous
+ * request. Without it, every set is listed to everyone.
  *
  * Under a filter callback (`narrowed`), a set's ids and size are checked against the reader's filter on its
  * catalogue whenever selected, and narrowed where it holds records the reader may not see, and a page holds at
- * most `SETS_PAGE_LIMIT` sets.
+ * most `SETS_PAGE_LIMIT` sets. A set that is not a principal's own gives its stored filter only to a reader whose
+ * filter reaches every record it lists. Each request's checks share one cap on concurrent searches per catalogue.
  *
  * @param details the router's filter callback and requester callback, whether set records are narrowed, its
- *   catalogue types, and the sets type.
+ *   catalogue types, the sets type, and the cap on concurrent searches a request runs per catalogue.
+ * @throws {Error} when the cap is not a positive integer.
  */
 export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 	catalogueTypes,
 	enableAdmin,
 	getRequester,
 	getServerSideFilter,
+	maxConcurrentSearches = setsDefaults.MAX_CONCURRENT_SEARCHES,
 	narrowed,
 	Parallel: ParallelRunner,
 	setsScope,
@@ -67,12 +83,15 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 	enableAdmin: boolean;
 	getRequester: GetRequesterFn<Context> | undefined;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
+	/** The most searches one request runs at once against one catalogue's saved sets; a positive integer. */
+	maxConcurrentSearches?: number;
 	narrowed: boolean;
 	Parallel: typeof Parallel;
 	/** The catalogue this router serves, which its sets are scoped to under `getRequester`. */
 	setsScope: SetsScope | undefined;
 	setsType: SchemaTypesDefinition;
 }): IResolvers<any, Context> => {
+	const cap = checkedSearchCap(maxConcurrentSearches);
 	const connection = createConnectionResolvers<Context>({
 		createStateResolvers: false,
 		enableAdmin,
@@ -102,7 +121,7 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 	const withheld = withheldSetFieldsFor({ narrowed, owned: getRequester !== undefined });
 	const usable = usableSetFieldsOf({ mapping: setsType.mapping ?? {}, withheld });
 
-	// A set's filter: with owners, by its attribution; without, to everyone.
+	// A set's filter, first gate: with owners, by its attribution; without, to everyone. The reach gate follows in `sqon`.
 	const mayReadFilterOf = (node: SetNode, context: Context): boolean =>
 		getRequester ? mayReadStoredFilterOf({ node, requester: requesterOf({ context, getRequester }) }) : true;
 
@@ -112,8 +131,8 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 		return narrowed ? Math.min(asked, SETS_PAGE_LIMIT) : asked;
 	};
 
-	// One narrowing per set per request, however many of its fields are selected.
-	const narrowings = new WeakMap<SetNode, Promise<{ ids: string[]; size: number } | null>>();
+	const catalogueTypeOf = (node: SetNode): SchemaTypesDefinition | undefined =>
+		catalogueTypes.find((type) => type.name === node.type);
 
 	// One request's resolver per catalogue, so every set narrowed in a request shares each saved set's fetch.
 	const resolversByRequest = new WeakMap<object, Map<string, SetFilterResolver>>();
@@ -140,50 +159,134 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 		return resolver;
 	};
 
-	const narrowingOf = (node: SetNode, context: Context): Promise<{ ids: string[]; size: number } | null> => {
-		const known = narrowings.get(node);
+	// One request's cap per catalogue, shared by every search its saved sets' checks run.
+	const limitsByRequest = new WeakMap<object, Map<string, SearchLimit>>();
+	const searchLimitFor = (context: Context, catalogueType: SchemaTypesDefinition): SearchLimit => {
+		const byCatalogue = limitsByRequest.get(context) ?? new Map<string, SearchLimit>();
+		limitsByRequest.set(context, byCatalogue);
+
+		const known = byCatalogue.get(catalogueType.name);
 
 		if (known) {
 			return known;
 		}
 
-		const catalogueType = catalogueTypes.find((type) => type.name === node.type);
-		const narrowing =
-			catalogueType && Array.isArray(node.ids) && isString(node.path)
-				? (async (ids: unknown[], path: string) => {
-						const serverSideFilter = evaluateFilterCallback({
-							context,
-							getServerSideFilter,
-							readPath: 'sets',
-						});
-						// The saved sets the server-side filter names are resolved as every other read resolves them.
-						const resolvedSets = await resolverFor(context, catalogueType)(serverSideFilter);
+		const limit = searchLimitOf(cap);
+		byCatalogue.set(catalogueType.name, limit);
 
-						return narrowSetForReader({
-							catalogue: catalogueType.label ?? catalogueType.name,
-							enableSets: catalogueType.enableSets,
-							esClient: context.esClient,
-							index: catalogueType.index,
-							legacyDateFieldNames: catalogueType.legacyDateFieldNames ?? [],
-							nestedFieldNames: catalogueType.nested_fieldNames ?? [],
-							nestingPrefix: catalogueType.config?.[configOptionalProperties.NESTING_PREFIX],
-							resolvedSets,
-							rootFieldNames: catalogueType.config?.[NESTING_ROOT_FIELD_NAMES],
-							serverSideFilter,
-							set: {
-								ids: ids.filter(isString),
-								path,
-								size: typeof node.size === 'number' ? node.size : ids.length,
-							},
-							setsIndex: catalogueType.setsIndex,
-							unlistedRootFieldNames: catalogueType.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES],
-						});
-					})(node.ids, node.path)
-				: Promise.resolve(null);
+		return limit;
+	};
 
-		narrowings.set(node, narrowing);
+	const detailsOf = async (catalogueType: SchemaTypesDefinition, context: Context): Promise<NarrowingDetails> => {
+		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter, readPath: 'sets' });
+		// The saved sets the server-side filter names are resolved as every other read resolves them.
+		const resolvedSets = await resolverFor(context, catalogueType)(serverSideFilter);
 
-		return narrowing;
+		return {
+			catalogue: catalogueType.label ?? catalogueType.name,
+			enableSets: catalogueType.enableSets,
+			esClient: context.esClient,
+			index: catalogueType.index,
+			legacyDateFieldNames: catalogueType.legacyDateFieldNames ?? [],
+			nestedFieldNames: catalogueType.nested_fieldNames ?? [],
+			nestingPrefix: catalogueType.config?.[configOptionalProperties.NESTING_PREFIX],
+			resolvedSets,
+			rootFieldNames: catalogueType.config?.[NESTING_ROOT_FIELD_NAMES],
+			searchLimit: searchLimitFor(context, catalogueType),
+			serverSideFilter,
+			setsIndex: catalogueType.setsIndex,
+			unlistedRootFieldNames: catalogueType.config?.[NESTING_UNLISTED_ROOT_FIELD_NAMES],
+		};
+	};
+
+	// One check per set per request, however many of its fields are selected.
+	const checks = new WeakMap<SetNode, Promise<NarrowedSet | null>>();
+	const checkOf = (node: SetNode, context: Context): Promise<NarrowedSet | null> => {
+		const known = checks.get(node);
+
+		if (known) {
+			return known;
+		}
+
+		const check = (async (): Promise<NarrowedSet | null> => {
+			const catalogueType = catalogueTypeOf(node);
+			const { id, path, size } = node;
+
+			if (!catalogueType || !isString(path)) {
+				return null;
+			}
+
+			// Without the client's selection, the ids are fetched by the set's own id from the sets index.
+			const storedIds = Array.isArray(node.ids)
+				? node.ids
+				: isString(id) && catalogueType.setsIndex
+					? (await fetchSet({ esClient: context.esClient, setId: id, setsIndex: catalogueType.setsIndex }))
+							?.ids
+					: undefined;
+
+			if (!Array.isArray(storedIds)) {
+				return null;
+			}
+
+			return narrowSetForReader({
+				...(await detailsOf(catalogueType, context)),
+				set: {
+					ids: storedIds.filter(isString),
+					path,
+					size: typeof size === 'number' ? size : storedIds.length,
+				},
+			});
+		})();
+
+		checks.set(node, check);
+
+		return check;
+	};
+
+	// One size and whole per set per request: by one lookup where the set allows it, else by its check.
+	const counts = new WeakMap<SetNode, Promise<ListedCount | null>>();
+	const countOf = (node: SetNode, context: Context): Promise<ListedCount | null> => {
+		const known = counts.get(node);
+
+		if (known) {
+			return known;
+		}
+
+		const count = (async (): Promise<ListedCount | null> => {
+			const catalogueType = catalogueTypeOf(node);
+			const { id, path, size } = node;
+
+			// A set inside a nested field is checked by no one, so its ids are not fetched to say so.
+			if (catalogueType && isString(path) && isNestedSetPath(path, catalogueType.nested_fieldNames ?? [])) {
+				return null;
+			}
+
+			// A node carrying its ids is checked from them, so its size and its ids share one check, with no lookup.
+			if (
+				!Array.isArray(node.ids) &&
+				catalogueType &&
+				isString(id) &&
+				isString(path) &&
+				typeof size === 'number'
+			) {
+				const listed = await listedSizeOf({
+					...(await detailsOf(catalogueType, context)),
+					set: { id, path, size },
+				});
+
+				if (listed) {
+					return listed;
+				}
+			}
+
+			const check = await checkOf(node, context);
+
+			return check ? { size: check.size, whole: check.whole } : null;
+		})();
+
+		counts.set(node, count);
+
+		return count;
 	};
 
 	const sets = connection[setsType.name] as Record<string, unknown>;
@@ -215,11 +318,23 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 		},
 		[`${setsType.name}Node`]: {
 			ids: async (node: SetNode, _args: unknown, context: Context) =>
-				narrowed ? ((await narrowingOf(node, context))?.ids ?? null) : node.ids,
+				narrowed ? ((await checkOf(node, context))?.ids ?? null) : node.ids,
 			size: async (node: SetNode, _args: unknown, context: Context) =>
-				narrowed ? ((await narrowingOf(node, context))?.size ?? null) : node.size,
-			sqon: (node: SetNode, _args: unknown, context: Context) =>
-				mayReadFilterOf(node, context) ? node.sqon : null,
+				narrowed ? ((await countOf(node, context))?.size ?? null) : node.size,
+			sqon: async (node: SetNode, _args: unknown, context: Context) => {
+				if (!mayReadFilterOf(node, context)) {
+					return null;
+				}
+
+				// A set a principal saved gives its filter to that principal alone; any other set's filter needs a reader
+				// who reaches every record it lists. With no requester there is no principal to give it to, so a
+				// principal-attributed set takes the reach gate like any other.
+				if (!narrowed || (getRequester !== undefined && attributionOf(node) === 'principal')) {
+					return node.sqon;
+				}
+
+				return (await countOf(node, context))?.whole === true ? node.sqon : null;
+			},
 			// A set's userId is read only by the listing filter that finds a principal's own sets.
 			userId: () => null,
 		},

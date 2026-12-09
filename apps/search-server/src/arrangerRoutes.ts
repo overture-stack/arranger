@@ -13,6 +13,7 @@ import { Router, type Router as ExpressRouter } from 'express';
 
 import { type CatalogueStatusDetail, catalogueStatuses as CATALOGUE_STATUS } from '#availability/index.js';
 import findCatalogueByIdentifier from '#catalogues/findCatalogueByIdentifier.js';
+import { maxConcurrentSearchesOf } from '#configs/setsConcurrency.js';
 import type { CataloguesMap } from '#configs/types/index.js';
 
 /**
@@ -29,6 +30,7 @@ export type CatalogueMappingHook = (
 type PlannedSets = Readonly<{ peers: SetsIndexPeer[]; resolution?: SetsIndexResolution }>;
 
 export const buildCatalogueRouter = async ({
+	arrangerRouterFn = arrangerRouter,
 	catalogueConfigs,
 	catalogueId,
 	enableDebug,
@@ -37,6 +39,8 @@ export const buildCatalogueRouter = async ({
 	setsIndexPeers,
 	setsIndexResolution,
 }: {
+	/** The GraphQL router builder, injectable so a test can observe the options a catalogue's router is built with. */
+	arrangerRouterFn?: typeof arrangerRouter;
 	catalogueConfigs: CataloguesMap[string];
 	catalogueId: string;
 	enableDebug: boolean;
@@ -48,13 +52,14 @@ export const buildCatalogueRouter = async ({
 	setsIndexResolution?: SetsIndexResolution;
 }): Promise<ExpressRouter> => {
 	const { getArtifactCreateFilter, getRequester, getServerSideFilter, ...configs } = catalogueConfigs;
-	return arrangerRouter({
+	return arrangerRouterFn({
 		catalogueId,
 		configs: { enableDebug, ...configs },
 		esClient,
 		getArtifactCreateFilter,
 		getRequester,
 		getServerSideFilter,
+		maxConcurrentSearches: maxConcurrentSearchesOf(catalogueId, catalogueConfigs),
 		setsIndexPeers,
 		setsIndexResolution,
 		...(onIndexMapping && {

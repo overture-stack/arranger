@@ -136,7 +136,7 @@ Two versions, both Apache-2.0, both limited to sets or cohorts of one entity typ
 
 ## Anonymous saved sets expire
 
-Under `getRequester`, a set an anonymous request saves is recorded with `attribution` `anonymous` and `userId` null. No reader is listed it; a reader naming it by `setId` is served it, its stored filter included and its records narrowed to that reader's filter. It works as a link, shared by whoever holds the id, and nothing ends it: there is no `deleteSet`, and no listing reaches it.
+Under `getRequester`, a set an anonymous request saves is recorded with `attribution` `anonymous` and `userId` null. No reader is listed it; a reader naming it by `setId` is served its records narrowed to that reader's filter, and its stored filter only when that reader's access reaches every record the set lists (Usher's decisions.md entry "An unowned set's saved query goes only to a reader reaching every record it lists"; see [Who is given a saved set's filter](../../arranger-auth/usher-adapter.md#who-is-given-a-saved-sets-filter)). It works as a link, shared by whoever holds the id, and nothing ends it: there is no `deleteSet`, and no listing reaches it.
 
 **The plan:** each anonymous set carries an expiry date, and a cleanup removes the sets past it. The date is a new field in the sets mapping, added to an existing index the way `attribution` is.
 

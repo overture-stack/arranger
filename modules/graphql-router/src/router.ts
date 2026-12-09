@@ -95,6 +95,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 	getRequester,
 	getServerSideFilter,
 	graphqlOptions = {},
+	maxConcurrentSearches,
 	onIndexMapping,
 	setsIndexPeers,
 	setsIndexResolution,
@@ -112,6 +113,11 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 	getRequester?: GetRequesterFn<Context>;
 	getServerSideFilter?: GetServerSideFilterFn<Context>;
 	graphqlOptions?: Record<string, unknown>; // FIXME
+	/**
+	 * The most searches one request runs at once against this catalogue's saved sets (lookups and chunks alike).
+	 * A positive integer; absent, 5. Refused at construction when it is not one.
+	 */
+	maxConcurrentSearches?: number;
 	/**
 	 * Called once with a copy of the index mapping the router fetched, before the router resolves, so a
 	 * host can check fields against it, and with a probe for the checks the mapping cannot answer. The
@@ -173,7 +179,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			logEvent('info', 'sets.unowned', {
 				catalogue: label,
 				message:
-					"No getRequester is given, so saved sets have no owner: every reader is listed every set with its filter, while each set's records stay narrowed by the server-side filter.",
+					"No getRequester is given, so saved sets have no owner: every reader is listed every set, a set's filter goes only to a reader reaching every record it lists, and each set's records stay narrowed by the server-side filter.",
 			});
 		}
 
@@ -269,6 +275,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			graphqlOptions,
 			label,
 			mappingFromIndex,
+			maxConcurrentSearches,
 			rethrowOnError: true,
 			setsIndexPeers,
 			setsIndexResolution: setsWiring.resolution,

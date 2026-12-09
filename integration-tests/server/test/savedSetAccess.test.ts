@@ -308,7 +308,7 @@ suite('saved sets', { concurrency: false }, () => {
 		);
 	});
 
-	test("gives an anonymous request's set no creator, lists it to no one, and serves it by its id with its filter, narrowed per reader", async () => {
+	test("gives an anonymous request's set no creator, lists it to no one, and serves it by its id narrowed per reader, with no filter to a reader reaching part of it", async () => {
 		// Given a set saved anonymously, naming a creator of its own
 		const anonymousSet = await saveSetAs(as(routers.everyResource), CATEGORY_X, 'claimed-creator');
 
@@ -317,12 +317,12 @@ suite('saved sets', { concurrency: false }, () => {
 		const listedToReader = await listSets(as(routers.everyResource, R1), { first: 20 });
 		const fetched = await fetchSet(as(routers.resourceA, R2), anonymousSet.setId);
 
-		// Then it has no creator and is marked anonymous, neither is listed it, and the reader is given its filter and
-		// resource A's record
+		// Then it has no creator and is marked anonymous, neither is listed it, and the reader is given resource A's
+		// record and no filter, since their access does not reach every record the set lists
 		assert.equal(anonymousSet.userId, null);
 		assert.ok(!listedAnonymously.nodes.some(({ setId }) => setId === anonymousSet.setId));
 		assert.ok(!listedToReader.nodes.some(({ setId }) => setId === anonymousSet.setId));
-		assert.notEqual(fetched.sqon, null);
+		assert.equal(fetched.sqon, null);
 		assert.deepEqual(
 			{
 				attribution: fetched.attribution,
@@ -332,6 +332,20 @@ suite('saved sets', { concurrency: false }, () => {
 				userId: fetched.userId,
 			},
 			{ attribution: 'anonymous', ids: ['p1'], setId: anonymousSet.setId, size: 1, userId: null },
+		);
+	});
+
+	test("gives an unowned set's filter to a reader whose access reaches every record it lists", async () => {
+		// Given a set saved anonymously, which lists three records
+		const anonymousSet = await saveSetAs(as(routers.everyResource), CATEGORY_X);
+
+		// When a reader granted every resource fetches it by its id
+		const fetched = await fetchSet(as(routers.everyResource, R2), anonymousSet.setId);
+
+		// Then the reader is given the set's filter, and its records whole
+		assert.deepEqual(
+			{ ids: sorted(fetched.ids), sqon: fetched.sqon },
+			{ ids: ['p1', 'p3', 'p6'], sqon: CATEGORY_X },
 		);
 	});
 
@@ -350,7 +364,7 @@ suite('saved sets', { concurrency: false }, () => {
 		assert.deepEqual(named, missing);
 	});
 
-	test('reads a set saved before marks were recorded as unattributed: listed to every reader, with its filter, narrowed', async () => {
+	test('reads a set saved before marks were recorded as unattributed: listed to every reader, narrowed, with no filter to a reader reaching part of it', async () => {
 		// Given a set stored with no mark, as one saved before marks were recorded is
 		const setId = 'a3a1c0de-0000-4000-8000-0000000000bb';
 		await esClient.index({
@@ -373,14 +387,14 @@ suite('saved sets', { concurrency: false }, () => {
 		const listed = await listSets(as(routers.everyResource, R1), { first: 20 });
 		const fetched = await fetchSet(as(routers.resourceA, R2), setId);
 
-		// Then it is listed to the first, and the second is given its filter and resource A's record, and no creator
+		// Then it is listed to the first, and the second is given resource A's record, no filter and no creator
 		assert.ok(
 			listed.nodes.some((node) => node.setId === setId),
 			JSON.stringify(listed.nodes),
 		);
 		assert.deepEqual(
 			{ ids: sorted(fetched.ids), sqon: fetched.sqon, userId: fetched.userId },
-			{ ids: ['p1'], sqon: CATEGORY_X, userId: null },
+			{ ids: ['p1'], sqon: null, userId: null },
 		);
 	});
 
@@ -460,7 +474,7 @@ suite('saved sets', { concurrency: false }, () => {
 			);
 		});
 
-		test("stores the userId a client sends, lists every set with its filter, and narrows each set's records", async () => {
+		test("stores the userId a client sends, lists every set, and narrows each set's records with no filter where the reader reaches part of them", async () => {
 			// Given a set saved there naming its creator, and one saved by a reader elsewhere
 			const saved = await saveSetAs(as(routers.noRequesterId, R1), CATEGORY_X, 'client-named');
 			const elsewhere = await saveSetAs(as(routers.everyResource, R2), CATEGORY_X);
@@ -470,11 +484,11 @@ suite('saved sets', { concurrency: false }, () => {
 			const fetched = await fetchSet(as(routers.noRequesterId, R1), elsewhere.setId);
 
 			// Then the index stores the creator the client named and none is answered, both are listed, and the other
-			// set comes with its filter, its records narrowed to resource A
+			// set comes with no filter, since the reader reaches only part of it, and its records narrowed to resource A
 			assert.equal((await storedSet(saved.setId)).userId, 'client-named');
 			assert.equal(saved.userId, null);
 			assert.ok(listed.total >= 2, JSON.stringify(listed.total));
-			assert.notEqual(fetched.sqon, null);
+			assert.equal(fetched.sqon, null);
 			assert.deepEqual(
 				{ ids: sorted(fetched.ids), setId: fetched.setId, size: fetched.size, userId: fetched.userId },
 				{ ids: ['p1'], setId: elsewhere.setId, size: 1, userId: null },

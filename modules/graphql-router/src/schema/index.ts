@@ -64,6 +64,7 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 	getArtifactCreateFilter,
 	getRequester,
 	getServerSideFilter,
+	maxConcurrentSearches,
 	rootTypes = [],
 	scalarTypes = [],
 	setsIndex,
@@ -76,6 +77,8 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 	getArtifactCreateFilter?: GetServerSideFilterFn<Context>;
 	getRequester?: GetRequesterFn<Context>;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
+	/** The most searches one request runs at once against one catalogue's saved sets; a positive integer. */
+	maxConcurrentSearches?: number;
 	rootTypes?: any[];
 	scalarTypes?: any[];
 	setsIndex?: string;
@@ -91,6 +94,7 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 		getArtifactCreateFilter,
 		getRequester,
 		getServerSideFilter,
+		maxConcurrentSearches,
 		rootTypes,
 		scalarTypes,
 		setsIndex,

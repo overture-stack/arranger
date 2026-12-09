@@ -224,6 +224,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 	getRequester,
 	getServerSideFilter,
 	graphqlOptions = {},
+	maxConcurrentSearches,
 	setsIndex,
 	setsScope,
 	types,
@@ -235,6 +236,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 	getRequester?: GetRequesterFn<Context>;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 	graphqlOptions?: GraphQLEndpointOptions<Context>;
+	maxConcurrentSearches?: number;
 	setsIndex?: string;
 	setsScope?: SetsScope;
 	types: SchemaTypesTuple;
@@ -246,6 +248,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 		getArtifactCreateFilter,
 		getRequester,
 		getServerSideFilter,
+		maxConcurrentSearches,
 		setsIndex,
 		setsScope,
 		types,
@@ -622,6 +625,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 	graphqlOptions = {},
 	label,
 	mappingFromIndex,
+	maxConcurrentSearches,
 	setsIndex,
 	setsScope,
 }: {
@@ -639,6 +643,8 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 	/** Identifies this catalogue in log output, so concurrent multicatalogue loads are distinguishable. */
 	label?: string;
 	mappingFromIndex: Record<string, unknown>;
+	/** The most searches one request runs at once against this catalogue's saved sets; a positive integer, default 5. */
+	maxConcurrentSearches?: number;
 	setsIndex?: string;
 	setsScope?: SetsScope;
 }) => {
@@ -667,6 +673,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 			getRequester,
 			getServerSideFilter,
 			graphqlOptions,
+			maxConcurrentSearches,
 			setsIndex,
 			setsScope,
 			types: typesWithMappings,
@@ -774,6 +781,8 @@ export type ArrangerRoutesArgs<Context extends ArrangerBaseContext> = {
 	/** Identifies this catalogue in log output, so concurrent multicatalogue loads are distinguishable. */
 	label?: string;
 	mappingFromIndex: Record<string, unknown>;
+	/** The most searches one request runs at once against this catalogue's saved sets; a positive integer, default 5. */
+	maxConcurrentSearches?: number;
 	/** The catalogues that may hold saved sets in this one's sets index, given with `setsIndexResolution`. */
 	setsIndexPeers?: readonly SetsIndexPeer[];
 	/** The catalogue's resolved sets index, given by a host that resolved it. Resolved here when absent. */
@@ -806,6 +815,7 @@ const arrangerRoutes = async <Context extends ArrangerBaseContext = ArrangerBase
 	graphqlOptions = {},
 	label = configs[configRootProperties.DOCUMENT_TYPE] || FALLBACK_LABEL,
 	mappingFromIndex,
+	maxConcurrentSearches,
 	rethrowOnError = false,
 	setsIndexPeers,
 	setsIndexResolution: givenSetsIndexResolution,
@@ -842,6 +852,7 @@ const arrangerRoutes = async <Context extends ArrangerBaseContext = ArrangerBase
 			graphqlOptions,
 			label,
 			mappingFromIndex,
+			maxConcurrentSearches,
 			setsIndex,
 			setsScope,
 		});
