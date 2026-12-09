@@ -1982,6 +1982,15 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Fix:** Wrap in `new Date(Math.max(Date.now(), statsMax))` so `maxDate` is always a `Date` regardless of branch.
 **Standalone:** yes.
 
+### A date given as a string to `SQONViewer` shows the previous day west of UTC
+
+**File:** `modules/components/src/SQONViewer/helpers.tsx` (`ValueCrumb`, `format(value, dateFormat)`)
+**Severity:** low
+**Kind:** correctness
+**Issue:** `ValueCrumb` formats the value of a date field with `format(value, dateFormat)`. date-fns 2 threw a `RangeError` for a string, so only epoch milliseconds, which the date facet sends, ever displayed. date-fns 3 and 4 read a string as `new Date(string)`, which takes a date alone, such as `2024-03-15`, as UTC midnight, so a viewer west of UTC sees the previous day: `2024-03-14` in `America/Toronto`. It is the same class of bug as "`dateHandler` renders dates a day early for negative UTC offsets" in `modules/graphql-router`.
+**Fix:** Read a string with `parseISO` before formatting, which takes a date alone as local midnight: `format(typeof value === 'string' ? parseISO(value) : value, dateFormat)`, with a test beside the SQONViewer helpers.
+**Standalone:** yes.
+
 ### `TermAggs`'s bucket checkbox has no `onChange`/`onClick` of its own; relies entirely on a wrapping `<div>`'s `onClick` and native event bubbling
 
 **File:** `modules/components/src/aggregations/TermAggs/TermAggs.jsx:120,399-432,441-455`

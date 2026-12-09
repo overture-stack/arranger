@@ -14,7 +14,9 @@ const displayFormatter = (value: string, { displayFormat, ...props }: any) => {
 		case isValid(new Date(value)):
 			return format(new Date(value), displayFormat);
 
-		case isValid(parseISO(value)):
+		// From date-fns 3 on, `parseISO` throws on anything but a string, where date-fns 2 returned an invalid date,
+		// and a table cell can hold any value its data does.
+		case typeof value === 'string' && isValid(parseISO(value)):
 			return format(parseISO(value), displayFormat);
 
 		case !isNaN(parseInt(value, 10)):
