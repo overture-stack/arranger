@@ -1788,7 +1788,7 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 ### React 19 support in `modules/charts` waits on a Nivo upgrade
 
 **File:** `modules/charts/package.json` (`react` and `react-dom` peers `^17.0.0 || ^18.0.0`; `@nivo/*` `^0.88.0`)
-**Severity:** low (`modules/components`' own React 19 support is blocked on the `recompose` removal anyway)
+**Severity:** low
 **Kind:** dependency
 **Issue:** `modules/components` lists React 19 in its peer range and `modules/charts` does not. Widening the range alone would be false: `@nivo/core` and `@nivo/bar` 0.88 declare `react >= 16.14.0 < 19.0.0`, while Nivo 0.99.0, current as of 2026-10-09, declares `^16.14 || ^17.0 || ^18.0 || ^19.0`.
 **Fix:** Upgrade the four `@nivo/*` packages together to a release supporting React 19, checking the Bar, Sunburst and NetworkNodes views against the release notes in between, then widen the `react`, `react-dom` and `@types/*` peers to match `modules/components`.
@@ -2024,7 +2024,7 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Severity:** low
 **Kind:** dependency hygiene
 **Issue:** All three are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). `resolve-url` carries its own npm deprecation notice and was last published in 2014. The sweep that found them also found `formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview` and `semantic-ui-react`, which 3.1 removes; `react-scrollbar-size`, `react-toastify` and `semantic-ui-react` were the source of the high-severity production advisories.
-**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays until the tracked React 19 work removes it.
+**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays for `Tabs.jsx` and `Arranger/MatchBox.jsx`, the two files still using it.
 **Standalone:** yes.
 
 ---
