@@ -1978,7 +1978,7 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **File:** `modules/components/src/aggregations/DatesAgg.jsx:29-33`
 **Severity:** low
 **Kind:** type-safety / bug
-**Issue:** `const maxDate = enforceStatsMax ? statsMax : Math.max(Date.now(), statsMax);`. `Math.max` coerces both operands via `valueOf()`, confirmed directly that `Math.max(Date.now(), someDateObject)` returns a plain `number`, not a `Date`. So on the default path (`enforceStatsMax` unset/false), `maxDate` is a raw timestamp, while on the `enforceStatsMax: true` path it's a real `Date`, the same state field has a different runtime type depending on a boolean prop, then gets spread directly into two `<DatePicker minDate maxDate>` props. Verified this most likely doesn't crash today (date-fns v2's `toDate()`, used internally by `react-datepicker`'s comparisons, accepts a timestamp interchangeably with a `Date`), but it's a genuine type inconsistency that will surface as soon as this file is converted to TypeScript, and is fragile if `react-datepicker` ever calls a native `Date` method on `maxDate` directly.
+**Issue:** `const maxDate = enforceStatsMax ? statsMax : Math.max(Date.now(), statsMax);`. `Math.max` coerces both operands via `valueOf()`, confirmed directly that `Math.max(Date.now(), someDateObject)` returns a plain `number`, not a `Date`. So on the default path (`enforceStatsMax` unset/false), `maxDate` is a raw timestamp, while on the `enforceStatsMax: true` path it's a real `Date`, the same state field has a different runtime type depending on a boolean prop, then gets spread directly into two `<DatePicker minDate maxDate>` props. Verified this most likely doesn't crash today (`toDate()` in date-fns 4, used internally by `react-datepicker`'s comparisons, accepts a timestamp interchangeably with a `Date`, and rendering the facet under `react-datepicker` 9.1 on this default path gave the same dates), but it's a genuine type inconsistency that will surface as soon as this file is converted to TypeScript, and is fragile if `react-datepicker` ever calls a native `Date` method on `maxDate` directly.
 **Fix:** Wrap in `new Date(Math.max(Date.now(), statsMax))` so `maxDate` is always a `Date` regardless of branch.
 **Standalone:** yes.
 
@@ -1989,6 +1989,15 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Kind:** correctness
 **Issue:** `ValueCrumb` formats the value of a date field with `format(value, dateFormat)`. date-fns 2 threw a `RangeError` for a string, so only epoch milliseconds, which the date facet sends, ever displayed. date-fns 3 and 4 read a string as `new Date(string)`, which takes a date alone, such as `2024-03-15`, as UTC midnight, so a viewer west of UTC sees the previous day: `2024-03-14` in `America/Toronto`. It is the same class of bug as "`dateHandler` renders dates a day early for negative UTC offsets" in `modules/graphql-router`.
 **Fix:** Read a string with `parseISO` before formatting, which takes a date alone as local midnight: `format(typeof value === 'string' ? parseISO(value) : value, dateFormat)`, with a test beside the SQONViewer helpers.
+**Standalone:** yes.
+
+### `AdvancedFacetView` forces the date popup's arrow to `left: 200px`, overriding where `react-datepicker` 9 places it
+
+**File:** `modules/components/src/AdvancedFacetView/AdvancedFacetView.css:62-68`
+**Severity:** low
+**Kind:** styling
+**Issue:** `.facetViewWrapper .facetsPanel .facets .react-datepicker-popper[data-placement='bottom-end'] .react-datepicker__triangle { left: 200px !important; }` places the arrow of a date popup that opens toward the bottom end. It was written for the arrow `react-datepicker` 4 drew with Popper.js. `react-datepicker` 9 draws the arrow as an `svg` whose `left` Floating UI sets inline from its own measurement, and the `!important` rule overrides it, so the arrow can point away from the input it belongs to. The selector still matches, so the rule still applies.
+**Fix:** Before the 3.1 release, open the end-date popup of a date facet in `AdvancedFacetView` in a browser. If the arrow does not point at its input, delete the rule, since Floating UI positions the arrow itself.
 **Standalone:** yes.
 
 ### `TermAggs`'s bucket checkbox has no `onChange`/`onClick` of its own; relies entirely on a wrapping `<div>`'s `onClick` and native event bubbling

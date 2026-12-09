@@ -55,7 +55,7 @@
 		"prop-types": "^15.8.1",
 		"query-string": "^7.1.3",
 		"ramda": "^0.28.0",
-		"react-datepicker": "^4.10.0",
+		"react-datepicker": "^9.1.0",
 		"react-icons": "^5.4.0",
 		"react-input-range": "^1.3.0",
 		"react-spinkit": "^3.0.0",
