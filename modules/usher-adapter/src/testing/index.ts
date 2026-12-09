@@ -27,7 +27,7 @@ export { createRecordingLogger } from './createRecordingLogger.js';
 export { createRegisterRecorder } from './createRegisterRecorder.js';
 export { createStubProbe } from './createStubProbe.js';
 export {
-	ABSENT_CATEGORIES_UNMARKED,
+	ABSENT_CATEGORIES_OWNER,
 	ARTIFACT_CREATE,
 	CONTROLLED_ONLY_ANONYMOUS,
 	DENIAL_KINDS,

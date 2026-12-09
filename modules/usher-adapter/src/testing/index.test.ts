@@ -4,8 +4,8 @@ import { suite, test } from 'node:test';
 suite("the testing module's surface", () => {
 	test('exports exactly these runtime values', async () => {
 		assert.deepEqual(Object.keys(await import('./index.js')).toSorted(), [
+			'ABSENT_CATEGORIES_OWNER',
 			'ABSENT_CATEGORIES_REGISTRATION',
-			'ABSENT_CATEGORIES_UNMARKED',
 			'ARTIFACT_CREATE',
 			'CATEGORY_CONDITIONS',
 			'CATEGORY_FIELD',

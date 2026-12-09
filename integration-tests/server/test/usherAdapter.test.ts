@@ -33,13 +33,12 @@ import {
 	type FakeBridgeTable,
 } from '../../../modules/usher-adapter/src/testing/createFakeBridge.js';
 import {
+	ABSENT_CATEGORIES_OWNER,
 	ABSENT_CATEGORIES_REGISTRATION,
-	ABSENT_CATEGORIES_UNMARKED,
 	ARTIFACT_CREATE,
 	type CatalogueRecord,
 	CATEGORY_CONDITIONS,
 	CATEGORY_FIELD,
-	categoryCondition,
 	CONFIGURED_RESOURCES,
 	CONTROLLED_ONLY_ANONYMOUS,
 	CONTROLLED_ONLY_REGISTRATION,
@@ -618,7 +617,7 @@ suite('the Usher adapter through the GraphQL router', { concurrency: false }, ()
 		for (const [under, full] of [
 			['anonymousBaselineOn', 'heartControlledGrant'],
 			['heartControlledGrant', 'everyGrant'],
-			['heartUnmarkedUnheld', 'anonymousBaselineOn'],
+			['heartByGrantUnheld', 'anonymousBaselineOn'],
 			['reefControlledAlone', 'everyGrant'],
 		] as const) {
 			test(`${under} sees exactly ${full}'s records less the ones withheld from it, on every endpoint`, async () => {
@@ -670,7 +669,7 @@ suite('the Usher adapter through the GraphQL router', { concurrency: false }, ()
 		 * Withheld from both principals, and indexed first in one shard so each leads its resource among equal
 		 * scores, so a `top_hits` that ignored the access filter would return it, and the test would see the leak.
 		 */
-		const LEADING = ['h1', 'r2'];
+		const LEADING = ['h4', 'r2'];
 		let topHitsHost: UsherHost;
 		let topHitsUnrestricted: Served;
 
@@ -967,20 +966,17 @@ suite('every grant against no access control', { concurrency: false }, () => {
 		});
 	}
 
-	test('over every record, hides x1 alone, the record whose resource is configured nowhere', async () => {
-		// Given x1 beside every record a grant can reach
+	test('over every record, hides x1 and h4 alone: the record whose resource is configured nowhere, and the staged one', async () => {
+		// Given x1 and the staged h4 beside every record a grant can reach
 		// When the same search runs with no access control and with every grant
 		const [shown, granted] = await Promise.all([
 			hitsOf(served.fullUnrestricted as Served, null),
 			hitsOf(fullHost.targetFor('records', 'everyGrant'), null),
 		]);
 
-		// Then the difference is exactly x1
-		assert.deepEqual(
-			shown.ids.filter((id) => !granted.ids.includes(id)),
-			['x1'],
-		);
-		assert.equal(shown.total - granted.total, 1);
+		// Then the difference is exactly x1 and h4
+		assert.deepEqual(sorted(shown.ids.filter((id) => !granted.ids.includes(id))), ['h4', 'x1']);
+		assert.equal(shown.total - granted.total, 2);
 	});
 });
 
@@ -1071,6 +1067,7 @@ suite('a catalogue mapping no category values', { concurrency: false }, () => {
 	const esIndex = 'testing-usher-adapter-absent-categories';
 	const setsIndex = 'testing-usher-adapter-absent-categories-sets';
 	const unrestrictedSetsIndex = 'testing-usher-adapter-absent-categories-unrestricted-sets';
+	const OWNER = 'owner';
 	let host: UsherHost;
 	let unrestricted: Served;
 
@@ -1078,7 +1075,15 @@ suite('a catalogue mapping no category values', { concurrency: false }, () => {
 		await seed(esIndex, RECORDS);
 		host = await startUsherHost({
 			catalogues: { absentCategories: { esIndex, registration: ABSENT_CATEGORIES_REGISTRATION, setsIndex } },
-			table: { anonymous: { absentCategories: ABSENT_CATEGORIES_UNMARKED.result }, principals: {} },
+			table: {
+				anonymous: { absentCategories: { kind: 'deny', reason: 'no-grants' } },
+				principals: {
+					[OWNER]: {
+						results: { absentCategories: ABSENT_CATEGORIES_OWNER.result },
+						subject: 'subject-owner',
+					},
+				},
+			},
 		});
 		unrestricted = await startRouter({
 			documentType: DOCUMENT_TYPE,
@@ -1095,15 +1100,15 @@ suite('a catalogue mapping no category values', { concurrency: false }, () => {
 	});
 
 	test('faceted on its resource field, counts what no access control counts for the same records', async () => {
-		// Given a narrowing whose unmarked clause is a bare test on the resource field inside its `or`, and
-		// no access control asked for exactly the records it reveals
-		const { visible } = ABSENT_CATEGORIES_UNMARKED;
+		// Given an owner's narrowing, whose staged clause is a bare test on the resource field inside its `or`,
+		// and no access control asked for exactly the records it reveals
+		const { visible } = ABSENT_CATEGORIES_OWNER;
 
 		// When the resource facet is asked, filtering itself and not, beside the hits
 		const [seen, shown, hits] = await Promise.all([
-			facetsFor(host.targetFor('absentCategories'), null),
+			facetsFor(host.targetFor('absentCategories', OWNER), null),
 			facetsFor(unrestricted, naming(visible)),
-			hitsOf(host.targetFor('absentCategories'), null),
+			hitsOf(host.targetFor('absentCategories', OWNER), null),
 		]);
 
 		// Then the records are the held resources' whole, and the facet counts them as no access control
@@ -1479,12 +1484,9 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 	});
 
 	test('warns of a category matching no record, naming the catalogue and the category, and starts', async () => {
-		// Given an index where no record carries a category the catalogue defines
+		// Given the fixture catalogue, whose index holds no record at the signed-in level
 		await seed(esIndex, RELEASED_RECORDS, PROPERTIES);
-		const registration = withCategories({
-			...CATEGORY_CONDITIONS,
-			'global.embargoed': categoryCondition('embargoed'),
-		});
+		const registration = withCategories(CATEGORY_CONDITIONS);
 
 		// When a host verifies the catalogue
 		await startOver(registration, (startup, lines) => {
@@ -1495,7 +1497,7 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 			]);
 			assert.deepEqual(lines, [
 				{
-					fields: { catalogue: CATALOGUE, category: 'global.embargoed' },
+					fields: { catalogue: CATALOGUE, category: 'global.signed_in' },
 					level: 'warn',
 					message: EVENTS.categoryMatchesNoRecord,
 				},
@@ -1515,7 +1517,7 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 		// When a host verifies the catalogue
 		await startOver(registration, (startup, lines) => {
 			// Then startup is refused naming the catalogue and the category, never the bound, and the engine's
-			// explanation is logged once at error for that category alone
+			// explanation is the one error logged, for that category alone
 			const refusal = describeStartup(startup);
 			assert.equal(startup.kind, 'refused', refusal);
 			assert.ok(
@@ -1523,11 +1525,12 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 				refusal,
 			);
 			assert.equal(refusal.includes('2021-03-04'), false, refusal);
+			const errors = lines.filter(({ level }) => level === 'error');
 			assert.deepEqual(
-				lines.map(({ fields, level, message }) => [message, level, fields['catalogue'], fields['category']]),
+				errors.map(({ fields, level, message }) => [message, level, fields['catalogue'], fields['category']]),
 				[[EVENTS.conditionRefused, 'error', CATALOGUE, 'global.embargoed']],
 			);
-			assert.ok(String(lines[0]?.fields['explanation'] ?? '').length > 0, JSON.stringify(lines));
+			assert.ok(String(errors[0]?.fields['explanation'] ?? '').length > 0, JSON.stringify(lines));
 		});
 	});
 });
@@ -1576,6 +1579,7 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 		op: 'in',
 	});
 	const ROOT_CONDITIONS = {
+		'global.anyone': rootCategoryCondition('general'),
 		'global.community-governed': rootCategoryCondition('community-governed'),
 		'global.controlled': rootCategoryCondition('controlled'),
 	};
@@ -1586,20 +1590,27 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 		resources: [...CONFIGURED_RESOURCES],
 	};
 
-	/** HEART_STUDY held with its unmarked records and `heldCategories`, rendered on the root fields as the Bridge does. */
+	/** HEART_STUDY held with its anyone level and `heldCategories`, rendered on the root fields as the Bridge does. */
 	const heartHolding = (heldCategories: CategoryName[]): Enforcement => ({
 		kind: 'narrow',
 		sqon: canonicalRecordNarrowing({
 			globalCategories: ROOT_CONDITIONS,
-			heldResources: [{ heldCategories, resource: 'HEART_STUDY', resourceCategories: {}, unmarkedHeld: true }],
+			heldResources: [
+				{
+					heldCategories: ['global.anyone', ...heldCategories],
+					resource: 'HEART_STUDY',
+					resourceCategories: {},
+					unmarkedHeld: false,
+				},
+			],
 			knownResources: [...CONFIGURED_RESOURCES],
 			resourceFieldName: ROOT_RESOURCE_FIELD,
 		}),
 	});
 	const HELD = {
+		heartAnyone: heartHolding([]),
 		heartControlled: heartHolding(['global.controlled']),
 		heartEvery: heartHolding(['global.community-governed', 'global.controlled']),
-		heartUnmarked: heartHolding([]),
 	};
 	const ROOT_TABLE: FakeBridgeTable = {
 		anonymous: { [CATALOGUE]: { kind: 'deny', reason: 'no-grants' } },
@@ -1673,7 +1684,7 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 	});
 
 	for (const [principal, visible] of [
-		['heartUnmarked', ['h2']],
+		['heartAnyone', ['h2']],
 		['heartControlled', ['h1', 'h2']],
 		['heartEvery', ['h1', 'h2', 'h3']],
 	] as const) {

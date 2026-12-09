@@ -33,8 +33,8 @@ shape, and the case table decides its answers.** The cases are the numbered ones
 ## One request, traced
 
 The case table's principal, Ana, has accepted a grant on HEART_STUDY's `controlled` records, made
-to a group she belongs to (case 5). The baseline is on, so she also holds `unmarked` everywhere it
-is open. She queries the synthetic catalogue described under the fixtures below.
+to a group she belongs to (case 5). The baseline is on, so she also holds `anyone` on every open
+resource. She queries the synthetic catalogue described under the fixtures below.
 
 1. At startup, with access enforcement on, the search-server image constructs the Bridge and passes it
    to the adapter's factory, `createUsherAccessControl({ bridge, catalogues, logger })`. `catalogues`
@@ -70,8 +70,8 @@ is open. She queries the synthetic catalogue described under the fixtures below.
 8. Arranger's guard checks the filter as received, and composes it with the client's filter. Every
    clause of a compiled access filter carries boost 0, so access restricts results and never changes
    their order, and the Bridge's validator refuses a wildcard, the one operator that scores.
-9. Ana sees HEART_STUDY's `controlled` and `unmarked` records, and the `unmarked` records of the
-   other two studies. Nothing else, on any endpoint.
+9. Ana sees HEART_STUDY's `controlled` and `anyone` records, and the `anyone` records of the other
+   two studies. Nothing else, on any endpoint, and no staged record, since she owns no study.
 
 **Six of these steps rely on changes outside the adapter**, made with it. Each is additive and names
 nothing of Usher's, so a deployment without access control sees no difference:
@@ -171,45 +171,49 @@ traces to a case, and the same rows become the Bridge's expectations in step 2: 
 entry in `principals.json` and this catalogue's mapping, the Bridge must render exactly this result.
 The adapter's fixtures and the Bridge's expected outputs are then one table, read from both ends.
 
-**The synthetic catalogue** follows the case table's configuration: HEART_STUDY carries
-`controlled`, LUNG_COHORT carries no concrete category, and REEF_ARCHIVE carries `controlled` and
-`community-governed`. Its resource field and its category field are flat keywords.
+**The synthetic catalogue** follows the case table's configuration: each resource holds records at
+the `anyone` level, HEART_STUDY also `controlled` ones, and REEF_ARCHIVE `controlled` and
+`community-governed` ones. `signed_in` is defined, as in the case table, and no record holds it. A
+record whose category value is blank is at no level, so it is staged, reached only by its resource's
+owners. Its resource field and its category field are flat keywords.
 
-| Record | Resource           | Category             | Why it is here                                     |
-| ------ | ------------------ | -------------------- | -------------------------------------------------- |
-| h1     | HEART_STUDY        | `controlled`         | reached only through a grant                       |
-| h2     | HEART_STUDY        | none                 | `unmarked`                                         |
-| l1     | LUNG_COHORT        | none                 | `unmarked` on a resource with no concrete category |
-| r1     | REEF_ARCHIVE       | `controlled`         | held separately from r2                            |
-| r2     | REEF_ARCHIVE       | `community-governed` | held separately from r1                            |
-| r3     | REEF_ARCHIVE       | none                 | `unmarked`                                         |
-| x1     | configured nowhere | none                 | reached by no grant, parity's one exception        |
+| Record | Resource           | Category              | Why it is here                                           |
+| ------ | ------------------ | --------------------- | -------------------------------------------------------- |
+| h1     | HEART_STUDY        | `controlled`          | reached only through a grant                             |
+| h2     | HEART_STUDY        | `anyone`              | the anyone level                                         |
+| h4     | HEART_STUDY        | none, its value blank | staged, reached only by HEART_STUDY's owners             |
+| l1     | LUNG_COHORT        | `anyone`              | the anyone level on a resource with no reviewed category |
+| r1     | REEF_ARCHIVE       | `controlled`          | held separately from r2                                  |
+| r2     | REEF_ARCHIVE       | `community-governed`  | held separately from r1                                  |
+| r3     | REEF_ARCHIVE       | `anyone`              | the anyone level                                         |
+| x1     | configured nowhere | `anyone`              | reached by no grant, parity's one exception              |
 
 **The rows.** The narrow filters are written in the canonical form `@overture-stack/usher-types`
 defines, from the rendering rules in Usher's `decisions.md`: for each category held with `record`
 and `view`, one `and` of an `in` over every resource holding it and that category's test, composed
 with `or`, plus one `unmarked` clause, a `not` around an `in` listing every concrete value the
-catalogue maps, over every resource whose unmarked records are held. A grant without `record` and
-`view` contributes nothing. These rows are compared with the real Bridge by the records each
-returns, not by structure.
+catalogue maps, over every resource whose staged records the principal holds, as only its owners do.
+A grant without `record` and `view` contributes nothing. These rows are compared with the real
+Bridge by the records each returns, not by structure.
 
-| Row                                                                            | Case   | Result                     | Visible                                                                                |
-| ------------------------------------------------------------------------------ | ------ | -------------------------- | -------------------------------------------------------------------------------------- |
-| anonymous, baseline off                                                        | 1      | `deny`, `no-grants`        | nothing                                                                                |
-| anonymous, baseline on                                                         | 2      | `narrow`                   | h2, l1, r3                                                                             |
-| a grant on HEART_STUDY's `controlled`                                          | 5      | `narrow`                   | h1, h2, l1, r3                                                                         |
-| `controlled` alone on REEF_ARCHIVE                                             | 9      | `narrow`                   | r1, h2, l1, r3                                                                         |
-| HEART_STUDY's `unmarked` by grant, unheld                                      | 19     | `narrow`                   | l1, r3                                                                                 |
-| every grant                                                                    | parity | `narrow`                   | every record but x1                                                                    |
-| grants only in another catalogue, this one having registered its resource list | Bridge | `deny`, `no-grants`        | nothing                                                                                |
-| every grant on a category unmapped here                                        | Bridge | `deny`, `no-grants`        | nothing                                                                                |
-| a narrowing whose predicates fall away                                         | Bridge | `deny`, `no-grants`        | nothing                                                                                |
-| anonymous, baseline on, in a catalogue mapping `controlled` alone              | Bridge | `narrow`                   | h2, l1; REEF_ARCHIVE withheld whole, r3 included, since it offers `community-governed` |
-| a catalogue registering an empty resource list                                 | config | `deny`, `unknown-resource` | nothing                                                                                |
-| a catalogue open by configuration                                              | none   | `allow`                    | every record, x1 included                                                              |
+| Row                                                                                    | Case   | Result                     | Visible                                                                                |
+| -------------------------------------------------------------------------------------- | ------ | -------------------------- | -------------------------------------------------------------------------------------- |
+| anonymous, baseline off                                                                | 1      | `deny`, `no-grants`        | nothing                                                                                |
+| anonymous, baseline on                                                                 | 2      | `narrow`                   | h2, l1, r3                                                                             |
+| a grant on HEART_STUDY's `controlled`                                                  | 5      | `narrow`                   | h1, h2, l1, r3                                                                         |
+| `controlled` alone on REEF_ARCHIVE                                                     | 9      | `narrow`                   | r1, h2, l1, r3                                                                         |
+| HEART_STUDY by grant, and no grant held on it                                          | 19     | `narrow`                   | l1, r3                                                                                 |
+| an owner of HEART_STUDY, reaching its staged records                                   | 36     | `narrow`                   | h2, h4, l1, r3                                                                         |
+| every grant                                                                            | parity | `narrow`                   | every record but h4 and x1                                                             |
+| grants only in another catalogue, this one having registered its resource list         | Bridge | `deny`, `no-grants`        | nothing                                                                                |
+| every grant on a category unmapped here                                                | Bridge | `deny`, `no-grants`        | nothing                                                                                |
+| a narrowing whose predicates fall away                                                 | Bridge | `deny`, `no-grants`        | nothing                                                                                |
+| anonymous, baseline on, in a catalogue mapping every category but `community-governed` | Bridge | `narrow`                   | h2, l1; REEF_ARCHIVE withheld whole, r3 included, since it offers `community-governed` |
+| a catalogue registering an empty resource list                                         | config | `deny`, `unknown-resource` | nothing                                                                                |
+| a catalogue open by configuration                                                      | none   | `allow`                    | every record, x1 included                                                              |
 
-The catalogue mapping `controlled` alone is the synthetic one registered again under a second key,
-as the two-catalogue row already requires.
+The catalogue mapping every category but `community-governed` is the synthetic one registered again
+under a second key, as the two-catalogue row already requires.
 
 **The three "Bridge" deny rows are the ones rendered as an empty filter by a careless Bridge**, so the
 adapter must receive them as denies and the Bridge step must produce them as denies. They are the
@@ -255,8 +259,8 @@ critical, keeps it from passing as data quietly missing. That is Usher's decisio
 absence as the last resort. What each resource offers arrives in the payload, so the check runs in
 the Bridge, per catalogue, rather than in the adapter at startup.
 
-**A record matching no category condition is case 23**, served as `unmarked`. Startup asks the
-index about every condition: a category matching no record is logged as
+**A record matching no category condition is case 23**: it is staged, reached only by its resource's
+owners. Startup asks the index about every condition: a category matching no record is logged as
 `access_enforcement.category_matches_no_record`, at warn, and startup proceeds, while a resource
 field holding more than one value in some record, or a condition the engine refuses, refuses
 startup, naming the catalogue and the field or category, and, for the resource field, an upper bound

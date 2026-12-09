@@ -303,7 +303,7 @@ suite('the adapter at startup', () => {
 
 	suite('checking each catalogue against what its index holds', () => {
 		test('asks the index, once the registration and the mapping pass, about the resource field and every category condition', async () => {
-			// Given a catalogue defining two global categories and one of REEF_ARCHIVE's own
+			// Given a catalogue defining four global categories and one of REEF_ARCHIVE's own
 			const { accessControl } = adapterOver({ [NAMED_CATALOGUE]: RESOURCE_CATEGORY_REGISTRATION });
 			const { calls, probe } = createStubProbe();
 
@@ -321,8 +321,10 @@ suite('the adapter at startup', () => {
 			assert.deepEqual(
 				sortedCalls('validate'),
 				[
+					CATEGORY_CONDITIONS['global.anyone'],
 					CATEGORY_CONDITIONS['global.community-governed'],
 					CATEGORY_CONDITIONS['global.controlled'],
+					CATEGORY_CONDITIONS['global.signed_in'],
 					REEF_CONDITION,
 				]
 					.map((condition) => JSON.stringify(condition))
@@ -331,8 +333,10 @@ suite('the adapter at startup', () => {
 			assert.deepEqual(
 				sortedCalls('countMatching'),
 				[
+					CATEGORY_CONDITIONS['global.anyone'],
 					CATEGORY_CONDITIONS['global.community-governed'],
 					CATEGORY_CONDITIONS['global.controlled'],
+					CATEGORY_CONDITIONS['global.signed_in'],
 					withinResource('REEF_ARCHIVE', REEF_CONDITION),
 				]
 					.map((condition) => JSON.stringify(condition))
@@ -341,7 +345,7 @@ suite('the adapter at startup', () => {
 		});
 
 		test('asks the index nothing about a category declared absent, which holds no condition', async () => {
-			// Given a catalogue defining no category and declaring both absent
+			// Given a catalogue defining no category and declaring every one absent
 			const { accessControl, lines, recorder } = adapterOver({ records: ABSENT_CATEGORIES_REGISTRATION });
 			const { calls, probe } = createStubProbe();
 
@@ -557,12 +561,22 @@ suite('the adapter at startup', () => {
 				),
 				[
 					{
+						fields: { catalogue: NAMED_CATALOGUE, category: 'global.anyone', explanation },
+						level: 'error',
+						message: EVENTS.conditionRefused,
+					},
+					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.community-governed', explanation },
 						level: 'error',
 						message: EVENTS.conditionRefused,
 					},
 					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.controlled', explanation },
+						level: 'error',
+						message: EVENTS.conditionRefused,
+					},
+					{
+						fields: { catalogue: NAMED_CATALOGUE, category: 'global.signed_in', explanation },
 						level: 'error',
 						message: EVENTS.conditionRefused,
 					},
