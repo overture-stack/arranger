@@ -1545,6 +1545,15 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Fix:** Remove both and regenerate the lockfile, unless the roadmap's exports holding several files come first: those need an archive library, so keep or replace it there instead.
 **Standalone:** yes
 
+### Five runtime `dependencies` of `modules/graphql-router` are never imported
+
+**File:** `modules/graphql-router/package.json` (`chalk`, `dotenv`, `morgan` with `@types/morgan`, `graphql-playground-html`, `graphql-playground-middleware-express`)
+**Severity:** low
+**Kind:** dependency hygiene
+**Issue:** None of them is imported anywhere in the package's source or configuration (verified by grep), so every consumer of the published package installs them. `morgan` is also a production moderate finding in `npm audit --omit=dev --workspace modules/graphql-router`. `apps/search-server` declares and uses `morgan` itself, so removing it here leaves that use untouched.
+**Fix:** Delete the five packages and `@types/morgan` from the package's dependency lists; no code changes are required. Re-run `npm audit --omit=dev` afterwards.
+**Standalone:** yes
+
 ### A null in a value list must never match a document by its field being the empty string
 
 **File:** `modules/graphql-router/src/middleware/buildQuery/` (value coercion for clause value lists)
@@ -2009,15 +2018,13 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Fix:** Remove `'src'` from `modulePathIgnorePatterns` and exclude the build output instead: `testPathIgnorePatterns: ['/node_modules/', '/dist/', '/.wireit/']`. Then stop Babel copying `.test.*` into `dist/` at all (`--ignore` on the build invocation), which also stops 16 test artifacts shipping in the tarball.
 **Standalone:** yes, though expect the newly-collected source tests to need fixing; they have never run in their current form.
 
-### Nine runtime `dependencies` are never imported, and three of them are the package's production security findings
+### Three runtime `dependencies` are never imported
 
-**File:** `modules/components/package.json` (`formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview`, `resolve-url`, `rxjs`, `semantic-ui-css`, `semantic-ui-react`)
-**Severity:** high
-**Kind:** dependency hygiene / vulnerability
-**Issue:** All nine are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). Three of them (`react-scrollbar-size`, `react-toastify`, `semantic-ui-react`) are the source of high-severity production advisories and are the sole reason `fbjs`, `glamor`, `react-event-listener`, `isomorphic-fetch`, and `node-fetch@<2.6.7` are in the production tree at all; they also pull both `core-js@2` (npm-deprecated) and `core-js@1`. `resolve-url` carries its own npm deprecation notice and was last published in 2014. Four of the nine additionally advertise React peer ranges that do not include React 18, so removing them shortens the React 19 path tracked under the modernization item.
-
-This is the inverse of the phantom-dependency audit, which looked only for imported-but-undeclared. Declared-but-unused was never checked, and it is where the production risk actually sits.
-**Fix:** Delete all nine from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays until the tracked React 19 work removes it. The equivalent sweep found five more in `modules/graphql-router` (`chalk`, `dotenv`, `morgan` + `@types/morgan`, `graphql-playground-html`, `graphql-playground-middleware-express`), where removing `morgan` also drops a production moderate from the published library while leaving `apps/search-server`'s legitimate use untouched.
+**File:** `modules/components/package.json` (`resolve-url`, `rxjs`, `semantic-ui-css`)
+**Severity:** low
+**Kind:** dependency hygiene
+**Issue:** All three are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). `resolve-url` carries its own npm deprecation notice and was last published in 2014. The sweep that found them also found `formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview` and `semantic-ui-react`, which 3.1 removes; `react-scrollbar-size`, `react-toastify` and `semantic-ui-react` were the source of the high-severity production advisories.
+**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays until the tracked React 19 work removes it.
 **Standalone:** yes.
 
 ---

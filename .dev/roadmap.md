@@ -578,7 +578,7 @@ _Priority: medium-high for the `recompose` removal specifically; medium for the 
 
 _Priority: medium. Consistency issue affecting integrators._
 
-Most aggregation components already participate in the theme system; the gaps are `Aggregations.jsx`, `AggsQuery.jsx`, `aggComponentsMap.jsx`, `AggsPanel.jsx`, `SelectAllButton.jsx`, and `Tooltip/`. Tooltip is the next concrete target and does not depend on the Emotion decision.
+Most aggregation components already participate in the theme system; the gaps are `Aggregations.jsx`, `AggsQuery.jsx`, `aggComponentsMap.jsx`, `SelectAllButton.jsx`, and `Tooltip/`. Tooltip is the next concrete target and does not depend on the Emotion decision.
 
 [Detail: the charts theming split and the Tooltip approach](docs/atlas/roadmap/components-modernization.md#extend-the-theming-engine-to-all-components)
 
