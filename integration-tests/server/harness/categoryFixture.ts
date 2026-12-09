@@ -10,7 +10,9 @@ import {
  * A synthetic catalogue under Usher's category model, for suites that index it into an engine and hold the answers
  * against the category checker. Two listed studies share three global categories, on a keyword, a date and, through
  * study-b's own category, a number; study-a has two categories of its own and study-b one. No category reads the
- * resource field. Every record id is distinct, and each record's name says what it exercises.
+ * resource field. Every record id is distinct, and each record's name says what it exercises. Records holding the plain
+ * fields hold one vcf file; a few hold other file types, and one holds two bam files, so a nested facet counts records
+ * per file type, not items.
  */
 
 /** The field identifying a record, unique across the fixture. */
@@ -41,6 +43,7 @@ export const CATEGORY_SERVED_RESOURCES = [STUDY_A, STUDY_B, STUDY_UNLISTED, STUD
 export const CATEGORY_INDEX_MAPPING = {
 	access_tier: { type: 'keyword' },
 	file_count: { type: 'integer' },
+	files: { properties: { file_type: { type: 'keyword' } }, type: 'nested' },
 	labels: { type: 'keyword' },
 	record_id: { type: 'keyword' },
 	release_date: { type: 'date' },
@@ -92,7 +95,13 @@ export const CATEGORY_REGISTRATION: RecordKeyRegistration = {
 };
 
 /** Fields placing a record of either study in no category. */
-const PLAIN_FIELDS = { access_tier: 'open', file_count: 10, labels: ['reviewed'], release_date: '2024-01-10' } as const;
+const PLAIN_FIELDS = {
+	access_tier: 'open',
+	file_count: 10,
+	files: [{ file_type: 'vcf' }],
+	labels: ['reviewed'],
+	release_date: '2024-01-10',
+} as const;
 
 /**
  * The records: study-a's, some timed inside a date bound's day; study-b's; three holding both listed studies; three
@@ -101,7 +110,13 @@ const PLAIN_FIELDS = { access_tier: 'open', file_count: 10, labels: ['reviewed']
  */
 export const CATEGORY_RECORDS: readonly CatalogueRecord[] = [
 	{ ...PLAIN_FIELDS, record_id: 'a-unmarked', study_id: STUDY_A },
-	{ ...PLAIN_FIELDS, access_tier: 'controlled', record_id: 'a-controlled', study_id: STUDY_A },
+	{
+		...PLAIN_FIELDS,
+		access_tier: 'controlled',
+		files: [{ file_type: 'bam' }, { file_type: 'cram' }],
+		record_id: 'a-controlled',
+		study_id: STUDY_A,
+	},
 	{ ...PLAIN_FIELDS, access_tier: 'community', record_id: 'a-community', study_id: STUDY_A },
 	{
 		...PLAIN_FIELDS,
@@ -164,7 +179,14 @@ export const CATEGORY_RECORDS: readonly CatalogueRecord[] = [
 	},
 	{ ...PLAIN_FIELDS, file_count: 99, record_id: 'b-unmarked', study_id: STUDY_B },
 	{ ...PLAIN_FIELDS, file_count: 100, record_id: 'b-bulk-on-bound', study_id: STUDY_B },
-	{ ...PLAIN_FIELDS, file_count: 3, labels: ['bulk', 'reviewed'], record_id: 'b-bulk-labelled', study_id: STUDY_B },
+	{
+		...PLAIN_FIELDS,
+		file_count: 3,
+		files: [{ file_type: 'bam' }, { file_type: 'bam' }],
+		labels: ['bulk', 'reviewed'],
+		record_id: 'b-bulk-labelled',
+		study_id: STUDY_B,
+	},
 	{ ...PLAIN_FIELDS, file_count: [2, 120], record_id: 'b-file-counts-one-bulk', study_id: STUDY_B },
 	{ ...PLAIN_FIELDS, labels: ['embargoed'], record_id: 'b-embargoed-label', study_id: STUDY_B },
 	{ ...PLAIN_FIELDS, record_id: 'b-pilot-date', release_date: '2023-03-01', study_id: STUDY_B },
@@ -186,7 +208,13 @@ export const CATEGORY_RECORDS: readonly CatalogueRecord[] = [
 	},
 	{ ...PLAIN_FIELDS, record_id: 'b-day-after-launch', release_date: '2024-03-01T00:00:00Z', study_id: STUDY_B },
 	{ ...PLAIN_FIELDS, record_id: 'ab-unmarked', study_id: [STUDY_A, STUDY_B] },
-	{ ...PLAIN_FIELDS, file_count: 150, record_id: 'ab-bulk', study_id: [STUDY_A, STUDY_B] },
+	{
+		...PLAIN_FIELDS,
+		file_count: 150,
+		files: [{ file_type: 'cram' }],
+		record_id: 'ab-bulk',
+		study_id: [STUDY_A, STUDY_B],
+	},
 	{ ...PLAIN_FIELDS, access_tier: 'controlled', record_id: 'ab-controlled', study_id: [STUDY_A, STUDY_B] },
 	{ ...PLAIN_FIELDS, record_id: 'unlisted-only', study_id: STUDY_UNLISTED },
 	{ ...PLAIN_FIELDS, record_id: 'unlisted-pair', study_id: [STUDY_UNLISTED, STUDY_UNLISTED_OTHER] },

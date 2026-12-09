@@ -40,12 +40,15 @@ import {
 	STUDY_B,
 } from '../harness/categoryFixture.js';
 import {
+	asUisSend,
+	bulkSeedIndex,
+	clause,
 	dropIndices,
 	type Facets,
 	type Hits,
 	readersFor,
+	type SavedSet,
 	searchClientFromEnv,
-	seedIndex,
 	serve,
 	type Served,
 	startRouter,
@@ -70,6 +73,17 @@ const CATALOGUE: Catalogue = { mapping: CATEGORY_INDEX_MAPPING, registration: CA
 
 const RESOURCE_FIELD = CATEGORY_REGISTRATION.resourceFieldName;
 
+const TIER_FIELD = 'access_tier';
+
+const NESTED_FACET = 'files__file_type';
+
+const NUMERIC_FIELD = 'file_count';
+
+/** The bucket the router gives the records a facet's field is missing from. */
+const MISSING_BUCKET = '__missing__';
+
+const STATS_QUERY = `query ($filters: JSON) { ${DOCUMENT_TYPE} { aggregations(filters: $filters) { ${NUMERIC_FIELD} { stats { count max min sum } } } } }`;
+
 type PrincipalName = keyof typeof CATEGORY_PRINCIPALS;
 
 const isPrincipalName = (name: string): name is PrincipalName => Object.hasOwn(CATEGORY_PRINCIPALS, name);
@@ -87,9 +101,9 @@ const PRINCIPAL_DESCRIPTIONS: Readonly<Record<PrincipalName, string>> = {
 	unmarkedWithBulkOnStudyB: `a principal holding unmarked records on both studies and bulk on ${STUDY_B}`,
 };
 
-const { facetsOf, hitsOf } = readersFor({
+const { facetsOf, graphql, hitsOf, readSet, recordsFor, saveSet } = readersFor({
 	documentType: DOCUMENT_TYPE,
-	facets: [RESOURCE_FIELD],
+	facets: [RESOURCE_FIELD, TIER_FIELD, NESTED_FACET],
 	idField: CATEGORY_ID_FIELD,
 });
 
@@ -182,7 +196,7 @@ const recordOf = (recordId: string): CatalogueRecord => {
 };
 
 const seed = (esIndex: string, records: readonly CatalogueRecord[]): Promise<void> =>
-	seedIndex({
+	bulkSeedIndex({
 		esClient,
 		esIndex,
 		idField: CATEGORY_ID_FIELD,
@@ -223,8 +237,57 @@ const studyCountsOf = (records: readonly CatalogueRecord[]): Record<string, numb
 	);
 };
 
-const bucketCountsOf = (facets: Facets): Record<string, number> =>
-	Object.fromEntries((facets[RESOURCE_FIELD] ?? []).map(({ doc_count, key }) => [key, doc_count]));
+const bucketCountsOf = (facets: Facets, facet: string): Record<string, number> =>
+	Object.fromEntries((facets[facet] ?? []).map(({ doc_count, key }) => [key, doc_count]));
+
+/** The values a record holds in `fieldName`, a missing, null or nested null value passed over. */
+const valuesOf = (record: CatalogueRecord, fieldName: string): unknown[] =>
+	[record[fieldName]].flat(Infinity).filter((value) => value !== null && value !== undefined);
+
+/** How many of `values` each distinct value accounts for, keyed by it. */
+const countBy = (values: readonly string[]): Record<string, number> =>
+	Object.fromEntries([...new Set(values)].map((value) => [value, values.filter((each) => each === value).length]));
+
+const shownRecordsOf = (principal: PrincipalName): CatalogueRecord[] =>
+	visibleRecords({
+		catalogue: CATALOGUE,
+		grants: CATEGORY_PRINCIPALS[principal],
+		records: CATEGORY_RECORDS,
+		servedResources: CATEGORY_SERVED_RESOURCES,
+	});
+
+/**
+ * The access_tier buckets the checker expects over `shown`. A facet filtering itself keeps only the records holding the
+ * client's tier filter in its own count; a facet ignoring its own field counts every shown record. Each record counts
+ * once per tier it holds, and a record holding no tier counts under the router's missing bucket.
+ */
+const expectedTierCounts = (
+	shown: readonly CatalogueRecord[],
+	tierFilter: string | undefined,
+	filterThemselves: boolean,
+): Record<string, number> => {
+	const kept =
+		tierFilter === undefined || !filterThemselves
+			? shown
+			: shown.filter((record) => valuesOf(record, TIER_FIELD).includes(tierFilter));
+
+	return countBy(
+		kept.flatMap((record) => {
+			const tiers = [...new Set(valuesOf(record, TIER_FIELD).map(String))];
+
+			return tiers.length > 0 ? tiers : [MISSING_BUCKET];
+		}),
+	);
+};
+
+/** The file types a record holds, each once however many of its nested items carry it. */
+const nestedTypesOf = (record: CatalogueRecord): string[] => [
+	...new Set((Array.isArray(record.files) ? record.files : []).map((item: { file_type: string }) => item.file_type)),
+];
+
+/** The numbers a record holds in the numeric field, each value counted. */
+const numbersOf = (record: CatalogueRecord): number[] =>
+	valuesOf(record, NUMERIC_FIELD).filter((value): value is number => typeof value === 'number');
 
 suite('each principal through the GraphQL router, against the category checker', { concurrency: false }, () => {
 	const esIndex = 'testing-category-parity';
@@ -280,7 +343,10 @@ suite('each principal through the GraphQL router, against the category checker',
 			// Then the engine serves exactly the shown records, and counts each study's as the checker does
 			assertServesExactly({ hits, principal, shownIds: shown.map(idOf) });
 			const expectedCounts = studyCountsOf(shown);
-			const counted = { filtered: bucketCountsOf(facetsFiltered), unfiltered: bucketCountsOf(facetsUnfiltered) };
+			const counted = {
+				filtered: bucketCountsOf(facetsFiltered, RESOURCE_FIELD),
+				unfiltered: bucketCountsOf(facetsUnfiltered, RESOURCE_FIELD),
+			};
 			assert.deepEqual(
 				counted,
 				{ filtered: expectedCounts, unfiltered: expectedCounts },
@@ -288,6 +354,187 @@ suite('each principal through the GraphQL router, against the category checker',
 			);
 		});
 	}
+
+	for (const principal of PRINCIPAL_NAMES) {
+		test(`${PRINCIPAL_DESCRIPTIONS[principal]} pages, saves and exports exactly the records the checker shows it`, async () => {
+			// Given the records the checker shows the principal
+			const shownIds = shownRecordsOf(principal).map(idOf);
+			const count = shownIds.length;
+
+			// When the principal's router answers two pages of two, a saved set over every record, and an export
+			const { exported, pages, savedSet } = await recordsFor(routers[principal], null);
+			const pagedIds = pages.flatMap(({ ids }) => ids);
+
+			// Then each page holds the records it should, and the saved set and the export hold exactly the shown records
+			assert.deepEqual(
+				pages.map(({ ids }) => ids.length),
+				[Math.min(2, count), Math.min(2, Math.max(0, count - 2))],
+				`On ${ENGINE}, the page sizes for ${principal}`,
+			);
+			assert.ok(
+				pagedIds.every((recordId) => shownIds.includes(recordId)) && new Set(pagedIds).size === pagedIds.length,
+				`On ${ENGINE}, the pages for ${principal} hold ${JSON.stringify(pagedIds)} where the checker shows ${JSON.stringify(shownIds)}`,
+			);
+			assert.deepEqual(
+				savedSet.ids.toSorted(),
+				shownIds.toSorted(),
+				`On ${ENGINE}, the saved set for ${principal}`,
+			);
+			assert.equal(savedSet.size, count, `On ${ENGINE}, the saved set's size for ${principal}`);
+			assert.deepEqual(
+				exported.rows.toSorted(),
+				shownIds.toSorted(),
+				`On ${ENGINE}, the export for ${principal}`,
+			);
+		});
+
+		for (const [description, tierFilter] of [
+			['no client filter', undefined],
+			['a client filter keeping the community tier', 'community'],
+		] as const) {
+			test(`${PRINCIPAL_DESCRIPTIONS[principal]} counts access_tier exactly as the checker does, given ${description}`, async () => {
+				// Given the records the checker shows the principal, and the tier counts it expects with the facet filtering
+				// itself and not
+				const shown = shownRecordsOf(principal);
+				const filters = tierFilter === undefined ? null : asUisSend(clause('in', TIER_FIELD, [tierFilter]));
+
+				// When the access_tier facet is requested filtering itself, and not
+				const [filteringItself, notFilteringItself] = await Promise.all([
+					facetsOf(routers[principal], filters, true),
+					facetsOf(routers[principal], filters, false),
+				]);
+
+				// Then each side counts the tiers the checker counts
+				assert.deepEqual(
+					{
+						filteringItself: bucketCountsOf(filteringItself, TIER_FIELD),
+						notFilteringItself: bucketCountsOf(notFilteringItself, TIER_FIELD),
+					},
+					{
+						filteringItself: expectedTierCounts(shown, tierFilter, true),
+						notFilteringItself: expectedTierCounts(shown, tierFilter, false),
+					},
+					`On ${ENGINE}, the access_tier counts for ${principal}`,
+				);
+			});
+		}
+
+		test(`${PRINCIPAL_DESCRIPTIONS[principal]} counts, per nested file type, exactly the records the checker shows it holding that type`, async () => {
+			// Given the file types the checker's shown records hold, each record once per type
+			const expected = countBy(shownRecordsOf(principal).flatMap((record) => nestedTypesOf(record)));
+
+			// When the nested facet is requested
+			const facets = await facetsOf(routers[principal], null, false);
+
+			// Then it counts, per file type, the records holding it
+			assert.deepEqual(
+				bucketCountsOf(facets, NESTED_FACET),
+				expected,
+				`On ${ENGINE}, the nested file type counts for ${principal}`,
+			);
+		});
+
+		test(`${PRINCIPAL_DESCRIPTIONS[principal]} has numeric statistics over exactly the values the checker shows it`, async () => {
+			// Given the numbers the checker's shown records hold in the numeric field
+			const values = shownRecordsOf(principal).flatMap((record) => numbersOf(record));
+
+			// When the numeric facet's statistics are requested
+			const data = await graphql(routers[principal], STATS_QUERY, { filters: null });
+			const { count, max, min, sum } = data[DOCUMENT_TYPE].aggregations[NUMERIC_FIELD].stats;
+
+			// Then they count, bound and sum exactly those values
+			assert.deepEqual(
+				{ count, max, min, sum },
+				{
+					count: values.length,
+					max: values.length > 0 ? Math.max(...values) : null,
+					min: values.length > 0 ? Math.min(...values) : null,
+					sum: values.reduce((total, value) => total + value, 0),
+				},
+				`On ${ENGINE}, the ${NUMERIC_FIELD} statistics for ${principal}`,
+			);
+		});
+	}
+
+	suite('a set saved by one principal, read by each principal', () => {
+		const SAVERS: readonly PrincipalName[] = ['everything', 'unmarkedOnly'];
+		const sharedSetsIndex = `${esIndex}-shared-sets`;
+		let sharedRouters: Readonly<Record<string, Served>> = {};
+		let saved: Readonly<Record<string, SavedSet>> = {};
+
+		before(async () => {
+			sharedRouters = Object.fromEntries(
+				await Promise.all(
+					PRINCIPAL_NAMES.map(async (principal) => {
+						const accessFilter = accessFilterFor(CATEGORY_PRINCIPALS[principal]);
+						const served = await startRouter({
+							documentType: DOCUMENT_TYPE,
+							esClient,
+							esIndex,
+							getServerSideFilter: () => accessFilter,
+							setsIndex: sharedSetsIndex,
+						});
+
+						return [principal, served];
+					}),
+				),
+			);
+			saved = Object.fromEntries(
+				await Promise.all(
+					SAVERS.map(async (saver) => {
+						const savedSet = await saveSet(sharedRouters[saver], null);
+						const shownIds = shownRecordsOf(saver).map(idOf);
+
+						assert.deepEqual(
+							savedSet.ids.toSorted(),
+							shownIds.toSorted(),
+							`On ${ENGINE}, the ids saved by ${saver}`,
+						);
+						assert.equal(savedSet.size, shownIds.length, `On ${ENGINE}, the size saved by ${saver}`);
+
+						return [saver, savedSet];
+					}),
+				),
+			);
+		});
+
+		after(async () => {
+			await Promise.all(Object.values(sharedRouters).map((served) => served.close()));
+			await dropIndices(esClient, sharedSetsIndex);
+		});
+
+		for (const saver of SAVERS) {
+			for (const reader of PRINCIPAL_NAMES) {
+				test(`${PRINCIPAL_DESCRIPTIONS[reader]} reads the set saved by ${saver} as the records it reaches, in stored order, and whole when it reaches all of them`, async () => {
+					// Given the set the saver holds, with its membership and size from the checker and its order from the
+					// stored set, and the records the checker shows the reader
+					const savedSet = saved[saver];
+					const saverShownIds = new Set(shownRecordsOf(saver).map(idOf));
+					const reachedIds = new Set(shownRecordsOf(reader).map(idOf));
+					const expectedIds = savedSet.ids.filter(
+						(recordId) => saverShownIds.has(recordId) && reachedIds.has(recordId),
+					);
+
+					// When the reader reads the set by its id
+					const read = await readSet(sharedRouters[reader], savedSet.setId);
+
+					// Then it holds the records the reader reaches, in stored order, and a size equal to the count of those
+					// records: the checker's count for the saver when the reader reaches all of them, zero when it reaches none
+					assert.ok(read, `On ${ENGINE}, ${reader} is given no set for ${savedSet.setId}`);
+					assert.deepEqual(
+						read.ids,
+						expectedIds,
+						`On ${ENGINE}, the ids of the set saved by ${saver} for ${reader}`,
+					);
+					assert.equal(
+						read.size,
+						expectedIds.length,
+						`On ${ENGINE}, the size of the set saved by ${saver} for ${reader}`,
+					);
+				});
+			}
+		}
+	});
 
 	suite('records holding several studies', () => {
 		/** A principal, a record holding several studies, and whether the model serves that record to that principal. */

@@ -57,10 +57,10 @@ export type RecordKeyRegistration = Readonly<{
 }>;
 
 /**
- * An index's field properties, as its mapping's `properties` holds them. A condition reads only a top-level field
- * typed `keyword`, `date` or a numeric type.
+ * An index's field properties, as its mapping's `properties` holds them, a nested field's own properties under its
+ * `properties`. A condition reads only a top-level field typed `keyword`, `date` or a numeric type.
  */
-export type IndexMapping = Readonly<Record<string, Readonly<{ type?: string }>>>;
+export type IndexMapping = Readonly<Record<string, Readonly<{ properties?: IndexMapping; type?: string }>>>;
 
 /** A catalogue as the checker reads it: the index mapping typing each field, and the registration. */
 export type Catalogue = Readonly<{ mapping: IndexMapping; registration: RecordKeyRegistration }>;

@@ -58,6 +58,9 @@ export type QueryFields = {
 	other: { fieldName: string; values: [string, string] };
 };
 
+/** A saved set as the sets listing returns it, with its ids in stored order. */
+export type ReadSet = { ids: string[]; setId: string; size: number };
+
 /** Hits in their returned order: each record's identifying field, and the total. */
 export type Hits = { ids: string[]; total: number };
 
@@ -92,6 +95,7 @@ export type Readers = {
 	facetsOf: (target: Target, filters: Sqon | null, filterThemselves: boolean) => Promise<Facets>;
 	graphql: (target: Target, query: string, variables: Record<string, unknown>) => Promise<any>;
 	hitsOf: (target: Target, filters: Sqon | null, page?: { first?: number; offset?: number }) => Promise<Hits>;
+	readSet: (target: Target, setId: string) => Promise<ReadSet | undefined>;
 	recordsFor: (target: Target, filters: Sqon | null) => Promise<RecordAnswers>;
 	saveSet: (target: Target, filters: Sqon | null) => Promise<SavedSet>;
 };
@@ -222,6 +226,34 @@ export const seedIndex = async ({
 	}
 };
 
+/**
+ * Creates `esIndex` afresh with `mappings`, and indexes every record in `records` under its `idField` value in one bulk
+ * request, then refreshes the index once, searchable once this settles. Throws if the engine reports any item failed.
+ */
+export const bulkSeedIndex = async ({
+	esClient,
+	esIndex,
+	idField,
+	mappings,
+	records,
+}: {
+	esClient: SearchClient;
+	esIndex: string;
+	idField: string;
+	mappings: object;
+	records: Record<string, unknown>[];
+}): Promise<void> => {
+	await esClient.indices.delete({ index: esIndex }).catch(() => undefined);
+	await esClient.indices.create({ body: mappings, index: esIndex });
+
+	const { body } = await esClient.bulk({
+		body: records.flatMap((record) => [{ create: { _id: String(record[idField]), _index: esIndex } }, record]),
+	});
+
+	assert.equal(body.errors, false, `the bulk seed reported failed items: ${JSON.stringify(body.items)}`);
+	await esClient.indices.refresh({ index: esIndex });
+};
+
 /** Deletes each index, passing over one that does not exist. */
 export const dropIndices = async (esClient: SearchClient, ...indices: string[]): Promise<void> => {
 	await Promise.all(indices.map((index) => esClient.indices.delete({ index }).catch(() => undefined)));
@@ -331,6 +363,19 @@ export const readersFor = ({ documentType, facets, idField }: FixtureShape): Rea
 		return data.saveSet;
 	};
 
+	const readSet: Readers['readSet'] = async (target, setId) => {
+		const data = await graphql(
+			target,
+			'query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { ids setId size } } } } }',
+			{ filters: clause('in', 'setId', [setId]) },
+		);
+		const nodes: ReadSet[] = data.sets.hits.edges.map(({ node }: { node: ReadSet }) => node);
+
+		assert.ok(nodes.length <= 1, `expected at most the named set, got ${JSON.stringify(nodes)}`);
+
+		return nodes[0];
+	};
+
 	const idColumn = {
 		accessor: idField,
 		canChangeShow: true,
@@ -381,5 +426,5 @@ export const readersFor = ({ documentType, facets, idField }: FixtureShape): Rea
 			...facetAnswers,
 		}));
 
-	return { everythingFor, exportOf, facetsFor, facetsOf, graphql, hitsOf, recordsFor, saveSet };
+	return { everythingFor, exportOf, facetsFor, facetsOf, graphql, hitsOf, readSet, recordsFor, saveSet };
 };
