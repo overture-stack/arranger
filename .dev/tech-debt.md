@@ -2042,7 +2042,7 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Severity:** low
 **Kind:** dependency hygiene
 **Issue:** All three are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). `resolve-url` carries its own npm deprecation notice and was last published in 2014. The sweep that found them also found `formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview` and `semantic-ui-react`, which 3.1 removes; `react-scrollbar-size`, `react-toastify` and `semantic-ui-react` were the source of the high-severity production advisories.
-**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays for `Tabs.jsx` and `Arranger/MatchBox.jsx`, the two files still using it.
+**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` is no longer a dependency: `Tabs.jsx` and `Arranger/MatchBox.jsx` now use React hooks in its place.
 **Standalone:** yes.
 
 ---

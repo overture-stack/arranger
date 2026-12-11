@@ -1,6 +1,5 @@
-import React, { Fragment } from 'react';
+import React, { Fragment, useCallback, useState } from 'react';
 import { capitalize, difference, get, uniqBy } from 'lodash-es';
-import { compose, withState, withHandlers } from 'recompose';
 import { css } from '@emotion/react';
 
 import Input from '#Input/index.js';
@@ -39,30 +38,31 @@ const layoutStyle = css`
 	}
 `;
 
-const enhance = compose(
-	withState('activeEntityField', 'setActiveEntityField', null),
-	withState('searchTextLoading', 'setSearchTextLoading', false),
-	withState('searchText', 'setSearchText', ''),
-	withHandlers({
-		onEntityChange:
-			({ setActiveEntityField }) =>
-			({ target: { value } }) => {
-				return setActiveEntityField(value);
-			},
-		onTextChange:
-			({ setSearchText }) =>
-			({ target: { value } }) =>
-				setSearchText(value),
-		onFileUpload:
-			({ setSearchText, setSearchTextLoading }) =>
-			async ({ target: { files } }) => {
-				setSearchTextLoading(true);
-				const contents = await parseInputFiles({ files });
-				setSearchText((contents || []).map((f) => f.content).reduce((str, c) => `${str}${c}\n`, ``));
-				setSearchTextLoading(false);
-			},
-	}),
-);
+/**
+ * Reads the value of the element that fired a change event.
+ *
+ * @param {{ target: { value: string } }} event
+ * @returns {string} The element's value.
+ */
+export const inputValue = ({ target: { value } }) => value;
+
+/**
+ * Joins the content of each uploaded file, one file per line.
+ *
+ * @param {Array<{ content: string }> | undefined} contents The parsed files.
+ * @returns {string} The content of every file, each followed by a newline.
+ */
+export const joinFileContents = (contents) =>
+	(contents || []).map((file) => file.content).reduce((joined, content) => `${joined}${content}\n`, ``);
+
+/**
+ * Reads the text of the files a user chose to upload.
+ *
+ * @param {FileList | File[]} files The chosen files.
+ * @param {(args: { files: FileList | File[] }) => Promise<Array<{ content: string }>>} [parse] Parses the files, defaulting to parseInputFiles.
+ * @returns {Promise<string>} The joined text of the files.
+ */
+export const readUploadedText = async (files, parse = parseInputFiles) => joinFileContents(await parse({ files }));
 
 const EntitySelectionSection = ({
 	entitySelectText,
@@ -303,4 +303,39 @@ const MatchBox = ({
 	);
 };
 
-export default enhance(MatchBox);
+/**
+ * Holds the state of the match box (the chosen entity field, the typed or uploaded text and whether an upload is being read), and renders MatchBox with it.
+ *
+ * @param {object} props The props of MatchBox.
+ * @returns {ReactElement} The match box.
+ */
+const MatchBoxWithState = (props) => {
+	const [activeEntityField, setActiveEntityField] = useState(null);
+	const [searchTextLoading, setSearchTextLoading] = useState(false);
+	const [searchText, setSearchText] = useState('');
+
+	const onEntityChange = useCallback((event) => setActiveEntityField(inputValue(event)), []);
+	const onTextChange = useCallback((event) => setSearchText(inputValue(event)), []);
+	const onFileUpload = useCallback(async ({ target: { files } }) => {
+		setSearchTextLoading(true);
+		setSearchText(await readUploadedText(files));
+		setSearchTextLoading(false);
+	}, []);
+
+	return (
+		<MatchBox
+			{...props}
+			activeEntityField={activeEntityField}
+			onEntityChange={onEntityChange}
+			onFileUpload={onFileUpload}
+			onTextChange={onTextChange}
+			searchText={searchText}
+			searchTextLoading={searchTextLoading}
+			setActiveEntityField={setActiveEntityField}
+			setSearchText={setSearchText}
+			setSearchTextLoading={setSearchTextLoading}
+		/>
+	);
+};
+
+export default MatchBoxWithState;

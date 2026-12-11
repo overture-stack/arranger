@@ -570,7 +570,7 @@ The `modules/components` package carries significant legacy weight and has accum
 
 _Priority: medium._
 
-`recompose` is abandoned and calls `React.createFactory()`, removed in React 19. `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files that used it and are reachable from the package root, no longer do, so the package root loads on React 19. What is left: `recompose` in `Tabs.jsx` and `Arranger/MatchBox.jsx` (neither reachable from the package root; MatchBox is held for further work), `component-component` in 10 files (7 of them in `AdvancedSqonBuilder/`), and 16 class components.
+`recompose` is abandoned and calls `React.createFactory()`, removed in React 19. `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files that used it and are reachable from the package root, no longer do, so the package root loads on React 19. `Tabs.jsx` and `Arranger/MatchBox.jsx` now use React hooks in place of `recompose`, which is no longer installed with the components (neither is reachable from the package root; both are inactive and kept for reactivation). What is left: `component-component` in 10 files (7 of them in `AdvancedSqonBuilder/`), and 16 class components.
 
 [Detail: the confirmed compatibility risk and per-pattern file inventory](docs/atlas/roadmap/components-modernization.md#components-module-modernization)
 
