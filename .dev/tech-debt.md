@@ -771,16 +771,13 @@ Compounding, separately tracked: even when `enableAdmin` is truthy, `router.ts:2
 **Fix:** Add a "Building a custom chart" section to `docs/charts.md` documenting `useChartsContext` and the `ChartContext` shape, or at minimum note its existence and point to the source for now.
 **Standalone:** yes.
 
-### Network test fixtures ship in the published `graphql-router` package
+### `modules/graphql-router` keeps its test support beside its source, and some of it ships in the published package
 
-**File:** `modules/graphql-router/src/network/tests/{fixtures.ts,utils.ts}`, `modules/graphql-router/src/network/aggregations/tests/fixture.ts`; exclusion list at `modules/graphql-router/tsconfig.release.json:2`
-**Severity:** low (published surface area, not a defect)
-**Kind:** build configuration
-**Issue:** The release config excludes `**/__tests__/*` and `**/*.test.ts`, so a fixture placed in either is kept out of the build. These four files are in a `tests/` directory and are named `fixtures`/`utils`/`fixture`, matching neither pattern, so they compile into `dist/network/tests/` and `dist/network/aggregations/tests/` and ship to npm with `.d.ts` files alongside. Confirmed against a fresh build. Adjacent to the earlier "trim published package contents" work, which did not cover this shape.
-
-The exclusion list now also carries `**/*.fixture.ts`, added when `src/accessControl/serverSideFilters.fixture.ts` was written, and verified to keep that file out of `dist`. That is why the naming matters: the same file under `tests/fixtures.ts` would have shipped.
-
-**Fix:** Either rename these to `*.fixture.ts` so the existing exclusion catches them, or add `**/tests/*` to the release exclusion. The rename is preferable, since it makes the excluded-from-publish property visible in the filename rather than dependent on which directory a file happens to sit in. Check the same shape in sibling packages before assuming it is graphql-router only.
+**File:** in `modules/graphql-router/src`: `network/tests/{fixtures.ts,utils.ts}`, `network/aggregations/tests/fixture.ts`, `network/remoteNodeStub.fixture.ts`, `accessControl/serverSideFilters.fixture.ts`, `searchClient/clauseLimit.fixture.ts`, `loopbackServer.fixture.ts`, `mapping/hitsToEdges.mockData/*.json`; the exclusion list in `modules/graphql-router/tsconfig.release.json`
+**Severity:** low (published surface area and layout, not a defect)
+**Kind:** test layout / build configuration
+**Issue:** Agentics' testing convention keeps test support (fixtures, peripherals and harnesses) under `testing/<kind>/` and each test beside its source. The router predates it: its fakes, stubs and data sit beside the code they serve, as `*.fixture.ts` files, `mockData/` folders and `tests/` folders, and four of its tests sit in `network/tests/` and `network/aggregations/tests/` instead of beside their source. The release config excludes `src/testing/**/*`, `**/*.fixture.*`, `**/*.test.*` and `**/__tests__/*`, so the three support files in `tests/`, named `fixtures`, `utils` and `fixture`, match none of these and compile into `dist/network/tests/` and `dist/network/aggregations/tests/`, shipping to npm with their declarations. `src/testing/peripherals/provenanceEngine.js` already follows the convention.
+**Fix:** Move each support file under `src/testing/` by kind: the stubs and fakes to `testing/peripherals/`, `loopbackServer.fixture.ts`, which serves the real router, to `testing/harnesses/`, and the data and `mockData` JSON to `testing/fixtures/`. Move the four tests out of `tests/` to sit beside their source. Then drop `**/*.fixture.*` and `**/__tests__/*` from the release exclusions once nothing matches them, check `dist` holds no test support after a fresh build, and check the sibling packages for the same layout.
 **Standalone:** yes.
 
 ### `graphql-router` README documents `mergeConfigs` as a public export; it isn't one

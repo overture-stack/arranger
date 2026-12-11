@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
-import type { CatalogueIndex, UsherAccessControl } from '@overture-stack/arranger-usher-adapter';
+import type { CatalogueIndex, CatalogueProvenance, UsherAccessControl } from '@overture-stack/arranger-usher-adapter';
 import type { BridgeCore } from '@overture-stack/usher-bridge--express';
+import { Router } from 'express';
 
+import { buildCatalogueRouter } from './arrangerRoutes.js';
 import { eventNameOf } from './eventLines.fixture.js';
 import {
 	ENFORCED_DOWNLOAD_MAX_ROWS,
@@ -54,6 +56,7 @@ const usherOver = (bridge: BridgeCore, verify: UsherAccessControl['verify']): Im
 		filterFor: () => () => {
 			throw new Error('No request reaches a filter in these tests.');
 		},
+		provenanceFor: () => undefined,
 		requesterOf: () => {
 			throw new Error('No request reaches a filter in these tests.');
 		},
@@ -218,6 +221,7 @@ suite("each catalogue's access control under Usher", () => {
 				callbacks.set(catalogueId, callback);
 				return callback;
 			},
+			provenanceFor: () => undefined,
 			requesterOf,
 			verify: async () => undefined,
 		};
@@ -253,6 +257,7 @@ suite("each catalogue's access control under Usher", () => {
 				>,
 			filterFor: () =>
 				(() => ({ content: [], op: 'and' })) as unknown as ReturnType<UsherAccessControl['filterFor']>,
+			provenanceFor: () => undefined,
 			requesterOf: () => ({ kind: 'anonymous' }),
 			verify: async () => undefined,
 		} as unknown as UsherAccessControl;
@@ -282,10 +287,90 @@ suite("each catalogue's access control under Usher", () => {
 		});
 	});
 
+	test("gives each catalogue the adapter's provenance for it, as a function its router reads when a set is saved", async () => {
+		// Given an adapter holding provenance for one catalogue and none for the other
+		const provenance: CatalogueProvenance = {
+			categories: [
+				{
+					filter: { content: { fieldName: 'study_id', value: ['STUDY-1'] }, op: 'in' },
+					name: 'global.controlled',
+				},
+			],
+			fieldName: 'organization',
+			unmatched: 'global.unmarked',
+		};
+		const unreached = (): never => {
+			throw new Error('No request reaches a filter in this test.');
+		};
+		const accessControl: UsherAccessControl = {
+			artifactCreateFilterFor: () => unreached,
+			filterFor: () => unreached,
+			provenanceFor: (catalogueId) => (catalogueId === 'catalogue-k7' ? provenance : undefined),
+			requesterOf: unreached,
+			verify: async () => undefined,
+		};
+
+		// When the image attaches it, and each catalogue's router is built from its configs
+		const catalogs = withUsherFilters(
+			{ 'catalogue-k7': { esIndex: 'k7' }, 'catalogue-k8': { esIndex: 'k8' } },
+			accessControl,
+		);
+		const built = new Map<string, unknown>();
+		await Promise.all(
+			Object.entries(catalogs).map(([catalogueId, catalogueConfigs]) =>
+				buildCatalogueRouter({
+					arrangerRouterFn: async (options) => {
+						built.set(catalogueId, options.provenance);
+						return Router();
+					},
+					catalogueConfigs,
+					catalogueId,
+					enableDebug: false,
+				}),
+			),
+		);
+
+		// Then each router is built with a function giving its catalogue's provenance, which is the adapter's answer
+		assert.equal(typeof built.get('catalogue-k7'), 'function');
+		assert.deepEqual((built.get('catalogue-k7') as () => unknown)(), provenance);
+		assert.equal((built.get('catalogue-k8') as () => unknown)(), undefined);
+	});
+
+	test('asks the adapter for no provenance while the routers are built, and only for a catalogue whose provenance is read', () => {
+		// Given an adapter counting the catalogues it is asked provenance for
+		const asked: string[] = [];
+		const accessControl = {
+			artifactCreateFilterFor: () => () => undefined,
+			filterFor: () => () => undefined,
+			provenanceFor: (catalogueId: string) => {
+				asked.push(catalogueId);
+				return undefined;
+			},
+			requesterOf: () => ({ kind: 'anonymous' }),
+			verify: async () => undefined,
+		} as unknown as UsherAccessControl;
+
+		// When the image attaches it to two catalogues, which builds their routers
+		const catalogs = withUsherFilters(
+			{ 'catalogue-k7': { esIndex: 'k7' }, 'catalogue-k8': { esIndex: 'k8' } },
+			accessControl,
+		);
+
+		// Then the adapter has been asked for no provenance
+		assert.deepEqual(asked, []);
+
+		// When a saved set reads the provenance of one catalogue
+		catalogs['catalogue-k7']?.provenance?.();
+
+		// Then the adapter was asked for that catalogue alone
+		assert.deepEqual(asked, ['catalogue-k7']);
+	});
+
 	test('keeps an explicit row limit of 0, which exports every row', () => {
 		const catalogs = withUsherFilters({ 'catalogue-k7': { downloads: { maxRows: 0 }, esIndex: 'k7' } }, {
 			artifactCreateFilterFor: () => () => undefined,
 			filterFor: () => () => undefined,
+			provenanceFor: () => undefined,
 			requesterOf: () => ({ kind: 'anonymous' }),
 			verify: async () => undefined,
 		} as unknown as UsherAccessControl);
@@ -307,6 +392,12 @@ suite('a catalogue with an auth.json and no access configured', () => {
 				name: 'AccessControlDeniedError',
 			});
 		});
+	});
+
+	test('gives a catalogue with no access configured no provenance for its router', () => {
+		const { 'catalogue-k7': configs } = withNoAccess({ 'catalogue-k7': { esIndex: 'k7' } });
+
+		assert.equal(configs !== undefined && 'provenance' in configs, false);
 	});
 
 	test('bounds its export as an enforced catalogue is bounded', () => {

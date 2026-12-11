@@ -626,7 +626,7 @@ const resourceIdsOf = (registration: RecordKeyRegistration, record: CatalogueRec
  * The global categories `record` carries, and, by each of its resource values, the categories of that resource's own
  * it carries.
  */
-const carriedBy = (
+export const carriedBy = (
 	{ mapping, registration }: Catalogue,
 	record: CatalogueRecord,
 ): Readonly<{ global: readonly string[]; resource: ReadonlyMap<string, readonly string[]> }> => {

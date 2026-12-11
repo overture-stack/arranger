@@ -7,6 +7,7 @@ import { GraphQLJSON } from 'graphql-type-json';
 
 import getDefaultServerSideFilter from '#accessControl/getDefaultServerSideFilter.js';
 import { NESTING_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
+import { withheldSetFieldsFor } from '#sets/setsAccess.js';
 
 import getAggregationsResolver from './resolveAggregations.js';
 
@@ -17,7 +18,7 @@ const buildSchema = (resolver: any) =>
 			scalar JSON
 			type Bucket { key: String, doc_count: Int }
 			type Aggregations { bucket_count: Int, buckets: [Bucket] }
-			type AggregationsMap { bmi: Aggregations }
+			type AggregationsMap { bmi: Aggregations, provenance: Aggregations }
 			type Query { aggregations(filters: JSON): AggregationsMap }
 		`,
 		resolvers: {
@@ -185,4 +186,48 @@ suite('getAggregationsResolver', () => {
 		assert.equal(query.includes('_systemId'), false, query);
 	});
 
+	test('answers no aggregation on provenance under withheldSetFieldsFor, so the engine is asked nothing about it and the field is null', async () => {
+		// Given the sets connection's aggregations, with the fields withheld from a reader who is narrowed and owns sets
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const searchCalls: any[] = [];
+		const esClient = {
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			search: async (params: any) => {
+				searchCalls.push(params);
+				// The engine answers an aggregation only where the request asks for it
+				const asked = JSON.stringify(params.body.aggs).includes('provenance');
+
+				return {
+					body: {
+						aggregations: asked
+							? {
+									provenance: { buckets: [{ key: 'A', doc_count: 2 }] },
+									'provenance:missing': { doc_count: 0 },
+								}
+							: {},
+					},
+				};
+			},
+		};
+		const resolver = getAggregationsResolver({
+			type: buildType(undefined),
+			getServerSideFilter: getDefaultServerSideFilter,
+			withheldFieldNames: withheldSetFieldsFor({ narrowed: true, owned: true }),
+		});
+		const schema = buildSchema(resolver);
+
+		// When the client aggregates provenance
+		const result = await graphql({
+			schema,
+			source: `query { aggregations { provenance { bucket_count buckets { key doc_count } } } }`,
+			contextValue: { esClient },
+		});
+
+		// Then the engine request carries no aggregation on provenance, and the answer for it is null
+		assert.equal(result.errors, undefined);
+		const aggs = JSON.stringify(searchCalls[0].body.aggs);
+		assert.equal(aggs.includes('provenance'), false, aggs);
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		assert.equal((result.data as any).aggregations.provenance, null);
+	});
 });

@@ -94,6 +94,12 @@ At startup, the Usher adapter lists each category's condition per catalogue, sid
 
 [Detail: readers, design, refusals and estimate](docs/arranger-auth/startup-listing.md)
 
+### Refuse only the catalogue whose Usher registration is broken
+
+_Priority: low. After MVP, and only once Usher decides it, since it changes Usher's posture for every Overture app; estimated at 5 points, the size of narrowing saved-set reads to each reader's access._
+
+A broken Usher registration refuses the whole search server: the adapter's `verify` throws on any catalogue's problem, and the server does not listen, so open catalogues configured beside it go unserved. That matches Usher's posture of refusing to start rather than run with insecure defaults, and stays for MVP. The later design: `verify` registers only the catalogues without problems and reports the refused ones, and the server marks each refused catalogue failed through the partial-availability statuses, so `/ready` reports degraded and introspection names it, while the other catalogues serve. A refused catalogue stays closed either way, since its filter refuses every request.
+
 ### Browser portals and token custody for controlled-data deployments
 
 _Priority: not yet set. Team decision needed; no code written._

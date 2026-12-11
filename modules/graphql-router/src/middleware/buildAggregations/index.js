@@ -146,6 +146,7 @@ function wrapWithFilters({
  * @param {object} [args.serverSideQuery] The access-control filter, compiled alone.
  * @param {string} [args.setsIndex] The catalogue's own sets index.
  * @param {object | null} [args.sqon] The caller's filter, as a SQON.
+ * @param {readonly string[]} [args.withheldSourceFields] Stored fields no top hits returns.
  * @returns {object} The aggregations, keyed by name.
  */
 const buildAggregations = ({
@@ -164,6 +165,7 @@ const buildAggregations = ({
 	setsIndex,
 	resolvedSets,
 	sqon,
+	withheldSourceFields = [],
 }) => {
 	const legacyDateFieldNames =
 		applyNestingPrefixToFieldNames(
@@ -225,6 +227,7 @@ const buildAggregations = ({
 			setsIndex,
 			resolvedSets,
 			termFilters,
+			withheldSourceFields,
 		});
 
 		const aggregation = nestedPaths.reverse().reduce(

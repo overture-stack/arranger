@@ -8,6 +8,7 @@ import Parallel from 'paralleljs';
 import { createConnectionResolvers, mappingToFields, saveSet } from '#mapping/index.js';
 import { checkESAlias, getESAliases } from '#searchClient/fetchMapping.js';
 import { createScopedSetsResolvers } from '#sets/scopedSetsResolvers.js';
+import type { GetSetProvenanceFn } from '#sets/setProvenance.js';
 import { type GetRequesterFn, narrowsSetRecords, type SetsScope } from '#sets/setsAccess.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
 import type { ArrangerBaseContext } from '#types.js';
@@ -96,6 +97,7 @@ type CreateResolversArgs<Context extends ArrangerBaseContext> = {
 	getRequester?: GetRequesterFn<Context>;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 	maxConcurrentSearches?: number;
+	provenance?: GetSetProvenanceFn;
 	rootTypes: any[];
 	scalarTypes: any[];
 	setsIndex?: string;
@@ -179,6 +181,7 @@ export const resolvers = <Context extends ArrangerBaseContext>({
 	getRequester,
 	getServerSideFilter,
 	maxConcurrentSearches,
+	provenance,
 	rootTypes,
 	scalarTypes,
 	setsIndex,
@@ -280,6 +283,7 @@ export const resolvers = <Context extends ArrangerBaseContext>({
 				getArtifactCreateFilter,
 				getRequester,
 				getServerSideFilter,
+				provenance,
 				setsIndex,
 				setsScope,
 				types,

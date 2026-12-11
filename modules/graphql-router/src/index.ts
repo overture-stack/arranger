@@ -1,5 +1,6 @@
 export type { ConditionValidation, IndexProbe } from './indexProbe.js';
 export type { GetRequesterFn, RequesterAnswer } from './sets/setsAccess.js';
+export type { GetSetProvenanceFn, SetProvenanceOption } from './sets/setProvenance.js';
 export type { SetsIndexOrigin, SetsIndexResolution, SetsIndexUnavailableReason } from './sets/resolveSetsIndex.js';
 export type { SetsIndexPeer, SetsCatalogueSource, SetsPlanCatalogue } from './sets/setsIndexGroups.js';
 export type { ArrangerBaseContext } from './types.js';

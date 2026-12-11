@@ -38,6 +38,15 @@ const createNumericAggregation = ({ type, esFieldName, fieldName, graphqlField }
 	};
 };
 
+/**
+ * The `_source` a top hits asks the engine for: the names given, or all of the hit's fields when none are. Where fields
+ * are withheld, the source is an include and exclude pair, so no top hit returns a withheld field.
+ */
+const topHitsSourceOf = ({ names, withheldSourceFields }) =>
+	withheldSourceFields.length === 0
+		? names
+		: { excludes: withheldSourceFields, includes: names.length > 0 ? names : ['*'] };
+
 const createTermAggregation = ({
 	disableClientFilters,
 	enableSets,
@@ -52,6 +61,7 @@ const createTermAggregation = ({
 	setsIndex,
 	resolvedSets,
 	termFilters,
+	withheldSourceFields,
 }) => {
 	const maxAggregations = get(graphqlField, ['buckets', '__arguments', 0, 'max', 'value'], MAX_AGGREGATION_SIZE);
 	// A bucket's filter_by_term is a client filter too, so it is left out where those are disabled.
@@ -78,10 +88,13 @@ const createTermAggregation = ({
 			...innerAggs,
 			[`${fieldName}.hits`]: {
 				top_hits: {
-					_source:
-						namedSource.length > 0
-							? namedSource
-							: (restrictedSourceOf(nestingPrefix, rootFieldNames) ?? []),
+					_source: topHitsSourceOf({
+						names:
+							namedSource.length > 0
+								? namedSource
+								: (restrictedSourceOf(nestingPrefix, rootFieldNames) ?? []),
+						withheldSourceFields,
+					}),
 					size: size?.value,
 				},
 			},
@@ -186,6 +199,7 @@ export default ({
 	setsIndex,
 	resolvedSets,
 	termFilters = [],
+	withheldSourceFields = [],
 }) => {
 	const resolvedEsFieldName = esFieldName ?? fieldName;
 	const types = [BUCKETS, STATS, HISTOGRAM, RANGE, BUCKET_COUNT, CARDINALITY, TOPHITS].filter((t) => graphqlField[t]);
@@ -208,6 +222,7 @@ export default ({
 					setsIndex,
 					resolvedSets,
 					termFilters,
+					withheldSourceFields,
 				}),
 			);
 		} else if ([STATS, HISTOGRAM, RANGE].includes(type)) {

@@ -76,7 +76,11 @@ suite('setFilterResolverFor under getRequester', () => {
 		await resolve(filter);
 
 		assert.equal(get.mock.callCount(), 1);
-		assert.deepEqual(get.mock.calls[0]?.arguments[0], { id: SET_X, index: 'sets-index' });
+		assert.deepEqual(get.mock.calls[0]?.arguments[0], {
+			_source_excludes: ['provenance'],
+			id: SET_X,
+			index: 'sets-index',
+		});
 	});
 
 	test('resolves a missing set to no ids, under a negation as well', async () => {

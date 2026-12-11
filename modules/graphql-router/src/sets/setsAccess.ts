@@ -181,18 +181,19 @@ export const mayReadStoredFilterOf = ({
 	attributionOf(node) === 'principal' ? requester.kind === 'principal' && node.userId === requester.id : true;
 
 /**
- * The sets connection's fields a reader may be given other than as stored: a set's `userId`, given to no one; under
- * a filter callback (`narrowed`), its `ids` and `size`, given narrowed to the reader's records; and with
- * `getRequester` (`owned`), its `sqon`: a principal's set gives it to the principal that saved it, and any other set
- * gives it to a reader reaching every record the set lists. A client filtering, sorting or
- * aggregating on one would learn from the stored value what the field withholds, so none is a filter or sort key,
- * and an aggregation on one answers nothing.
+ * The sets connection's fields a reader may be given other than as stored: a set's `userId` and its `provenance`, given
+ * to no one; under a filter callback (`narrowed`), its `ids` and `size`, given narrowed to the reader's records; and
+ * with `getRequester` (`owned`), its `sqon`: a principal's set gives it to the principal that saved it, and any other
+ * set gives it to a reader reaching every record the set lists. A client filtering, sorting or aggregating on one would
+ * learn from the stored value what the field withholds, so none is a filter or sort key, and an aggregation on one
+ * answers nothing.
  *
  * @param details whether the router narrows set records, and whether sets have owners.
  */
 export const withheldSetFieldsFor = ({ narrowed, owned }: { narrowed: boolean; owned: boolean }): string[] => [
 	...(narrowed ? ['ids', 'size'] : []),
 	...(owned ? ['sqon'] : []),
+	'provenance',
 	'userId',
 ];
 

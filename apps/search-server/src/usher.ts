@@ -77,8 +77,10 @@ const enforcedDownloads = (downloads: CataloguesMap[string]['downloads']) => ({
 
 /**
  * Each catalogue's configuration with the adapter's callbacks for it as its server-side filter and its artifact-create
- * filter, the adapter's answer to who made a request, which saved sets are scoped by, and its row limit as a ceiling
- * no request can lift.
+ * filter, the adapter's answer to who made a request, which saved sets are scoped by, the adapter's provenance for it
+ * as a function the router reads when a set is saved, and its row limit as a ceiling no request can lift. The adapter
+ * is asked for no provenance until then, so a registration breaking a rule is refused at verification, not by building
+ * the routers.
  *
  * @param catalogs the catalogues to enforce.
  * @param accessControl the adapter.
@@ -93,6 +95,7 @@ export const withUsherFilters = (catalogs: CataloguesMap, accessControl: UsherAc
 				getArtifactCreateFilter: accessControl.artifactCreateFilterFor(catalogueId),
 				getRequester: accessControl.requesterOf,
 				getServerSideFilter: accessControl.filterFor(catalogueId),
+				provenance: () => accessControl.provenanceFor(catalogueId),
 			},
 		]),
 	);

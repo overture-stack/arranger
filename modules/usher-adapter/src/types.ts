@@ -5,6 +5,23 @@ import type { BridgeCore, BridgeLogger, KeyRegistration } from '@overture-stack/
 /** One catalogue's index: its mapping, and the probe that asks the engine what the mapping cannot answer. */
 export type CatalogueIndex = Readonly<{ mapping: Readonly<Record<string, unknown>>; probe: IndexProbe }>;
 
+/**
+ * One category a saved set's provenance is read under: its test, which a record meets when it carries the category,
+ * and its full scoped name. A resource's own category names that resource in `resourceId`; a global one has none.
+ */
+export type ProvenanceCategory = Readonly<{ filter: SqonNode; name: string; resourceId?: string }>;
+
+/**
+ * What a saved set records about its records' resources, for one record-key catalogue: each category's test, the
+ * field holding a record's resource, and the category recorded for a record matching none of the categories that
+ * apply to it.
+ */
+export type CatalogueProvenance = Readonly<{
+	categories: readonly ProvenanceCategory[];
+	fieldName: string;
+	unmatched: string;
+}>;
+
 /** Receives each log line: one JSON object, holding no line break of its own. */
 export type LineWriter = (line: string) => void;
 
@@ -27,6 +44,16 @@ export type UsherAccessControl = Readonly<{
 	 * @throws {Error} naming the catalogue, when no registration is configured for it.
 	 */
 	filterFor: (catalogueId: string) => UsherFilterCallback;
+
+	/**
+	 * What a saved set records about its records under `catalogueId`, read from the registration, so it does not wait
+	 * for `verify`. Undefined for a catalogue open by configuration.
+	 *
+	 * @throws {Error} naming the catalogue, when no registration is configured for it.
+	 * @throws {UsherContractError} for a category whose condition the condition grammar refuses, or which reads the
+	 *   resource field, naming the rule broken and never a value of the condition.
+	 */
+	provenanceFor: (catalogueId: string) => CatalogueProvenance | undefined;
 
 	/** Who made a request, for the GraphQL router's `getRequester`, read from the principal the Bridge attached. */
 	requesterOf: (context: unknown) => RequesterAnswer;

@@ -25,6 +25,7 @@ import getNestedFields from '#mapping/getNestedFields.js';
 import resolveCatalogueFields from '#mapping/resolveCatalogueFields.js';
 import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import buildSearchClient, { getIndexMappingWithRootFields, type SearchClient } from '#searchClient/index.js';
+import { assertSetProvenanceFn, type GetSetProvenanceFn } from '#sets/setProvenance.js';
 import type { SetsIndexPeer } from '#sets/setsIndexGroups.js';
 import type { SetsIndexResolution } from '#sets/resolveSetsIndex.js';
 import { type GetRequesterFn, narrowsSetRecords } from '#sets/setsAccess.js';
@@ -77,6 +78,12 @@ export const createRequestPreprocessingMiddleware = <Context extends ArrangerBas
  *   defaulted rather than configured; any other value makes construction reject.
  * @param getArtifactCreateFilter the records a requester may create an artifact (a saved set) from. Left out, saving a
  *   set is not checked against any filter; given, a set holding a record outside it is refused whole.
+ * @param provenance a function giving what each saved set records of its records' provenance, read when a set is saved:
+ *   the field each record's resource is read from, and the categories each record may draw on, each with its test and
+ *   its name. Given, a saved set records the resources its records hold and the categories it draws on, and the sets
+ *   index must map `provenance` as a keyword, which startup adds where it can. Left out, a set records none, and saving
+ *   is as before. A value that is not a non-async function makes construction reject; the function is not called until
+ *   a save, and a save whose answer is malformed or whose call throws is refused.
  * @param getRequester who made a request, read from the same context and stated explicitly: a principal with its
  *   id, an anonymous request or a suspended principal. Given, saved sets have owners: each set records how it was
  *   saved, the sets connection lists a principal its own sets and the sets with no owner, and a principal's set's
@@ -97,6 +104,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 	graphqlOptions = {},
 	maxConcurrentSearches,
 	onIndexMapping,
+	provenance,
 	setsIndexPeers,
 	setsIndexResolution,
 }: {
@@ -125,6 +133,8 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 	 * rejection fails this router's construction.
 	 */
 	onIndexMapping?: (mappingFromIndex: Record<string, unknown>, indexProbe: IndexProbe) => Promise<void> | void;
+	/** Gives what each saved set records of its provenance, read on each save; see the function's TSDoc. */
+	provenance?: GetSetProvenanceFn;
 	setsIndexPeers?: readonly SetsIndexPeer[];
 	setsIndexResolution?: SetsIndexResolution;
 }): Promise<Router> => {
@@ -161,6 +171,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			optional: true,
 			receiver: 'arrangerRouter',
 		});
+		assertSetProvenanceFn({ provenance, receiver: 'arrangerRouter' });
 
 		const accessControlRecord = createAccessControlRecord(getServerSideFilter);
 
@@ -276,6 +287,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 			label,
 			mappingFromIndex,
 			maxConcurrentSearches,
+			provenance,
 			rethrowOnError: true,
 			setsIndexPeers,
 			setsIndexResolution: setsWiring.resolution,

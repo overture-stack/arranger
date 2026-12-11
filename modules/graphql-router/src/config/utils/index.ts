@@ -7,18 +7,24 @@ import { type SearchClient } from '#searchClient/types.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-/** The marks a saved set records, which an existing sets index must map as keywords to record them. */
+/** The marks every saved set records, which an existing sets index must map as keywords to record them. */
 const MARKED_FIELDS = ['attribution', 'catalogue'] as const;
-type MarkedField = (typeof MARKED_FIELDS)[number];
+
+/** The mark a router with a `provenance` option also records, which its sets index must map as a keyword. */
+const PROVENANCE_FIELD = 'provenance';
+
+type MarkedField = (typeof MARKED_FIELDS)[number] | typeof PROVENANCE_FIELD;
 
 const MARK_DESCRIPTIONS: Record<MarkedField, string> = {
 	attribution: 'how each set was saved',
 	catalogue: 'which catalogue each set was saved from',
+	provenance: 'which resources and categories each set holds',
 };
 
 const MARK_MIGRATION_ANCHORS: Record<MarkedField, string> = {
 	attribution: 'sets-index-attribution',
 	catalogue: 'sets-index-per-catalogue',
+	provenance: 'sets-index-provenance',
 };
 
 /** Whether an index's mapping stores each saved set's filter as data, as the sets index this version creates does. */
@@ -34,18 +40,20 @@ const storesFilterAsData = (indexMapping: unknown): boolean => {
 /**
  * Checks an existing sets index, which keeps the mapping it was created with, against the one this version creates.
  * Where it does not store each saved set's filter as data, it is named in a warning pointing at the migration
- * section. Where it lacks `attribution` or `catalogue`, the field is added as a keyword, which needs no reindex; where
- * that cannot be done, or the field is mapped as anything but a keyword, it is named in a warning. Each save reads
+ * section. Where it lacks one of the marks given, the field is added as a keyword, which needs no reindex; where that
+ * cannot be done, or the field is mapped as anything but a keyword, it is named in a warning. Each save reads
  * the mapping again, so no mark is written there until it is fixed. A mapping the engine will not show is reported
  * as unchecked. None of these stops startup.
  */
 const checkExistingSetsIndex = async ({
 	esClient,
 	label,
+	marks,
 	setsIndexName,
 }: {
 	esClient: SearchClient;
 	label?: string;
+	marks: readonly MarkedField[];
 	setsIndexName: string;
 }): Promise<void> => {
 	const catalogue = label ? { catalogue: label } : {};
@@ -78,7 +86,7 @@ const checkExistingSetsIndex = async ({
 		});
 	}
 
-	for (const field of MARKED_FIELDS) {
+	for (const field of marks) {
 		await ensureKeywordField({ esClient, field, indexMappings, logFields: catalogue, setsIndexName });
 	}
 };
@@ -136,6 +144,7 @@ export const initializeSets = async ({
 	enableDebug,
 	esClient,
 	label,
+	recordsProvenance = false,
 	setsIndex: setsIndexName,
 }: {
 	enableSets?: boolean;
@@ -143,6 +152,8 @@ export const initializeSets = async ({
 	esClient: SearchClient;
 	/** Identifies this catalogue in log output, so concurrent multicatalogue loads are distinguishable. */
 	label?: string;
+	/** Whether the router records each set's provenance, which its existing sets index must then map as a keyword. */
+	recordsProvenance?: boolean;
 	setsIndex: string;
 }): Promise<void> => {
 	if (!enableSets) {
@@ -180,7 +191,12 @@ export const initializeSets = async ({
 	} else {
 		console.log('  - Index already exists. no work needed');
 		enableDebug && console.debug(`    DEBUG: "${setsIndexName}" found`);
-		await checkExistingSetsIndex({ esClient, label, setsIndexName });
+		await checkExistingSetsIndex({
+			esClient,
+			label,
+			marks: recordsProvenance ? [...MARKED_FIELDS, PROVENANCE_FIELD] : MARKED_FIELDS,
+			setsIndexName,
+		});
 		console.log('\n  Success!');
 	}
 };

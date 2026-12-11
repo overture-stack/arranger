@@ -65,3 +65,12 @@ export const recordsAttribution = ({ esClient, setsIndex }: { esClient: SearchCl
  */
 export const recordsCatalogue = ({ esClient, setsIndex }: { esClient: SearchClient; setsIndex: string }) =>
 	recordsKeywordField({ esClient, field: 'catalogue', setsIndex });
+
+/**
+ * Whether the sets index maps `provenance` as a keyword now, so the records a set holds are recorded and read back;
+ * see `recordsKeywordField`.
+ *
+ * @param details the search client, and the sets index's name.
+ */
+export const recordsProvenance = ({ esClient, setsIndex }: { esClient: SearchClient; setsIndex: string }) =>
+	recordsKeywordField({ esClient, field: 'provenance', setsIndex });

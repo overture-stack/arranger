@@ -51,7 +51,7 @@ export const buildCatalogueRouter = async ({
 	/** This catalogue's sets index as the planning of sets indexes resolved it. */
 	setsIndexResolution?: SetsIndexResolution;
 }): Promise<ExpressRouter> => {
-	const { getArtifactCreateFilter, getRequester, getServerSideFilter, ...configs } = catalogueConfigs;
+	const { getArtifactCreateFilter, getRequester, getServerSideFilter, provenance, ...configs } = catalogueConfigs;
 	return arrangerRouterFn({
 		catalogueId,
 		configs: { enableDebug, ...configs },
@@ -60,6 +60,7 @@ export const buildCatalogueRouter = async ({
 		getRequester,
 		getServerSideFilter,
 		maxConcurrentSearches: maxConcurrentSearchesOf(catalogueId, catalogueConfigs),
+		provenance,
 		setsIndexPeers,
 		setsIndexResolution,
 		...(onIndexMapping && {

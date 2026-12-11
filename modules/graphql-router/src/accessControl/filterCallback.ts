@@ -11,7 +11,9 @@ import {
 
 const describeType = (value: unknown): string => (value === null ? 'null' : typeof value);
 
-const isAsyncFunction = (value: unknown): boolean => Object.prototype.toString.call(value) === '[object AsyncFunction]';
+/** Whether `value` is declared async, so that every answer it gives is a promise. */
+export const isAsyncFunction = (value: unknown): boolean =>
+	Object.prototype.toString.call(value) === '[object AsyncFunction]';
 
 const isThenable = (value: unknown): boolean =>
 	(typeof value === 'object' || typeof value === 'function') &&

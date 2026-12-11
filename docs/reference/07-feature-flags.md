@@ -141,8 +141,8 @@ With saved sets enabled, it also needs these on the sets index, since a saved se
 
 | Privilege | Request | Why |
 | --- | --- | --- |
-| Reading the mapping (`indices:admin/mappings/get`) | `GET <sets index>/_mapping` | To check, at each save, that the index maps `attribution` as a keyword; a save it cannot check is refused |
-| Updating the mapping (`indices:admin/mapping/put`) | `PUT <sets index>/_mapping` on Elasticsearch, `POST <sets index>/_mapping` on OpenSearch | To add `attribution` at startup to a sets index lacking it. Without it, add the field by hand, as the [migration guide](./08-Migration/v3.1.md#sets-index-attribution) describes |
+| Reading the mapping (`indices:admin/mappings/get`) | `GET <sets index>/_mapping` | To check, at each save, that the index maps `attribution`, and `provenance` where the router records it, as keywords; a save it cannot check is refused |
+| Updating the mapping (`indices:admin/mapping/put`) | `PUT <sets index>/_mapping` on Elasticsearch, `POST <sets index>/_mapping` on OpenSearch | To add `attribution`, and `provenance` where the router records it, at startup to a sets index lacking them. Without it, add them by hand, as the [`attribution` section](./08-Migration/v3.1.md#sets-index-attribution) and the [`provenance` section](./08-Migration/v3.1.md#sets-index-provenance) of the migration guide describe |
 
 The sets index's other privileges, to save sets, read them and look them up, are unchanged by access control.
 

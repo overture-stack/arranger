@@ -378,4 +378,64 @@ suite('initializeSets', () => {
 		assert.match(lines[0] ?? '', /sets\.index_mapping_unchecked/u);
 		assert.match(lines[0] ?? '', /arranger-sets/u);
 	});
+	/** An existing sets index storing filters as data, mapping its marks as `mappingAnswer` gives them, recording each mapping added. */
+	const existingIndexRecording = (putMapping: (request: unknown) => Promise<unknown>) => {
+		const added: unknown[] = [];
+		const esClient = {
+			indices: {
+				exists: async () => ({ statusCode: 200 }),
+				getMapping: async () => mappingAnswer('arranger-sets', FILTER_AS_DATA),
+				putMapping: async (request: unknown) => {
+					added.push(request);
+					return putMapping(request);
+				},
+			},
+		} as any;
+
+		return { added, esClient };
+	};
+
+	test('adds provenance as a keyword to an existing sets index lacking it when the router records provenance, warning nothing', async () => {
+		// Given an existing sets index lacking provenance, whose other marks are mapped
+		const { added, esClient } = existingIndexRecording(async () => ({ acknowledged: true }));
+
+		// When the router initializes its sets with provenance recorded
+		const lines = await withWarningsCaptured(() =>
+			initializeSets({ enableSets: true, esClient, recordsProvenance: true, setsIndex: 'arranger-sets' }),
+		);
+
+		// Then provenance is added as a keyword, with no reindex, and nothing is warned
+		assert.deepEqual(added, [
+			{ body: { properties: { provenance: { type: 'keyword' } } }, index: 'arranger-sets' },
+		]);
+		assert.deepEqual(lines, []);
+	});
+
+	test('adds nothing for provenance to an existing sets index lacking it when the router does not record provenance', async () => {
+		// Given an existing sets index lacking provenance
+		const { added, esClient } = existingIndexRecording(async () => ({ acknowledged: true }));
+
+		// When the router initializes its sets with no provenance recorded
+		await withWarningsCaptured(() => initializeSets({ enableSets: true, esClient, setsIndex: 'arranger-sets' }));
+
+		// Then nothing is added
+		assert.deepEqual(added, []);
+	});
+
+	test('warns of an existing sets index whose provenance cannot be added, naming the migration section, and starts', async () => {
+		// Given an existing sets index lacking provenance, which the engine refuses to change
+		const { esClient } = existingIndexRecording(async () => {
+			throw new Error('security_exception: action [indices:admin/mapping/put] is unauthorized');
+		});
+
+		// When the router initializes its sets with provenance recorded
+		const lines = await withWarningsCaptured(() =>
+			initializeSets({ enableSets: true, esClient, recordsProvenance: true, setsIndex: 'arranger-sets' }),
+		);
+
+		// Then it starts, warning once and naming the migration section
+		assert.equal(lines.length, 1, JSON.stringify(lines));
+		assert.match(lines[0] ?? '', /sets\.index_mapping_outdated/u);
+		assert.match(lines[0] ?? '', /#sets-index-provenance/u);
+	});
 });

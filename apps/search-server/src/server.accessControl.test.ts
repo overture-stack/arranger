@@ -465,6 +465,61 @@ suite('search-server image: startup with access enforcement on', { concurrency: 
 		assert.deepEqual(bridge.state, { registered: [], resolved: 0, started: 0, stopped: 0 });
 	});
 
+	const REFUSED_REGISTRATIONS: readonly [folder: string, description: string, registration: KeyRegistration][] = [
+		[
+			'category-reads-resource-field',
+			'whose category condition reads its resource field',
+			{
+				...RECORD_REGISTRATION,
+				categories: {
+					global: {
+						'global.controlled': { content: { fieldName: 'study_id', value: ['HEART_STUDY'] }, op: 'in' },
+					},
+				},
+			},
+		],
+		[
+			'no-categories',
+			'with no categories',
+			{
+				kind: 'record',
+				resourceFieldName: 'study_id',
+				resources: ['HEART_STUDY', 'LUNG_COHORT'],
+			} as unknown as KeyRegistration,
+		],
+	];
+
+	for (const [folder, description, registration] of REFUSED_REGISTRATIONS) {
+		test(`refuses startup for a catalogue ${description}, naming it at verification, logs access_enforcement.startup_refused naming it, and registers nothing with the bridge`, async (context) => {
+			// Given a catalogue whose registration breaks a rule, and an open catalogue beside it
+			const errors = context.mock.method(console, 'error', () => undefined);
+			const configs = await writeCatalogues(path.join(workspace, folder), {
+				[NAMED_CATALOGUE]: { 'base.json': baseFor(NAMED_CATALOGUE), 'auth.json': { auth: registration } },
+				[OPEN_CATALOGUE]: { 'base.json': baseFor(OPEN_CATALOGUE), 'auth.json': { auth: { kind: 'open' } } },
+			});
+			const bridge = recordingBridge();
+
+			// When the image starts, with an engine that loads both catalogues, Then it refuses at verification,
+			// naming the catalogue, and the Bridge was neither registered with nor started
+			await assert.rejects(
+				() => startImage(configs, bridge.core, { engine: ENGINE_UP }),
+				(error: unknown) =>
+					describeRefusal(error).includes('The Usher adapter cannot enforce access as configured') &&
+					describeRefusal(error).includes(NAMED_CATALOGUE),
+			);
+			assert.deepEqual(bridge.state, { registered: [], resolved: 0, started: 0, stopped: 0 });
+
+			// And the refusal is logged under startup_refused naming the catalogue
+			assert.ok(
+				errors.mock.calls.some(
+					({ arguments: args }) =>
+						eventNameOf(args) === 'access_enforcement.startup_refused' &&
+						String(parsedEventLine(args)['message']).includes(NAMED_CATALOGUE),
+				),
+			);
+		});
+	}
+
 	test('stops the bridge once when the server closes', async () => {
 		// Given an image started over a registered catalogue that loaded
 		const configs = await writeCatalogues(path.join(workspace, 'closing'), {

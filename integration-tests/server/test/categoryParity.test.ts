@@ -4,15 +4,7 @@ import path from 'path';
 
 import { SqonBuilder, type SqonNode } from '@overture-stack/sqon';
 import { createUsherMiddleware } from '@overture-stack/usher-bridge--express';
-import {
-	canonicalRecordNarrowing,
-	type Enforcement,
-	type HeldResource,
-	isCategoryName,
-	type RecordKeyRegistration,
-	type RecordNarrowingDescription,
-	validateRegistration,
-} from '@overture-stack/usher-types';
+import { canonicalRecordNarrowing, type Enforcement } from '@overture-stack/usher-types';
 import dotenv from 'dotenv';
 import express from 'express';
 
@@ -26,7 +18,6 @@ import {
 	type Grants,
 	isVisible,
 	resourcesOf,
-	UNMARKED_CATEGORY,
 	visibleRecords,
 } from '../harness/categoryChecker.js';
 import {
@@ -39,6 +30,7 @@ import {
 	STUDY_A,
 	STUDY_B,
 } from '../harness/categoryFixture.js';
+import { descriptionFor, USHER_REGISTRATION } from '../harness/categoryNarrowing.js';
 import {
 	asUisSend,
 	bulkSeedIndex,
@@ -106,58 +98,6 @@ const { facetsOf, graphql, hitsOf, readSet, recordsFor, saveSet } = readersFor({
 	facets: [RESOURCE_FIELD, TIER_FIELD, NESTED_FACET],
 	idField: CATEGORY_ID_FIELD,
 });
-
-/** The fixture's registration as Usher reads it, typed by the validation it passed. */
-const usherRegistrationOf = (registration: unknown): RecordKeyRegistration => {
-	const validation = validateRegistration(registration);
-
-	switch (validation.success) {
-		case true: {
-			if (validation.registration.kind === 'record') {
-				return validation.registration;
-			}
-
-			throw new Error(`Usher reads the category fixture's registration as a ${validation.registration.kind} key`);
-		}
-		case false: {
-			throw new Error(
-				`Usher refuses the category fixture's registration: ${JSON.stringify(validation.problems)}`,
-			);
-		}
-	}
-};
-
-const USHER_REGISTRATION = usherRegistrationOf(CATEGORY_REGISTRATION);
-
-/**
- * The narrowing description for a principal holding `grants`, or `undefined` when it holds no resource, which the
- * Bridge answers with a deny rather than a narrowing. The known resources are the ones the audience serves together
- * with the registration's list; the held resources are the granted ones, every one of them served. Each holds its grants other than
- * `global.unmarked` as its categories, its unmarked records when it holds `global.unmarked`, and the registration's
- * own categories for it. The global categories are every one the registration defines, held or not.
- */
-const descriptionFor = (grants: Grants): RecordNarrowingDescription | undefined => {
-	const knownResources = [...new Set([...CATEGORY_SERVED_RESOURCES, ...(USHER_REGISTRATION.resources ?? [])])];
-	const [firstHeld, ...otherHeld] = Object.entries(grants)
-		.filter(([resource]) => knownResources.includes(resource))
-		.map(
-			([resource, held]): HeldResource => ({
-				heldCategories: held.filter(isCategoryName).filter((name) => name !== UNMARKED_CATEGORY),
-				resource,
-				resourceCategories: USHER_REGISTRATION.categories.resource?.[resource] ?? {},
-				unmarkedHeld: held.includes(UNMARKED_CATEGORY),
-			}),
-		);
-
-	return firstHeld
-		? {
-				globalCategories: USHER_REGISTRATION.categories.global,
-				heldResources: [firstHeld, ...otherHeld],
-				knownResources: [...knownResources],
-				resourceFieldName: USHER_REGISTRATION.resourceFieldName,
-			}
-		: undefined;
-};
 
 /**
  * The access filter a principal holding `grants` is served under: its narrowing rendered by usher-types, or, holding

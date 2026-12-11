@@ -79,6 +79,7 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 	type,
 	getServerSideFilter,
 	withheldFieldNames = [],
+	withheldSourceFields = [],
 }: {
 	/** Who made a request, given with saved sets that have owners: see `GetRequesterFn`. */
 	getRequester?: GetRequesterFn<Context>;
@@ -86,6 +87,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 	/** Fields never aggregated, whatever the client selects, so each resolves to null. */
 	withheldFieldNames?: readonly string[];
+	/** Stored fields no top hit of an aggregation returns, whatever the client names. */
+	withheldSourceFields?: readonly string[];
 }) => {
 	const resolver: AggregationsResolver<Context> = async (
 		root,
@@ -197,6 +200,7 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			// string transform.
 			rawPathsByGraphqlFlatName: type.graphqlNameRegistry?.rawPathsByGraphqlFlatName,
 			aggregationsFilterThemselves: aggregations_filter_themselves,
+			withheldSourceFields,
 		});
 
 		const body = {

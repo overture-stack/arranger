@@ -1031,6 +1031,42 @@ A saved set's stored filter (`sqon`) is given by its owner state and the reader'
 
 The public documentation states the rule without linking Usher's design files, since those are not published with Arranger.
 
+## What a saved set records
+
+A saved set records the resources its records held when it was saved, and each category its records fell in under those resources. The rule is Usher's: the Usher design's `decisions.md` entry "A saved set records the resources it drew on, used on the server alone" (decided 2026-12-09, with categories added 2026-12-11), and its glossary entry "Provenance (of an artifact)". The record is used on the server alone: no reader is served it, the creator included, and no client filters, sorts or aggregates on it. No read consults it, since every read narrows a set's records to the reader's own access. It is kept for audit and incident response, and so that a set feeding something that cannot be narrowed per reader carries the provenance the ceiling asks for.
+
+Each entry takes one of three forms:
+
+| Entry | Written as | Example |
+| --- | --- | --- |
+| A resource | The identifier the resource field holds | `HEART_STUDY` |
+| A category | The resource, a colon, and the category's full scoped name | `HEART_STUDY:resource.consented` |
+| A record matching none of the categories that apply to its resource | The resource, a colon, and `global.unmarked` | `A:global.unmarked` |
+
+Category names and resource identifiers hold no colon, so the first colon splits an entry.
+
+The trace below records four records. The categories are `global.controlled`, which applies to every resource, and `resource.consented`, which applies to `HEART_STUDY` alone.
+
+| Record | Resource | Categories it matches | Entries recorded |
+| --- | --- | --- | --- |
+| 1 | `A` | `global.controlled` | `A`, `A:global.controlled` |
+| 2 | `A` | none | `A`, `A:global.unmarked` |
+| 3 | `HEART_STUDY` | `resource.consented` | `HEART_STUDY`, `HEART_STUDY:resource.consented` |
+| 4 | `HEART_STUDY` | none | `HEART_STUDY`, `HEART_STUDY:global.unmarked` |
+
+The set's `provenance` holds the distinct entries, sorted by code unit: `A`, `A:global.controlled`, `A:global.unmarked`, `HEART_STUDY`, `HEART_STUDY:global.unmarked` and `HEART_STUDY:resource.consented`. Records 2 and 4 take `global.unmarked` because each matches none of the categories that apply to its resource: `global.controlled` for `A`, and `global.controlled` and `resource.consented` for `HEART_STUDY`.
+
+The rules behind the trace:
+
+- A record missing a field that a category's condition reads counts as in that category, as narrowing treats it.
+- A record holding several resource values records under each of them.
+- Recording does not depend on who asks, so an anonymous save records too.
+- A save refuses rather than records partly: a record with no resource value, or a count the search engine does not answer exactly, refuses the save and stores nothing.
+- A set saved without the option has no `provenance`, which means nothing was recorded. A set with no records stores an empty list.
+- A set saved before the record existed has none, and no migration recovers it.
+
+`provenanceFor` in the Usher adapter returns each record-key registration's categories, the field each record's resource is read from, and the unmatched name. A catalogue open by configuration returns none, so its saved sets record none. The search server hands the router a function calling `provenanceFor` at each save, never while the routers are built, so a registration breaking a rule is refused at verification and does not stop the routers from being built.
+
 ## Resolved since this file was written
 
 **Absent resource handling. Reopened and re-decided: a filter matching nothing, not a

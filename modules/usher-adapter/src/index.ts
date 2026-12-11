@@ -4,7 +4,9 @@ export { createUsherAccessControl } from './createUsherAccessControl.js';
 export { requesterOf } from './requesterOf.js';
 export type {
 	CatalogueIndex,
+	CatalogueProvenance,
 	LineWriter,
+	ProvenanceCategory,
 	UsherAccessControl,
 	UsherAccessControlOptions,
 	UsherFilterCallback,

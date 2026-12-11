@@ -378,4 +378,58 @@ suite('createFieldAggregation top_hits with a prefix and root fields', () => {
 		// Then the top hits request the engine path of each entry
 		assert.ok(output.includes('"_source":["systemId","data.bmi"]'), output);
 	});
+
+	test('excludes a withheld field from the source of its top hits, whether the client names a source or not', () => {
+		// Given a top hits aggregation naming a withheld field, and one naming none
+		const topHits = (sourceArgs) => ({
+			buckets: {
+				key: {},
+				doc_count: {},
+				top_hits: { __arguments: sourceArgs },
+			},
+		});
+		const named = {
+			fieldName: 'path',
+			graphqlField: topHits([
+				{ _source: { kind: 'ListValue', value: ['provenance'] } },
+				{ size: { kind: 'IntValue', value: 1 } },
+			]),
+			size: 1,
+			withheldSourceFields: ['provenance'],
+		};
+		const unnamed = {
+			fieldName: 'path',
+			graphqlField: topHits([{}, { size: { kind: 'IntValue', value: 1 } }]),
+			size: 1,
+			withheldSourceFields: ['provenance'],
+		};
+
+		// When each aggregation is built, Then neither top hits asks the engine for the withheld field
+		const namedTopHits = createFieldAggregation(named)['path'].aggs['path.hits'].top_hits;
+		const unnamedTopHits = createFieldAggregation(unnamed)['path'].aggs['path.hits'].top_hits;
+
+		assert.deepEqual(namedTopHits._source, { excludes: ['provenance'], includes: ['provenance'] });
+		assert.deepEqual(unnamedTopHits._source, { excludes: ['provenance'], includes: ['*'] });
+	});
+
+	test('leaves a top hits source as a list where no field is withheld', () => {
+		const input = {
+			fieldName: 'path',
+			graphqlField: {
+				buckets: {
+					key: {},
+					doc_count: {},
+					top_hits: {
+						__arguments: [
+							{ _source: { kind: 'ListValue', value: ['path'] } },
+							{ size: { kind: 'IntValue', value: 1 } },
+						],
+					},
+				},
+			},
+			size: 1,
+		};
+
+		assert.deepEqual(createFieldAggregation(input)['path'].aggs['path.hits'].top_hits._source, ['path']);
+	});
 });

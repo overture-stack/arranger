@@ -55,7 +55,7 @@ export type SearchClientBulkParams = { body: Record<string, any>[] };
 export type SearchClientCreateParams = { id: string; index: string; body: Record<string, any> };
 export type SearchClientDeleteParams = { index: string; id: string };
 /** One document by its id, read from its index: `found` is false, and `_source` absent, for an id the index does not hold. */
-export type SearchClientGetParams = { index: string; id: string };
+export type SearchClientGetParams = { _source_excludes?: string[]; index: string; id: string };
 export type SearchClientGetResponse = {
 	body: { _id?: string; _source?: Record<string, any>; found?: boolean };
 };

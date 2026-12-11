@@ -2,6 +2,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
 import { applyMiddleware } from 'graphql-middleware';
 
+import type { GetSetProvenanceFn } from '#sets/setProvenance.js';
 import type { GetRequesterFn, SetsScope } from '#sets/setsAccess.js';
 import type { ArrangerBaseContext, GraphQLEndpointMiddleware } from '#types.js';
 
@@ -23,6 +24,7 @@ export const setsMapping = {
 	path: { type: 'keyword' },
 	size: { type: 'long' },
 	createdAt: { type: 'date' },
+	provenance: { type: 'keyword' },
 };
 
 /**
@@ -65,6 +67,7 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 	getRequester,
 	getServerSideFilter,
 	maxConcurrentSearches,
+	provenance,
 	rootTypes = [],
 	scalarTypes = [],
 	setsIndex,
@@ -79,6 +82,8 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 	/** The most searches one request runs at once against one catalogue's saved sets; a positive integer. */
 	maxConcurrentSearches?: number;
+	/** Gives what each saved set records of its provenance, read on each save; absent, none is recorded. */
+	provenance?: GetSetProvenanceFn;
 	rootTypes?: any[];
 	scalarTypes?: any[];
 	setsIndex?: string;
@@ -95,6 +100,7 @@ export const createCatalogueResolvers = <Context extends ArrangerBaseContext>({
 		getRequester,
 		getServerSideFilter,
 		maxConcurrentSearches,
+		provenance,
 		rootTypes,
 		scalarTypes,
 		setsIndex,

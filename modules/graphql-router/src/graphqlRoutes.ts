@@ -52,6 +52,7 @@ import type { LocalCatalogueSchemaData } from '#network/types.js';
 import { createCatalogueResolvers, createSchemaForResolvers } from '#schema/index.js';
 import type { SchemaTypesTuple } from '#schema/types.js';
 import { SCHEMA_BUILD_ERROR_NAME, type SearchClient } from '#searchClient/index.js';
+import type { GetSetProvenanceFn } from '#sets/setProvenance.js';
 import type { GetRequesterFn, SetsScope } from '#sets/setsAccess.js';
 import { isSetsDisabledError, SETS_UNAVAILABLE_MESSAGE } from '#sets/SetsDisabledError.js';
 import type { SetsIndexPeer } from '#sets/setsIndexGroups.js';
@@ -225,6 +226,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 	getServerSideFilter,
 	graphqlOptions = {},
 	maxConcurrentSearches,
+	provenance,
 	setsIndex,
 	setsScope,
 	types,
@@ -237,6 +239,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 	graphqlOptions?: GraphQLEndpointOptions<Context>;
 	maxConcurrentSearches?: number;
+	provenance?: GetSetProvenanceFn;
 	setsIndex?: string;
 	setsScope?: SetsScope;
 	types: SchemaTypesTuple;
@@ -249,6 +252,7 @@ const createSchema = <Context extends ArrangerBaseContext>({
 		getRequester,
 		getServerSideFilter,
 		maxConcurrentSearches,
+		provenance,
 		setsIndex,
 		setsScope,
 		types,
@@ -626,6 +630,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 	label,
 	mappingFromIndex,
 	maxConcurrentSearches,
+	provenance,
 	setsIndex,
 	setsScope,
 }: {
@@ -645,6 +650,8 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 	mappingFromIndex: Record<string, unknown>;
 	/** The most searches one request runs at once against this catalogue's saved sets; a positive integer, default 5. */
 	maxConcurrentSearches?: number;
+	/** Gives what each saved set records of its provenance, read on each save; absent, none is recorded. */
+	provenance?: GetSetProvenanceFn;
 	setsIndex?: string;
 	setsScope?: SetsScope;
 }) => {
@@ -674,6 +681,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 			getServerSideFilter,
 			graphqlOptions,
 			maxConcurrentSearches,
+			provenance,
 			setsIndex,
 			setsScope,
 			types: typesWithMappings,
@@ -783,6 +791,8 @@ export type ArrangerRoutesArgs<Context extends ArrangerBaseContext> = {
 	mappingFromIndex: Record<string, unknown>;
 	/** The most searches one request runs at once against this catalogue's saved sets; a positive integer, default 5. */
 	maxConcurrentSearches?: number;
+	/** Gives what each saved set records of its provenance, read on each save; absent, none is recorded. */
+	provenance?: GetSetProvenanceFn;
 	/** The catalogues that may hold saved sets in this one's sets index, given with `setsIndexResolution`. */
 	setsIndexPeers?: readonly SetsIndexPeer[];
 	/** The catalogue's resolved sets index, given by a host that resolved it. Resolved here when absent. */
@@ -816,6 +826,7 @@ const arrangerRoutes = async <Context extends ArrangerBaseContext = ArrangerBase
 	label = configs[configRootProperties.DOCUMENT_TYPE] || FALLBACK_LABEL,
 	mappingFromIndex,
 	maxConcurrentSearches,
+	provenance,
 	rethrowOnError = false,
 	setsIndexPeers,
 	setsIndexResolution: givenSetsIndexResolution,
@@ -853,6 +864,7 @@ const arrangerRoutes = async <Context extends ArrangerBaseContext = ArrangerBase
 			label,
 			mappingFromIndex,
 			maxConcurrentSearches,
+			provenance,
 			setsIndex,
 			setsScope,
 		});
@@ -890,6 +902,7 @@ const arrangerRoutes = async <Context extends ArrangerBaseContext = ArrangerBase
 					enableDebug,
 					esClient,
 					label,
+					recordsProvenance: provenance !== undefined,
 					setsIndex: setsIndexResolution.index,
 				});
 			} catch (setsError) {

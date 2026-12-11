@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { suite, test } from 'node:test';
+import { mock, suite, test } from 'node:test';
 
 import { type FieldNode, type OperationDefinitionNode, parse } from 'graphql';
 
@@ -509,5 +509,157 @@ suite('createScopedSetsResolvers checks of a set saved on a shared field', () =>
 
 		assert.deepEqual(ids, ['p1', 'p2']);
 		assert.equal(size, ids.length);
+	});
+});
+
+suite('createScopedSetsResolvers provenance of a listed set', () => {
+	test("gives no reader a set's provenance, however its records are narrowed", async () => {
+		// Given a set stored with its provenance, and a reader whose filter reaches part of its records
+		const { esClient } = createStubEngine();
+		const resolvers = resolversWith();
+		const stored = savedSet({ id: 's1', provenance: ['A', 'A:global.controlled'] });
+
+		// When the reader is given the set's provenance
+		const provenance = await resolvers.setsNode.provenance(
+			stored,
+			{},
+			contextOf({ esClient, filter: resourceOf(['A']) }),
+		);
+
+		// Then no value is given, as the stored set's userId is given to no reader
+		assert.equal(provenance, null);
+	});
+});
+
+suite('createScopedSetsResolvers reads of a stored set without its provenance', () => {
+	test('sends a query excluding provenance from _source, answers it null, and logs no multi-value warning for a set storing several entries', async () => {
+		// Given a stored set holding several provenance entries, and a client selecting its provenance
+		const stored = {
+			attribution: 'unattributed',
+			ids: ['p1', 'p2', 'p3'],
+			path: '_id',
+			provenance: ['A', 'A:global.controlled', 'B', 'B:global.unmarked'],
+			size: 3,
+			sqon: { op: 'in' },
+			type: 'record',
+		};
+		const requests: { _source?: string[] }[] = [];
+		// An engine answering each hit with the fields its request names, as the engine does
+		const esClient = {
+			search: async (request: { _source?: string[] }) => {
+				requests.push(request);
+				const named = request._source ?? Object.keys(stored);
+				const source = Object.fromEntries(Object.entries(stored).filter(([key]) => named.includes(key)));
+
+				return {
+					body: {
+						_shards: { failed: 0, successful: 1, total: 1 },
+						hits: { hits: [{ _id: 's1', _source: source }], total: { relation: 'eq', value: 1 } },
+						timed_out: false,
+					},
+				};
+			},
+		};
+		const resolvers = resolversWith();
+		const context = contextOf({ esClient, filter: includeEverything(undefined) });
+		const warnings: string[] = [];
+		const warned = mock.method(console, 'warn', (...args: unknown[]) => {
+			warnings.push(args.map(String).join(' '));
+		});
+
+		try {
+			// When the page is answered, with the client's selection of provenance
+			const page = await resolvers.sets.hits(
+				{},
+				{},
+				context,
+				infoOf('{ hits { edges { node { provenance } } } }'),
+			);
+			await page.edges();
+		} finally {
+			warned.mock.restore();
+		}
+
+		// Then the request leaves provenance out of _source, the answer is null, and no multi-value warning is logged
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0]?._source?.includes('provenance'), false);
+		assert.equal(await resolvers.setsNode.provenance({}, {}, context), null);
+		assert.deepEqual(
+			warnings.filter((line) => line.includes('held multiple values')),
+			[],
+		);
+	});
+
+	test('fetches a stored set by a get excluding its provenance, when its ids are needed without the client selecting them', async () => {
+		// Given a set saved on a shared field, whose ids are fetched by its id
+		const { esClient: engine } = createStubEngine();
+		const gets: { _source_excludes?: string[]; id: string }[] = [];
+		const esClient = {
+			...engine,
+			get: async (request: { _source_excludes?: string[]; id: string }) => {
+				gets.push(request);
+
+				return engine.get(request);
+			},
+		};
+		const resolvers = resolversWith();
+
+		// When the set's size is read, Then its stored document is fetched without its provenance
+		await resolvers.setsNode.size(
+			savedSet({ id: 'shared', path: 'resource', size: 2 }),
+			{},
+			contextOf({ esClient, filter: resourceOf(['A']) }),
+		);
+
+		assert.equal(gets.length, 1);
+		assert.deepEqual(gets[0]?._source_excludes, ['provenance']);
+	});
+
+	test('sends no top hit of a sets aggregation a request for its provenance, named or not', async () => {
+		// Given a client asking a top hit of the path's buckets for the provenance, and another asking for no source
+		const requests: Record<string, any>[] = [];
+		const esClient = {
+			search: async (request: Record<string, any>) => {
+				requests.push(request.body);
+
+				return {
+					body: {
+						_shards: { failed: 0, successful: 1, total: 1 },
+						aggregations: {},
+						hits: { hits: [], total: { relation: 'eq', value: 0 } },
+						timed_out: false,
+					},
+				};
+			},
+		};
+		const resolvers = resolversWith();
+		const context = contextOf({ esClient, filter: includeEverything(undefined) });
+
+		// When both are answered
+		await resolvers.sets.aggregations(
+			{},
+			{},
+			context,
+			infoOf('{ aggregations { path { buckets { top_hits(_source: ["provenance"], size: 1) } } } }'),
+		);
+		await resolvers.sets.aggregations(
+			{},
+			{},
+			context,
+			infoOf('{ aggregations { path { buckets { top_hits(size: 1) } } } }'),
+		);
+
+		// Then neither top hits asks the engine for provenance
+		const topHitsSources = requests.map((body) => JSON.stringify(body.aggs ?? {}));
+
+		assert.equal(topHitsSources.length, 2);
+		assert.ok(
+			topHitsSources.every((aggs) => aggs.includes('top_hits')),
+			topHitsSources.join('\n'),
+		);
+		assert.ok(
+			topHitsSources.every((aggs) => aggs.includes('"excludes":["provenance"]')),
+			topHitsSources.join('\n'),
+		);
 	});
 });

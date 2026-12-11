@@ -1,6 +1,7 @@
 import {
 	type ArrangerBaseContext,
 	type GetRequesterFn,
+	type GetSetProvenanceFn,
 	type SearchClient,
 } from '@overture-stack/arranger-graphql-router';
 import {
@@ -26,10 +27,12 @@ import {
 
 /**
  * One catalogue's configuration, as its GraphQL router is built from it, with who made a request where the host or
- * the Usher adapter names it, for saved sets under a filter callback.
+ * the Usher adapter names it, for saved sets under a filter callback, and what each saved set records of its
+ * provenance where the adapter names it.
  */
 export type CatalogueConfigs = Partial<ArrangerConfigs<ArrangerBaseContext>> & {
 	getRequester?: GetRequesterFn<ArrangerBaseContext>;
+	provenance?: GetSetProvenanceFn;
 };
 
 export type CataloguesMap = Record<string, CatalogueConfigs>;

@@ -302,9 +302,18 @@ export const applyResultsWindow = (first, maxResultsWindow) =>
  *   under the sets connection's rule before the filter compiles.
  * @param {string[]} [args.requiredSourceFields] stored fields every hit carries, whichever the client selected,
  *   for a resolver of its node's fields that reads them.
+ * @param {readonly string[]} [args.withheldSourceFields] stored fields no request reads from the engine, whichever the client
+ *   selected, so a field its resolver answers in no other way is never sent to the caller.
  * @param {object} args.type the type's definition.
  */
-export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFields = [], type }) =>
+export default ({
+		getRequester,
+		getServerSideFilter,
+		Parallel,
+		requiredSourceFields = [],
+		type,
+		withheldSourceFields = [],
+	}) =>
 	/**
 	 * @param {unknown} obj
 	 * @param {{ filters?: any, first?: number, offset?: number, score?: any, searchAfter?: any, sort?: any, trackTotalHits?: boolean }} args
@@ -415,15 +424,17 @@ export default ({ getRequester, getServerSideFilter, Parallel, requiredSourceFie
 		// `_source` matches it against the index. Unknown names pass through, covering synthetic
 		// fields like `id` that never came from the mapping.
 		const rawTopLevelNames = type.graphqlNameRegistry?.rawTopLevelNamesByGraphqlName || {};
-		const sourceFields = nestingPrefix
-			? [nestingPrefix, ...(rootFieldNames ?? [])]
-			: [
-					...((fields.edges &&
-						Object.keys(fields.edges.node || {}).map((name) => rawTopLevelNames[name] ?? name)) ||
-						[]),
-					...Object.values(copyToSourceFields),
-					...requiredSourceFields,
-				];
+		const sourceFields = (
+			nestingPrefix
+				? [nestingPrefix, ...(rootFieldNames ?? [])]
+				: [
+						...((fields.edges &&
+							Object.keys(fields.edges.node || {}).map((name) => rawTopLevelNames[name] ?? name)) ||
+							[]),
+						...Object.values(copyToSourceFields),
+						...requiredSourceFields,
+					]
+		).filter((name) => !withheldSourceFields.includes(name));
 
 		const searchResult = await catalogueSearch({
 			catalogue: type.label ?? type.name,

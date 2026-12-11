@@ -19,8 +19,15 @@ import {
 import { ACCESS_CONTROL_EVENTS } from './accessControlEvents.js';
 import { enforcementProblemsOf } from './enforcementProblemsOf.js';
 import { indexProblemsOf } from './indexProblemsOf.js';
+import { provenanceOf } from './provenanceOf.js';
 import { requesterOf } from './requesterOf.js';
-import type { CatalogueIndex, UsherAccessControl, UsherAccessControlOptions, UsherFilterCallback } from './types.js';
+import type {
+	CatalogueIndex,
+	CatalogueProvenance,
+	UsherAccessControl,
+	UsherAccessControlOptions,
+	UsherFilterCallback,
+} from './types.js';
 import { UNAVAILABLE_ANSWER } from './unavailableAnswer.js';
 
 /** The reads a suspended principal is served on, from the open tier: searches, whose results it can tell apart from complete ones. */
@@ -234,6 +241,12 @@ export const createUsherAccessControl = ({
 		});
 	};
 
+	const provenanceFor = (catalogueId: string): CatalogueProvenance | undefined => {
+		const registration = registrationOf(catalogueId);
+
+		return registration.kind === 'open' ? undefined : provenanceOf(catalogueId, registration);
+	};
+
 	const artifactCreateFilterFor = (catalogueId: string): UsherFilterCallback => {
 		// Refuses a catalogue with no registration when its callback is built, not on its first request.
 		registrationOf(catalogueId);
@@ -302,5 +315,5 @@ export const createUsherAccessControl = ({
 					),
 				);
 
-	return { artifactCreateFilterFor, filterFor, requesterOf, verify };
+	return { artifactCreateFilterFor, filterFor, provenanceFor, requesterOf, verify };
 };

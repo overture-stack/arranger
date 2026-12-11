@@ -1424,6 +1424,91 @@ suite('arrangerRouter accepts only undefined or a non-async function as getArtif
 	});
 });
 
+suite('arrangerRouter accepts only undefined or a function giving the provenance option', () => {
+	const RESOURCE_FILTER = restrictingFilter({ fieldName: 'study', values: ['A'] })(undefined);
+	const WELL_FORMED = {
+		categories: [
+			{ filter: RESOURCE_FILTER, name: 'global.controlled' },
+			{ filter: RESOURCE_FILTER, name: 'resource.consented', resourceId: 'HEART_STUDY' },
+		],
+		fieldName: 'study',
+		unmatched: 'global.unmarked',
+	};
+
+	/** The failure a router's construction rejects with, given `provenance` as `value`. */
+	const provenanceConstructionFailureFor = async (value: unknown): Promise<unknown> => {
+		const { result } = await withConsoleCaptured(() =>
+			arrangerRouter({
+				configs: CATALOGUE_CONFIGS,
+				esClient: createSearchEngine().client,
+				getServerSideFilter: STUDY_A,
+				provenance: value as never,
+			}).then(
+				() => undefined,
+				(error: unknown) => error,
+			),
+		);
+
+		return result;
+	};
+
+	const notAFunction: [string, unknown][] = [
+		['a string', 'study'],
+		['an array', []],
+		['null', null],
+		['an object holding the option, rather than a function giving it', WELL_FORMED],
+	];
+
+	for (const [description, value] of notAFunction) {
+		test(`refuses at construction a provenance that is ${description}, naming provenance`, async () => {
+			// Given a provenance that is not a function
+			// When a router is constructed with it
+			const failure = await provenanceConstructionFailureFor(value);
+
+			// Then construction rejects with a TypeError naming the option
+			assert.ok(failure instanceof Error, 'expected construction to reject');
+			assert.ok(failure.cause instanceof TypeError, `expected a TypeError, got ${String(failure.cause)}`);
+			assert.match(messageChainOf(failure), /arrangerRouter: provenance /);
+		});
+	}
+
+	test('refuses at construction an async provenance function, naming provenance and the async function', async () => {
+		// Given a provenance function declared async, whose answer every save would receive as a promise
+		const provenance = async () => WELL_FORMED;
+
+		// When a router is constructed with it
+		const failure = await provenanceConstructionFailureFor(provenance);
+
+		// Then construction rejects with a TypeError naming the option and the async function
+		assert.ok(failure instanceof Error, 'expected construction to reject');
+		assert.ok(failure.cause instanceof TypeError, `expected a TypeError, got ${String(failure.cause)}`);
+		assert.match(messageChainOf(failure), /arrangerRouter: provenance .*an async function/u);
+	});
+
+	test('does not call a provenance function while constructing the router', async () => {
+		// Given a provenance function counting its calls
+		const provenance = mock.fn(() => WELL_FORMED);
+
+		// When a router is constructed with it
+		const failure = await provenanceConstructionFailureFor(provenance);
+
+		// Then construction builds, and the function has not been called
+		assert.equal(failure, undefined);
+		assert.equal(provenance.mock.callCount(), 0);
+	});
+
+	test('builds when provenance is omitted or a function', async () => {
+		// Given a router with no provenance option, and one whose option is a function
+		// When each is constructed
+		const omitted = await provenanceConstructionFailureFor(undefined);
+		const given = await provenanceConstructionFailureFor(() => WELL_FORMED);
+
+		// Then neither construction fails
+		assert.equal(omitted, undefined);
+		assert.equal(given, undefined);
+	});
+});
+
 suite('saved sets whose index does not resolve', () => {
 	/** An engine recording every call the sets index could receive, so a test can tell whether saved sets were touched. */
 	const engineRecordingSetsCalls = () => {
