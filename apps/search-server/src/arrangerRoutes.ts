@@ -2,12 +2,12 @@ import arrangerRouter, {
 	type ArrangerBaseContext,
 	classifyCatalogueFailureReason,
 	type IndexProbe,
-	logSeparator,
 	planSetsIndexes,
 	type SearchClient,
 	type SetsIndexPeer,
 	type SetsIndexResolution,
 } from '@overture-stack/arranger-graphql-router';
+import { logEvent, serializeError } from '@overture-stack/arranger-graphql-router/utils';
 import type { ConfigsObject } from '@overture-stack/arranger-types/configs';
 import { Router, type Router as ExpressRouter } from 'express';
 
@@ -15,6 +15,13 @@ import { type CatalogueStatusDetail, catalogueStatuses as CATALOGUE_STATUS } fro
 import findCatalogueByIdentifier from '#catalogues/findCatalogueByIdentifier.js';
 import { maxConcurrentSearchesOf } from '#configs/setsConcurrency.js';
 import type { CataloguesMap } from '#configs/types/index.js';
+
+/**
+ * The failure behind a catalogue's rejection: an error's cause when that cause is itself an error, as when the GraphQL
+ * router wraps a construction failure, and the rejection as it is otherwise.
+ */
+const originalFailureOf = (reason: unknown): unknown =>
+	reason instanceof Error && reason.cause instanceof Error ? reason.cause : reason;
 
 /**
  * Called with each catalogue's index mapping, as its GraphQL router fetched it, and the probe its router
@@ -199,9 +206,12 @@ export default async ({
 		const error = classifyCatalogueFailureReason(result.reason);
 		const statusDetail: CatalogueStatusDetail = { status: CATALOGUE_STATUS.FAILED, error };
 
-		console.error(
-			`\n${logSeparator(catalogueId)}\nCatalogue "${catalogueId}" failed to load (${error.code}: ${error.message}); continuing with the remaining catalogues.\n`,
-		);
+		logEvent('error', 'catalogue.load_failed', {
+			catalogue: catalogueId,
+			code: error.code,
+			error: enableDebug ? serializeError(originalFailureOf(result.reason), { stack: true }) : undefined,
+			message: error.message,
+		});
 
 		return {
 			catalogueId,

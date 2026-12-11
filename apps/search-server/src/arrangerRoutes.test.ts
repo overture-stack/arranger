@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { suite, test } from 'node:test';
+import { mock, suite, test } from 'node:test';
+import { format } from 'node:util';
 
 import type { SearchClient } from '@overture-stack/arranger-graphql-router';
 import express, { Router } from 'express';
@@ -9,6 +10,28 @@ import arrangerRoutes, { buildCatalogueRouter } from './arrangerRoutes.js';
 
 /** supertest requires a real Express app (or http.Server), not a bare Router: a Router's own internal fallthrough calls `next()`, which only resolves to a 404 when a real app supplies the default handler. */
 const asApp = (router: Router) => express().use(router);
+
+/** The failure a catalogue's router builder rejects with when its index is missing, as the GraphQL router wraps it. */
+const missingIndexFailure = () =>
+	new Error('Failed to initialize Arranger server', {
+		cause: Object.assign(new Error('no such index in the engine'), { name: 'ResponseError', statusCode: 404 }),
+	});
+
+/** Runs `work` with console.error recorded instead of printed, returning each line it wrote. */
+const errorLinesOf = async (work: () => Promise<unknown>): Promise<string[]> => {
+	const lines: string[] = [];
+	const errorMock = mock.method(console, 'error', (...args: unknown[]) => {
+		lines.push(format(...args));
+	});
+
+	try {
+		await work();
+	} finally {
+		errorMock.mock.restore();
+	}
+
+	return lines;
+};
 
 const fakeAvailableRouter = () => {
 	const router = Router();
@@ -111,6 +134,58 @@ suite('arrangerRoutes', () => {
 			result.catalogueStatuses.broken?.status === 'failed' && result.catalogueStatuses.broken.error.code,
 			'index_not_found',
 		);
+	});
+
+	test('a catalogue that fails to load writes one catalogue.load_failed error line, with its catalogue, code and message, and no error field without debug', async () => {
+		// Given a catalogue whose index is missing, with debug off
+		// When the server builds its catalogues
+		const lines = await errorLinesOf(() =>
+			arrangerRoutes({
+				buildCatalogueRouterFn: async () => {
+					throw missingIndexFailure();
+				},
+				catalogs: { broken: { documentType: 'broken' } },
+				enableDebug: false,
+			}),
+		);
+
+		// Then exactly one error line is written, holding the event, catalogue, code and message only
+		assert.equal(lines.length, 1, JSON.stringify(lines));
+		const [line] = lines;
+		assert.ok(line !== undefined);
+		const { time, ...event } = JSON.parse(line) as Record<string, unknown>;
+		assert.equal(typeof time, 'string');
+		assert.deepEqual(event, {
+			catalogue: 'broken',
+			code: 'index_not_found',
+			event: 'catalogue.load_failed',
+			level: 'error',
+			message: 'The configured search index could not be found.',
+		});
+	});
+
+	test('with debug on, that same catalogue.load_failed line carries the original failure, unwrapped from the router error, with its name, message and stack', async () => {
+		// Given a catalogue whose index is missing, with debug on
+		// When the server builds its catalogues
+		const lines = await errorLinesOf(() =>
+			arrangerRoutes({
+				buildCatalogueRouterFn: async () => {
+					throw missingIndexFailure();
+				},
+				catalogs: { broken: { documentType: 'broken' } },
+				enableDebug: true,
+			}),
+		);
+
+		// Then the one line also carries the engine's error, not the router's wrapper, with its stack
+		assert.equal(lines.length, 1, JSON.stringify(lines));
+		const [line] = lines;
+		assert.ok(line !== undefined);
+		const event = JSON.parse(line) as { error?: { message?: unknown; name?: unknown; stack?: unknown } };
+		assert.equal(event.error?.name, 'ResponseError');
+		assert.equal(event.error?.message, 'no such index in the engine');
+		assert.equal(typeof event.error?.stack, 'string');
+		assert.match(String(event.error?.stack), /\n\s+at /);
 	});
 
 	test("a failed catalogue's introspection endpoint reports its status with a 200, not a crash", async () => {

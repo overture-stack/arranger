@@ -1382,6 +1382,40 @@ suite("arrangerRouter's onIndexMapping hook", () => {
 			'Failed to initialize Arranger server <- the index declares requirements this catalogue does not meet',
 		);
 	});
+
+	test('writes nothing to console.error when construction fails with debug on, and still rejects with the reason as its cause', async () => {
+		// Given a hook refusing the mapping, with debug on, and console.error recorded
+		const errorCalls: unknown[][] = [];
+		const { result: failure } = await withConsoleCaptured(async () => {
+			const errorMock = mock.method(console, 'error', (...args: unknown[]) => {
+				errorCalls.push(args);
+			});
+
+			try {
+				return await arrangerRouter({
+					configs: { ...CATALOGUE_CONFIGS, enableDebug: true },
+					esClient: createSearchEngine().client,
+					onIndexMapping: () => {
+						throw new Error('study is not mapped as a keyword');
+					},
+				}).then(
+					() => undefined,
+					(error: unknown) => error,
+				);
+			} finally {
+				errorMock.mock.restore();
+			}
+		});
+
+		// Then the router writes no error line itself
+		assert.deepEqual(errorCalls, []);
+
+		// And construction rejects with the wrapper, carrying the hook's refusal as its cause
+		assert.equal(
+			messageChainOf(failure),
+			'Failed to initialize Arranger server <- study is not mapped as a keyword',
+		);
+	});
 });
 
 suite('arrangerRouter accepts only undefined or a non-async function as getArtifactCreateFilter', () => {

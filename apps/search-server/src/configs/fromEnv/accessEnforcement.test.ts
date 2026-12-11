@@ -726,7 +726,7 @@ suite("search-server image: a host's programmatic filters option, with no auth.j
 		const run = await runImage({ filtersOption: 'null' });
 
 		assertStarted(run);
-		assert.match(run.output, /failed to load/u, describeRun(run));
+		assert.match(run.output, /"event":"catalogue\.load_failed"/u, describeRun(run));
 	});
 
 	test('treats an explicitly undefined filters option as absent', async () => {

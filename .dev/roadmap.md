@@ -368,6 +368,12 @@ The envelope around those fields is settled and is CloudEvents, agreed across Ov
 
 This is a genuine prerequisite, not just adjacent work: access denial events (see [Auth and field/record-level access control](#auth-and-fieldrecord-level-access-control)) need somewhere to land once ABAC ships, and that logging shape should exist before enforcement does, not be retrofitted after.
 
+### Structured logging for the remaining console calls
+
+_Priority: medium. Cleanup work, doable independently of the ABAC sequence above._
+
+About 120 `console` calls remain in `modules/graphql-router/src` and `apps/search-server/src` (test files excluded), several of them multi-line dumps printed only under debug. Each becomes one `logEvent` event on one line, carrying a stack only under debug, so the logs can be queried and audited, the baseline OWASP A09 (security logging and monitoring failures) calls for. The `catalogue.load_failed` event in `apps/search-server/src/arrangerRoutes.ts` is the shape to follow. The same work narrows `serializeError` in `modules/graphql-router/src/utils/logEvent.ts`, which writes a thrown value that is not an `Error`, or such a value as a cause, whole: a log line carries only what the code chose to log, never an object as it arrived.
+
 ---
 
 ## Features

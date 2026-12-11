@@ -307,14 +307,6 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 
 		return router;
 	} catch (err) {
-		// The full error (stack trace, cause chain) is debug-only noise once a caller classifies
-		// and logs this failure itself (see classifyCatalogueFailureReason); this rethrow's cause
-		// still carries the original error for that classification to inspect.
-		aggregatedConfigs.enableDebug &&
-			console.error(
-				`\n${logSeparator(label)}\nError initializing Arranger instance${isFallbackLabel(label) ? '' : ` for "${label}"`}:`,
-				err,
-			);
 		throw new Error('Failed to initialize Arranger server', { cause: err });
 	}
 };
