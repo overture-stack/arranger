@@ -2001,6 +2001,15 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Fix:** run DOM tests as a second Jest project with `testEnvironment: 'jsdom'` and its own `testMatch`, such as `*.dom.test.*`, keeping the node project for the rest, with `jest-environment-jsdom` at Jest's own major. Then add those two rendering tests.
 **Standalone:** yes
 
+### Apps import components files by path under `dist`: which of them should the package export?
+
+**File:** `modules/components/package.json` (no `exports` field), and the files below, under `dist/`
+**Severity:** medium
+**Kind:** API surface
+**Issue:** The package has no `exports` field, so an app can import any built file by path, and three do. Stage imports the types in `Table/DownloadButton/types`, `ThemeContext/types` and `DataContext/types.js`. The iMicroSeq portal imports `Button/index.js` and `SQONViewer/utils` (`addInSQON`, `toggleSQON`, `currentFieldValue`) as values, and types from `types`, `DataContext/types` (`SQONType`, `ColumnMappingInterface`), `ThemeContext/types` (`UseThemeContextProps`), `Table/DownloadButton/types` (`CustomExporterInput`) and `utils/types.js` (`RecursivePartial`). OHCRN's researcher-ui imports types from `types`. Every type imported from `types`, `DataContext/types`, `ThemeContext/types` and `Table/DownloadButton/types` is also exported from the package root, through `export type * from './types.js'` in `src/index.ts`. The root exports none of the rest, all of it the iMicroSeq portal's: `Button/index.js`, the three `SQONViewer/utils` functions and `RecursivePartial`. Moving or renaming an imported file breaks that app's build, and adding an `exports` field would break all three.
+**Fix:** Point each app's imports of those four type paths at the package root, which needs no change to the package. For the portal's remaining imports, find why it needs each and decide whether it belongs in the package's public surface. Where it does, export it from the package root with TSDoc; where the portal is reaching into internals it should not use, say what it should use instead. Then add an `exports` field listing only the public entry points, with a migration section for apps still importing by path.
+**Standalone:** yes
+
 ## modules/types
 
 ### No unit tests for `networkAggregationConfigUtils`, and its two exports turned out to be unused, not just untested
