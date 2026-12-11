@@ -1,7 +1,6 @@
 import { sanitizeGraphqlFlatName } from '@overture-stack/arranger-types/tools';
 import { JSONPath } from 'jsonpath-plus';
 import { capitalize, flatMap, isArray, isEmpty } from 'lodash-es';
-import { compose, withProps } from 'recompose';
 
 import { withQuery } from '#Query.js';
 import { DEBUG } from '#utils/config.js';
@@ -76,126 +75,122 @@ export const getQuickSearchQueryOptions = ({
 	};
 };
 
-const enhance = compose(
-	withProps(
-		({
-			exact,
-			searchFields,
-			searchLowercase,
-			searchText,
-			searchTextDelimiters,
-			searchTextParts = splitString({
-				split: searchTextDelimiters,
-				str: searchText,
-			}).map((part) => (searchLowercase ? part.toLowerCase() : part)),
-		}) => {
-			return {
-				searchTextParts,
-				sqon: {
-					content: exact
-						? searchFields?.map(({ fieldName }) => ({
-							content: {
-								fieldName,
-								value: searchTextParts,
-							},
-							op: 'in',
-						}))
-						: searchTextParts.map((part) => ({
-							content: {
-								fieldNames: searchFields?.map((field) => field.fieldName || field),
-								value: `*${part}*`,
-							},
-							op: 'wildcard',
-						})),
-					op: 'or',
-				},
-			};
+// Derives the parts of the search text, and the SQON that searches for them, from the props given.
+const getSearchProps = ({
+	exact,
+	searchFields,
+	searchLowercase,
+	searchText,
+	searchTextDelimiters,
+	searchTextParts = splitString({
+		split: searchTextDelimiters,
+		str: searchText,
+	}).map((part) => (searchLowercase ? part.toLowerCase() : part)),
+}) => {
+	return {
+		searchTextParts,
+		sqon: {
+			content: exact
+				? searchFields?.map(({ fieldName }) => ({
+					content: {
+						fieldName,
+						value: searchTextParts,
+					},
+					op: 'in',
+				}))
+				: searchTextParts.map((part) => ({
+					content: {
+						fieldNames: searchFields?.map((field) => field.fieldName || field),
+						value: `*${part}*`,
+					},
+					op: 'wildcard',
+				})),
+			op: 'or',
 		},
-	),
-	withQuery(getQuickSearchQueryOptions),
-	withProps(
-		({
-			displayField,
-			documentType,
-			exact,
-			isNewSearch,
-			response: { data, loading },
-			searchFields,
-			searchResultsByEntity: givenSearchResultsByEntity,
-			searchText,
-			searchTextParts,
-		}) => {
-			const searchResultsByEntity =
-				givenSearchResultsByEntity ||
-				searchFields?.map((field) => {
-					return {
-						...field,
-						results: data?.[documentType]?.hits?.edges
-							?.map(({ node }) => {
-								const primaryKey =
-									typeof node.primaryKey === 'string'
-										? node.primaryKey
-										: JSONPath({
-											json: node.primaryKey,
-											path: displayField.jsonPath
-										})[0];
-								const result = field?.jsonPath &&
-									JSONPath({
-										json: node,
-										path: field.jsonPath,
-									});
+	};
+};
 
-								return {
-									primaryKey,
-									entityName: field.entityName,
-									...searchTextParts?.reduce(
-										(acc, part) => {
-											if (isArray(result)) {
-												const r = result.find((value) => {
-													return value ? isMatching({ value, searchText: part, exact }) : value;
-												});
-
-												if (r) {
-													return { input: part, result: r };
-												}
-												return acc;
-											}
-
-											if (result && isMatching({ value: result, searchText: part, exact })) {
-												return { input: part, result };
-											}
-
-											return acc;
-										},
-										{ input: '', result: '' },
-									),
-								};
-							})
-							?.filter((x) => isValidValue(searchText) && x.input),
-					};
-				}) ||
-				[];
-
+// Derives the results, grouped by field and flat, from the `response` that `withQuery` adds.
+const getResultsProps = ({
+	displayField,
+	documentType,
+	exact,
+	isNewSearch,
+	response: { data, loading },
+	searchFields,
+	searchResultsByEntity: givenSearchResultsByEntity,
+	searchText,
+	searchTextParts,
+}) => {
+	const searchResultsByEntity =
+		givenSearchResultsByEntity ||
+		searchFields?.map((field) => {
 			return {
-				searchResultsByEntity,
-				searchResultsLoading: isNewSearch || loading,
-				searchResults: flatMap(
-					searchResultsByEntity
-						?.filter((value) => value?.results?.length)
-						?.map(({ entityName, field, results }) =>
-							results?.map(({ input, primaryKey, result }) => ({
-								entityName,
-								field,
-								input,
-								primaryKey,
-								result,
-							})),
-						),
+				...field,
+				results: data?.[documentType]?.hits?.edges
+					?.map(({ node }) => {
+						const primaryKey =
+							typeof node.primaryKey === 'string'
+								? node.primaryKey
+								: JSONPath({
+									json: node.primaryKey,
+									path: displayField.jsonPath
+								})[0];
+						const result = field?.jsonPath &&
+							JSONPath({
+								json: node,
+								path: field.jsonPath,
+							});
+
+						return {
+							primaryKey,
+							entityName: field.entityName,
+							...searchTextParts?.reduce(
+								(acc, part) => {
+									if (isArray(result)) {
+										const r = result.find((value) => {
+											return value ? isMatching({ value, searchText: part, exact }) : value;
+										});
+
+										if (r) {
+											return { input: part, result: r };
+										}
+										return acc;
+									}
+
+									if (result && isMatching({ value: result, searchText: part, exact })) {
+										return { input: part, result };
+									}
+
+									return acc;
+								},
+								{ input: '', result: '' },
+							),
+						};
+					})
+					?.filter((x) => isValidValue(searchText) && x.input),
+			};
+		}) ||
+		[];
+
+	return {
+		searchResultsByEntity,
+		searchResultsLoading: isNewSearch || loading,
+		searchResults: flatMap(
+			searchResultsByEntity
+				?.filter((value) => value?.results?.length)
+				?.map(({ entityName, field, results }) =>
+					results?.map(({ input, primaryKey, result }) => ({
+						entityName,
+						field,
+						input,
+						primaryKey,
+						result,
+					})),
 				),
-			};
-		},
-	),
-);
+		),
+	};
+};
 
 const QuickSearchQuery = ({
 	apiFetcher,
@@ -219,4 +214,25 @@ const QuickSearchQuery = ({
 	return render({ ...props, ...mapResults(props) });
 };
 
-export default enhance(QuickSearchQuery);
+// Hands `QuickSearchQuery` the results derived from the response `withQuery` adds.
+const QuickSearchQueryWithResults = (props) => (
+	<QuickSearchQuery
+		{...props}
+		{...getResultsProps(props)}
+	/>
+);
+
+const QuickSearchQueryWithResponse = withQuery(getQuickSearchQueryOptions)(QuickSearchQueryWithResults);
+
+/**
+ * Searches `searchFields` for each part of `searchText`, split on `searchTextDelimiters`, and hands `render` the results,
+ * the `sqon` that searched for them and whether they are still `loading`.
+ */
+const EnhancedQuickSearchQuery = (props) => (
+	<QuickSearchQueryWithResponse
+		{...props}
+		{...getSearchProps(props)}
+	/>
+);
+
+export default EnhancedQuickSearchQuery;

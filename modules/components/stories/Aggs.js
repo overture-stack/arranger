@@ -2,7 +2,7 @@ import { Component } from '@reach/component-component';
 import { action } from '@storybook/addon-actions';
 import { storiesOf } from '@storybook/react';
 
-import { DatesAggs, BooleanAggs, TermAggs, RangeAggs, AggsPanel } from '#aggregations/index.js';
+import { DatesAggs, BooleanAggs, TermAggs, RangeAggs } from '#aggregations/index.js';
 import { inCurrentSQON, currentFieldValue } from '#SQONViewer/utils.js';
 import State from '#State.js';
 
@@ -350,29 +350,6 @@ storiesOf('Aggs', module)
 							/>
 						))}
 					</div>
-				</div>
-			)}
-		/>
-	))
-	.add('LiveDataAggsPanel', () => (
-		<State
-			initial={{ index: '', sqon: {} }}
-			render={({ index, update }) => (
-				<div>
-					<label>index: </label>
-					<input // <-- could be a dropdown of available indices
-						value={index}
-						onChange={(e) => update({ index: e.target.value })}
-					/>
-					{index && (
-						<div
-							css={`
-								width: 300px;
-							`}
-						>
-							<AggsPanel aggs={aggs} index={index} debounceTime={200} />
-						</div>
-					)}
 				</div>
 			)}
 		/>

@@ -1,10 +1,18 @@
 import { isEqual, debounce } from 'lodash-es';
 import { Component } from 'react';
-import { defaultProps } from 'recompose'; // Get rid of this cruft
 
 import defaultApiFetcher from './utils/api.js';
 
+/**
+ * Fetches `query` with `variables` through `apiFetcher`, and hands `{ data, error, loading }` to the `render` prop.
+ * It fetches on mount while `shouldFetch` is true, which it is unless told otherwise, and fetches again when, with
+ * `shouldFetch` true, `query` or `variables` change or `shouldFetch` has just turned true. With `renderError` set, an
+ * error is shown as JSON instead of being passed to `render`.
+ */
 class Query extends Component {
+	// Kept on the class: React 19 dropped `defaultProps` for function components, not for classes.
+	static defaultProps = { shouldFetch: true };
+
 	state = { data: null, error: null, loading: this.props.shouldFetch };
 
 	componentDidMount() {
@@ -51,13 +59,16 @@ class Query extends Component {
 		return error && renderError ? <pre>{JSON.stringify(error, null, 2)}</pre> : render({ data, loading, error });
 	}
 }
-const EnhancedQuery = defaultProps({ shouldFetch: true })(Query);
 
+/**
+ * Wraps `Component` in a `Query` configured by `getOptions(props)`, and hands `Component` the query's
+ * `{ data, error, loading }` beside its own props, under the `key` that `getOptions` returns, or `response` when it returns none.
+ */
 export const withQuery = (getOptions) => (Component) => (props) => {
 	const options = getOptions(props);
 
 	return (
-		<EnhancedQuery
+		<Query
 			apiFetcher={props.apiFetcher}
 			{...options}
 			render={(data) => <Component {...props} {...{ [options.key || 'response']: data }} />}
@@ -65,4 +76,4 @@ export const withQuery = (getOptions) => (Component) => (props) => {
 	);
 };
 
-export default EnhancedQuery;
+export default Query;

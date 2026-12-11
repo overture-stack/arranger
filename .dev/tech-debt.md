@@ -1445,6 +1445,15 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Fix:** Remove both and regenerate the lockfile, unless the roadmap's exports holding several files come first: those need an archive library, so keep or replace it there instead.
 **Standalone:** yes
 
+### Five runtime `dependencies` of `modules/graphql-router` are never imported
+
+**File:** `modules/graphql-router/package.json` (`chalk`, `dotenv`, `morgan` with `@types/morgan`, `graphql-playground-html`, `graphql-playground-middleware-express`)
+**Severity:** low
+**Kind:** dependency hygiene
+**Issue:** None of them is imported anywhere in the package's source or configuration (verified by grep), so every consumer of the published package installs them. `morgan` is also a production moderate finding in `npm audit --omit=dev --workspace modules/graphql-router`. `apps/search-server` declares and uses `morgan` itself, so removing it here leaves that use untouched.
+**Fix:** Delete the five packages and `@types/morgan` from the package's dependency lists; no code changes are required. Re-run `npm audit --omit=dev` afterwards.
+**Standalone:** yes
+
 ### A null in a value list must never match a document by its field being the empty string
 
 **File:** `modules/graphql-router/src/middleware/buildQuery/` (value coercion for clause value lists)
@@ -1670,7 +1679,7 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 ### React 19 support in `modules/charts` waits on a Nivo upgrade
 
 **File:** `modules/charts/package.json` (`react` and `react-dom` peers `^17.0.0 || ^18.0.0`; `@nivo/*` `^0.88.0`)
-**Severity:** low (`modules/components`' own React 19 support is blocked on the `recompose` removal anyway)
+**Severity:** low
 **Kind:** dependency
 **Issue:** `modules/components` lists React 19 in its peer range and `modules/charts` does not. Widening the range alone would be false: `@nivo/core` and `@nivo/bar` 0.88 declare `react >= 16.14.0 < 19.0.0`, while Nivo 0.99.0, current as of 2026-10-09, declares `^16.14 || ^17.0 || ^18.0 || ^19.0`.
 **Fix:** Upgrade the four `@nivo/*` packages together to a release supporting React 19, checking the Bar, Sunburst and NetworkNodes views against the release notes in between, then widen the `react`, `react-dom` and `@types/*` peers to match `modules/components`.
@@ -1869,8 +1878,26 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **File:** `modules/components/src/aggregations/DatesAgg.jsx:29-33`
 **Severity:** low
 **Kind:** type-safety / bug
-**Issue:** `const maxDate = enforceStatsMax ? statsMax : Math.max(Date.now(), statsMax);`. `Math.max` coerces both operands via `valueOf()`, confirmed directly that `Math.max(Date.now(), someDateObject)` returns a plain `number`, not a `Date`. So on the default path (`enforceStatsMax` unset/false), `maxDate` is a raw timestamp, while on the `enforceStatsMax: true` path it's a real `Date`, the same state field has a different runtime type depending on a boolean prop, then gets spread directly into two `<DatePicker minDate maxDate>` props. Verified this most likely doesn't crash today (date-fns v2's `toDate()`, used internally by `react-datepicker`'s comparisons, accepts a timestamp interchangeably with a `Date`), but it's a genuine type inconsistency that will surface as soon as this file is converted to TypeScript, and is fragile if `react-datepicker` ever calls a native `Date` method on `maxDate` directly.
+**Issue:** `const maxDate = enforceStatsMax ? statsMax : Math.max(Date.now(), statsMax);`. `Math.max` coerces both operands via `valueOf()`, confirmed directly that `Math.max(Date.now(), someDateObject)` returns a plain `number`, not a `Date`. So on the default path (`enforceStatsMax` unset/false), `maxDate` is a raw timestamp, while on the `enforceStatsMax: true` path it's a real `Date`, the same state field has a different runtime type depending on a boolean prop, then gets spread directly into two `<DatePicker minDate maxDate>` props. Verified this most likely doesn't crash today (`toDate()` in date-fns 4, used internally by `react-datepicker`'s comparisons, accepts a timestamp interchangeably with a `Date`, and rendering the facet under `react-datepicker` 9.1 on this default path gave the same dates), but it's a genuine type inconsistency that will surface as soon as this file is converted to TypeScript, and is fragile if `react-datepicker` ever calls a native `Date` method on `maxDate` directly.
 **Fix:** Wrap in `new Date(Math.max(Date.now(), statsMax))` so `maxDate` is always a `Date` regardless of branch.
+**Standalone:** yes.
+
+### A date given as a string to `SQONViewer` shows the previous day west of UTC
+
+**File:** `modules/components/src/SQONViewer/helpers.tsx` (`ValueCrumb`, `format(value, dateFormat)`)
+**Severity:** low
+**Kind:** correctness
+**Issue:** `ValueCrumb` formats the value of a date field with `format(value, dateFormat)`. date-fns 2 threw a `RangeError` for a string, so only epoch milliseconds, which the date facet sends, ever displayed. date-fns 3 and 4 read a string as `new Date(string)`, which takes a date alone, such as `2024-03-15`, as UTC midnight, so a viewer west of UTC sees the previous day: `2024-03-14` in `America/Toronto`. It is the same class of bug as "`dateHandler` renders dates a day early for negative UTC offsets" in `modules/graphql-router`.
+**Fix:** Read a string with `parseISO` before formatting, which takes a date alone as local midnight: `format(typeof value === 'string' ? parseISO(value) : value, dateFormat)`, with a test beside the SQONViewer helpers.
+**Standalone:** yes.
+
+### `AdvancedFacetView` forces the date popup's arrow to `left: 200px`, overriding where `react-datepicker` 9 places it
+
+**File:** `modules/components/src/AdvancedFacetView/AdvancedFacetView.css:62-68`
+**Severity:** low
+**Kind:** styling
+**Issue:** `.facetViewWrapper .facetsPanel .facets .react-datepicker-popper[data-placement='bottom-end'] .react-datepicker__triangle { left: 200px !important; }` places the arrow of a date popup that opens toward the bottom end. It was written for the arrow `react-datepicker` 4 drew with Popper.js. `react-datepicker` 9 draws the arrow as an `svg` whose `left` Floating UI sets inline from its own measurement, and the `!important` rule overrides it, so the arrow can point away from the input it belongs to. The selector still matches, so the rule still applies.
+**Fix:** Before the 3.1 release, open the end-date popup of a date facet in `AdvancedFacetView` in a browser. If the arrow does not point at its input, delete the rule, since Floating UI positions the arrow itself.
 **Standalone:** yes.
 
 ### `TermAggs`'s bucket checkbox has no `onChange`/`onClick` of its own; relies entirely on a wrapping `<div>`'s `onClick` and native event bubbling
@@ -1909,15 +1936,13 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Fix:** Remove `'src'` from `modulePathIgnorePatterns` and exclude the build output instead: `testPathIgnorePatterns: ['/node_modules/', '/dist/', '/.wireit/']`. Then stop Babel copying `.test.*` into `dist/` at all (`--ignore` on the build invocation), which also stops 14 compiled test files shipping in the tarball.
 **Standalone:** yes, though expect the newly-collected source tests to need fixing; they have never run in their current form.
 
-### Nine runtime `dependencies` are never imported, and three of them are the package's production security findings
+### Three runtime `dependencies` are never imported
 
-**File:** `modules/components/package.json` (`formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview`, `resolve-url`, `rxjs`, `semantic-ui-css`, `semantic-ui-react`)
-**Severity:** high
-**Kind:** dependency hygiene / vulnerability
-**Issue:** All nine are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). Three of them (`react-scrollbar-size`, `react-toastify`, `semantic-ui-react`) are the source of high-severity production advisories and are the sole reason `fbjs`, `glamor`, `react-event-listener`, `isomorphic-fetch`, and `node-fetch@<2.6.7` are in the production tree at all; they also pull both `core-js@2` (npm-deprecated) and `core-js@1`. `resolve-url` carries its own npm deprecation notice and was last published in 2014. Four of the nine additionally advertise React peer ranges that do not include React 18, so removing them shortens the React 19 path tracked under the modernization item.
-
-This is the inverse of the phantom-dependency audit, which looked only for imported-but-undeclared. Declared-but-unused was never checked, and it is where the production risk actually sits.
-**Fix:** Delete all nine from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays until the tracked React 19 work removes it. The equivalent sweep found five more in `modules/graphql-router` (`chalk`, `dotenv`, `morgan` + `@types/morgan`, `graphql-playground-html`, `graphql-playground-middleware-express`), where removing `morgan` also drops a production moderate from the published library while leaving `apps/search-server`'s legitimate use untouched.
+**File:** `modules/components/package.json` (`resolve-url`, `rxjs`, `semantic-ui-css`)
+**Severity:** low
+**Kind:** dependency hygiene
+**Issue:** All three are in `dependencies`, so every consumer of the published package installs them, and none appears anywhere in source or in the built `dist/` (verified by grep against both). `resolve-url` carries its own npm deprecation notice and was last published in 2014. The sweep that found them also found `formik`, `react-grid-layout`, `react-scrollbar-size`, `react-toastify`, `react-treeview` and `semantic-ui-react`, which 3.1 removes; `react-scrollbar-size`, `react-toastify` and `semantic-ui-react` were the source of the high-severity production advisories.
+**Fix:** Delete the three from `dependencies`; no code changes are required. Re-run `npm audit --omit=dev` afterwards to record the new production baseline. `recompose` stays for `Tabs.jsx` and `Arranger/MatchBox.jsx`, the two files still using it.
 **Standalone:** yes.
 
 ---

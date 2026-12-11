@@ -608,9 +608,9 @@ The `modules/components` package carries significant legacy weight and has accum
 
 ### Components module modernization
 
-_Priority: medium-high for the `recompose` removal specifically; medium for the rest._
+_Priority: medium._
 
-`recompose` is abandoned and calls `React.createFactory()`, removed in React 19, while the package's peer range already advertises React 19 support. Confirmed scope: `recompose` in 4 files, `component-component` in 10 (7 of them in `AdvancedSqonBuilder/`), 16 class components.
+`recompose` is abandoned and calls `React.createFactory()`, removed in React 19. `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files that used it and are reachable from the package root, no longer do, so the package root loads on React 19. What is left: `recompose` in `Tabs.jsx` and `Arranger/MatchBox.jsx` (neither reachable from the package root; MatchBox is held for further work), `component-component` in 10 files (7 of them in `AdvancedSqonBuilder/`), and 16 class components.
 
 [Detail: the confirmed compatibility risk and per-pattern file inventory](docs/atlas/roadmap/components-modernization.md#components-module-modernization)
 
@@ -618,7 +618,7 @@ _Priority: medium-high for the `recompose` removal specifically; medium for the 
 
 _Priority: medium. Consistency issue affecting integrators._
 
-Most aggregation components already participate in the theme system; the gaps are `Aggregations.jsx`, `AggsQuery.jsx`, `aggComponentsMap.jsx`, `AggsPanel.jsx`, `SelectAllButton.jsx`, and `Tooltip/`. Tooltip is the next concrete target and does not depend on the Emotion decision.
+Most aggregation components already participate in the theme system; the gaps are `Aggregations.jsx`, `AggsQuery.jsx`, `aggComponentsMap.jsx`, `SelectAllButton.jsx`, and `Tooltip/`. Tooltip is the next concrete target and does not depend on the Emotion decision.
 
 [Detail: the charts theming split and the Tooltip approach](docs/atlas/roadmap/components-modernization.md#extend-the-theming-engine-to-all-components)
 
