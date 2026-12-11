@@ -268,8 +268,17 @@ Two consumers need updating in the same pass: `dev:check` (which just calls `tes
 **File:** `integration-tests/server/tsconfig.json`; `test/index.test.ts`, `setsIndexMapping.test.ts`, `accessFilterSize.test.ts`, `emptyCombinations.test.ts`, `jsonFields.test.ts`
 **Severity:** low (the suites pass)
 **Kind:** test infrastructure gap
-**Issue:** `npx tsc --noEmit -p integration-tests/server` reports 23 errors. Nine are in the suites themselves. The other fourteen are in source the suites import, checked under this project's compiler options: `modules/graphql-router/src` (twelve, among them `graphqlRoutes.ts`, `router.ts` and the network resolvers), `apps/search-server/src/configs/legacyNetwork.ts` and `modules/usher-adapter/src/requesterOf.ts`. The search server and the adapter typecheck clean in their own projects; `modules/graphql-router`'s own project reports 46 errors separately. `tsx --test` strips types unchecked, so none of these is reported.
+**Issue:** `npx tsc --noEmit -p integration-tests/server` reports 23 errors. Nine are in the suites themselves. The other fourteen are in source the suites import, checked under this project's compiler options: `modules/graphql-router/src` (twelve, among them `graphqlRoutes.ts`, `router.ts` and the network resolvers), `apps/search-server/src/configs/legacyNetwork.ts` and `modules/usher-adapter/src/requesterOf.ts`. The search server and the adapter typecheck clean in their own projects; `modules/graphql-router`'s own project reports errors of its own, in the entry below. `tsx --test` strips types unchecked, so none of these is reported.
 **Fix:** Fix the nine in the suites, decide whether the fourteen in imported source come from this project's options or from the source, and add a `typecheck` script to the project, which the entry above would then run.
+**Standalone:** yes
+
+### `modules/graphql-router` does not typecheck, and carries 35 type errors
+
+**File:** `modules/graphql-router/tsconfig.json`; in `src/`: `router.ts`, `graphqlRoutes.ts`, `mapping/resolveHitsFromAggs.ts`, `mapping/extendCharts.ts`, `accessControl/index.ts`, `accessControl/disableFilters.ts`, and eight test files
+**Severity:** low (the package's tests pass, and its release build, `tsconfig.release.json`, compiles)
+**Kind:** type safety gap
+**Issue:** `npx tsc --noEmit -p modules/graphql-router` reports 35 errors, 17 in source and 18 in tests. In source: `router.ts` passes a possibly undefined search client and configuration strings where `getGraphQLRoutes` requires them (4); `graphqlRoutes.ts` reads a `con` member that Apollo's Express context does not have, so `buildContext` always receives `undefined` there, and mismatches Express's request and router types (3); `mapping/resolveHitsFromAggs.ts` imports a `./masking.js` that does not exist and uses syntax `erasableSyntaxOnly` refuses (5), and nothing imports the file; `accessControl/index.ts` names the generic `ConfigsObject` without its type argument (2); `accessControl/disableFilters.ts` has a code path returning nothing (1); `mapping/extendCharts.ts` takes untyped parameters (2). In tests, 8 are in `introspection/buildCatalogueIntrospection.test.ts`, mostly field literals wider than the type they are assigned to, and the other 10 are in seven files, mostly option literals and possibly undefined reads. `tsx --test` strips types unchecked, so none of these is reported.
+**Fix:** Delete `mapping/resolveHitsFromAggs.ts`, which nothing reaches; fix the remaining source errors, then the tests; and add a `typecheck` script to the package, which the root script in the entry "No `typecheck` script runs automatically" would then run.
 **Standalone:** yes
 
 ### Only graphql-router has a test keeping `removeComments` off in its release build
