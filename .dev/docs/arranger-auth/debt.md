@@ -10,48 +10,16 @@ A scoped view of `.dev/tech-debt.md` entries that sit on an access-control path,
 
 **Four entries that stood here are resolved as of 2026-08-24 and have been removed**, along with the canonical entries they indexed: the export path bypassing server-side filters, aggregations escaping via the ES `global` wrapper, federation never composing the filter, and the documented `getServerSideFilter` example that compiled to a null clause. What replaced them is recorded in [`usher-adapter.md`](usher-adapter.md) § Audit consequences. One qualification survives their closure: federation now *forwards* the filter, which is not the same as enforcing it, since a remote that ignores the SQON applies nothing and this node cannot tell.
 
-### A field silently becoming multi-valued widens the positive category clause, undetectably
-
-**Canonical entry:** `.dev/tech-debt.md` § graphql-router, "A wrong or missing `nestedFieldNames` silently produces a flat filter against a nested mapping"
-
-**Which clause is dangerous depends on the mechanism, and this entry previously named the wrong one.** It said a negated clause is the fail-open side of every defect in this family. That is true of the nesting mechanism, where a flat clause against a nested mapping matches nothing so its negation matches everything, and it is the reasoning that closed with the nesting fix. **Under cardinality drift it inverts**, because `terms` is existential over a flat multi-valued field:
-
-| Clause | A value not held by the principal appears | Direction |
-| --- | --- | --- |
-| `must_not(terms(field, complement))` | the new value is inside the complement, `terms` matches, the record is excluded | fails **closed** |
-| `terms(categoryField, held)` | the record still matches on the category it already carried | fails **open** |
-
-**Why it blocks Usher:** the enforcement clause is one conjunction per held `(resource, category)` pair, and the category half is a positive match. A record that gains a category value granted by nobody still matches on the one it already had, so it is still returned, and categories are the universal rule's intended axis. That is the same defect as a record carrying two categories from the start, arriving through drift instead of through initial data shape.
-
-**The resource half is live now, and closes when the data carries a category field.** Usher has settled this as conditional rather than as one reading winning. Under the complete model a resource is a selection and restrictions live on categories, so a record gaining a second cohort stays reachable through the granted cohort and its content is protected by the category clause: a community's claim rides on the category, governed by a custodian wherever it appears, so which cohort brought the reader does not matter.
-
-**That protection is absent in the first deployment.** Usher has read both catalogues and neither carries an access-level field, so no category clause is emitted and the filter is the resource clause alone. With the restriction axis missing, the resource axis carries governance it was never designed to carry, and a record belonging to a community-governed resource and a co-contributing one is returned in full to a principal holding only the latter.
-
-So the condition is a fact about indexed data that can change without either repository being touched, in both directions: it closes when a category field is indexed, and it reopens if one is dropped. Stated rather than implied for that reason.
-
-**Tracing the branches is what makes this cheap.** Take a record carrying resource values `[A, B]`, where `A` is community-governed and the principal holds only `B`.
-
-- **Where the record carries a category marking**, the category clause refuses the reader whichever cohort brought them, and the resource quantifier does not matter.
-- **Where it does not**, the record matches no concrete category value and classifies as the residual `open`. The resource quantifier is then the only thing between the principal and the record: existential matches through `B` and returns it, universal sees `{A, B}` is not contained in `{B}` and refuses.
-
-So exposure needs **both** conditions, not one: a missing category marking **and** the existential reading. A marking makes the record safe on its own; in its absence the quantifier decides by itself.
-
-An earlier version of this paragraph said the quantifier changed neither branch, which assumed its own conclusion: that is true only if the resource clause matches either way, which is only true under the existential reading, which is the reading under debate. The per-record category marking is still the condition worth acting on, because it is the one fixable by a deployment and it closes the question whichever way the model is described. Today it is absent.
-
-Nothing on the filter-compilation path (`compileFilter`/`buildQuery`) carries any cardinality instrumentation at all, so this happens with no code change, no error and no diff to review. `resolveHits`'s `isArray` warning does not cover it: it is response-shaping, fires only for a field present in the selection set, and a field used solely in a filter clause is never selected. The Usher adapter cannot see it either, since cardinality is an index-side fact neither service holds.
-
-**Evidence boundary.** The emitted queries above are executed. Document-level matching of `terms` over a multi-valued field is Elasticsearch's defined behaviour rather than something run against a live index here, and no integration test covers it. That test is what would close this properly.
-
-**The nesting half of this entry is closed and the reason it closed is worth keeping.** It read as one defect with two mechanisms, and only one was fixable in the compiler: whether a clause is wrapped as `nested` is decided by a list that is now derived from the mapping at every call site, `getAllData` included, and absent rather than empty is refused. Cardinality is not fixable the same way, because Elasticsearch has no array type and the mapping therefore carries no signal to validate against. So what remains is a **deployment precondition** rather than a property that can be asserted by the software, which is a different kind of blocker from the one originally described by this entry and should be resolved with Usher as a contract question rather than closed here by a code change.
-
-### No structured request logging exists
-
-**Canonical entry:** `.dev/roadmap.md` § Structured request logging as a prerequisite for ABAC
-**Why it blocks Usher:** access-denial events and platform-admin bypass events both need somewhere to land, and Usher requires cross-system correlation by user id. Retrofitting the logging shape after enforcement ships is the wrong order, which that roadmap entry already argues. A bypass with no audit trail is not an acceptable production state.
+**Nothing here blocks now.** The last two entries are resolved or narrowed: the multi-valued one is under [Resolved](#resolved-recorded-so-it-is-not-re-litigated), and the logging one under [Constrains the design](#constrains-the-design-not-blocking).
 
 ---
 
 ## Constrains the design, not blocking
+
+### The per-request event is not built, and its principal field needs reconciling first
+
+**Canonical entry:** `.dev/roadmap.md` § Structured request logging as a prerequisite for ABAC
+**Effect:** denials and refusals already land as structured `access_enforcement.*` events. The per-request event does not exist yet: its principal is the server-derived `sub`, named `actorId` or to match it, never the client-supplied `userId`, and it is reconciled with Usher before it is built. Bypass events still need a destination, which waits on how an adapter learns that a principal is an Usher administrator.
 
 ### `resolveHits` requests the whole `_source` envelope for prefixed catalogues
 
@@ -89,6 +57,12 @@ Two entries stood in that list and are now closed. **`disableFilters` bypassable
 Recorded rather than deleted because this file is an index, and both lines had outlived the canonical entries they pointed at. An index entry for a resolved defect is worse than a missing one: it reads as a live finding and there is nothing left to follow the pointer to.
 
 ## Resolved, recorded so it is not re-litigated
+
+### A field becoming multi-valued could widen the enforcement clause
+
+**Resolved for the Usher adapter.** Under the settled category model, an extra value cannot widen access through categories: the rendering excludes a record when any of its resources lacks a category matched by the record, and no resource's unmarked records pass by matching another resource's category, multi-valued records included (Usher's `.dev/design/decisions.md`, the rendering under the category model), covered by the Bridge's rendering conformance suite. The one clause relying on a single value per record is the resource clause. It is held by the adapter's startup check, which refuses a catalogue holding records with more than one resource value (`modules/usher-adapter/src/indexProblemsOf.ts`, tested in `startup.test.ts` and `integration-tests/server`), and by the rendering's exclusion of records holding a known resource missing from the principal's grants (Usher's `.dev/design/adapter-integration.md`, the four checks on a resource field). What remains is a second value registered nowhere, held by the contract.
+
+**No canonical entry.** The `.dev/tech-debt.md` entry indexed here, on a wrong or missing `nestedFieldNames`, was removed once its access-control half closed: nesting is derived from the mapping at every call site, and the adapter refuses at startup any resource or condition field inside a nested mapping. Both the positive match on held resources and the exclusion of unheld ones fail closed on a wrong field or a second value, by design (Usher's `.dev/design/adapter-integration.md`, the failure table). What remained, a filter outside enforcement matching any value of a multi-valued field, is Elasticsearch's defined matching rather than a defect.
 
 ### An empty grant set compiles to match-all
 

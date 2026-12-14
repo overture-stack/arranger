@@ -78,13 +78,13 @@ _Design work needed: define the interface between core and transport. The config
 
 ### Auth and field/record-level access control
 
-**Subsystem docs:** design, sequencing, and the scoped defect index now live in [`.dev/docs/arranger-auth/`](docs/arranger-auth/index.md). Key decision recorded there: enforcement belongs at the query-building boundary rather than the transport boundary, so the planned Beacon and REST adapters inherit it instead of reimplementing it, and the Usher adapter is a translator only. Three defects block building on the current seam, including a confirmed export-path bypass of `getServerSideFilter`.
+**Subsystem docs:** design, sequencing, and the scoped defect index live in [`.dev/docs/arranger-auth/`](docs/arranger-auth/index.md). Enforcement belongs at the query-building boundary rather than the transport boundary, so the planned Beacon and REST adapters inherit it instead of reimplementing it, and the Usher adapter is a translator only.
 
-_Priority: medium. Blocked on the Overture ABAC design and the core module boundary._
+_Priority: medium. Resource-level enforcement through Usher is built. Record-level narrowing comes after MVP, and field-level access is not designed._
 
-Arranger has no notion of who is querying or what they may see; server-side filters are an IoC escape hatch, not auth. Two safety defaults are not open questions and are built in from day one: fail closed on any enforcement failure, and every denial emits a structured log entry.
+Two safety defaults hold from the first implementation: any enforcement failure refuses the request, and every denial is logged as a structured `access_enforcement.*` event. The denial's principal is the server-derived `sub`, named `actorId` or to match it, never a client-supplied `userId`, and the per-request event is reconciled with Usher on that before it is built.
 
-[Detail: the open design questions, the Usher-owned decisions, and the `nestingPrefix` field-level incompatibility](docs/atlas/roadmap/auth-and-access-control.md#auth-and-fieldrecord-level-access-control)
+[Detail: what is settled, what stays open on each side, and the `nestingPrefix` field-level incompatibility](docs/atlas/roadmap/auth-and-access-control.md#auth-and-fieldrecord-level-access-control)
 
 ### Startup listing of each category's condition per catalogue
 
@@ -358,15 +358,13 @@ _Design question: does this live in Arranger itself (aggregated counters exposed
 
 ### Structured request logging as a prerequisite for ABAC
 
-_Priority: medium. Sequence before the auth/ABAC work above, not after._
+_Priority: medium. If it ships after 3.1, adopting its envelope changes the `access_enforcement.*` lines queried by every operator, and needs a migration section._
 
-The [Observability](#observability-metrics-tracing-and-usage-analytics-research) item above covers metrics and tracing; neither addresses a narrower, more immediate gap: **there is currently no structured per-request log at all** for a query request. Confirmed absent: nothing in the query resolvers (`resolveHits.js`, `resolveAggregations.ts`) or `apps/search-server` emits a structured event per request today. No log line anywhere in the request path includes user identity, request ID, catalogue name, SQON size, or hit count, which is the minimum context needed for anomaly detection and post-incident reconstruction.
+Access decisions already log as structured JSON lines, the `access_enforcement.*` events, carrying the request identifier and the principal's subject as `actorId`. What does not exist is one structured event per query request: nothing in the query resolvers (`resolveHits.js`, `resolveAggregations.ts`) or `apps/search-server` emits one, so no log line carries a request's catalogue, SQON size, hit count or duration, the minimum context for anomaly detection and post-incident reconstruction. The [Observability](#observability-metrics-tracing-and-usage-analytics-research) item covers metrics and tracing, not this.
 
-Scope: one structured log event per query request with fields `{ catalogId, queryType, sqonSize, hitsReturned, durationMs }`, extendable to include the acting principal once auth lands (the field can be established as absent/`null` now and populated later without a schema change). Unlike the full Observability item, this does not need OpenTelemetry or a `/metrics` endpoint: structured JSON to stdout is sufficient.
+Scope: one structured log event per query request with fields `{ catalogId, queryType, sqonSize, hitsReturned, durationMs }` and the principal as `actorId`. Structured JSON to stdout is enough; this does not need OpenTelemetry or a `/metrics` endpoint.
 
-The envelope around those fields is settled and is CloudEvents, agreed across Overture rather than for Arranger alone, since denial events have to correlate by principal across services. The fields above become `data` contents; the principal is `actorId` rather than `userId`, which is a trust boundary rather than a rename, because `saveSet` already takes a caller-asserted `userId`. Decisions, rejected alternatives, and the two things still owed by the shape are in [structured-logging.md](docs/atlas/roadmap/structured-logging.md).
-
-This is a genuine prerequisite, not just adjacent work: access denial events (see [Auth and field/record-level access control](#auth-and-fieldrecord-level-access-control)) need somewhere to land once ABAC ships, and that logging shape should exist before enforcement does, not be retrofitted after.
+The envelope is CloudEvents, agreed across Overture rather than for Arranger alone, since denial events have to correlate by principal across services. It arrives with the per-request event and not before, so the audit stream is designed once and the `access_enforcement.*` lines move to it once, with `actorType`, which tells an anonymous principal from a named one. The fields above become `data` contents. The principal is `actorId` rather than `userId`, which is a trust boundary rather than a rename, because `saveSet` already takes a caller-asserted `userId`. Usher reviews the field set against its `audit-events.md`: CloudEvents 1.0, `type` as `bio.overture.<entity>.<act>`, `actorId` and `actorType`, instance detail in `data`. Decisions, rejected alternatives, and the two things still owed by the shape are in [structured-logging.md](docs/atlas/roadmap/structured-logging.md).
 
 ### Structured logging for the remaining console calls
 

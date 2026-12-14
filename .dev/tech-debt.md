@@ -876,42 +876,14 @@ On a flat field the same expression double-negates to plain `in`, which on a mul
 **Fix:** Same shape as the `not-in`/`some-not-in` fix: correct the documented description first (state the cross-item behaviour explicitly, that a match can be satisfied by different nested items for different values) rather than changing behaviour, since `all` is public and a behaviour change is a breaking-change decision on its own. If a "one nested item holds every value" guarantee is ever needed, it is not expressible with the current operator set and would need new design, not a doc fix.
 **Standalone:** yes, as documentation. Not yet reference-checked against `docs/reference/03-building-sqon-queries.md`'s `all` row or `modules/sqon`'s `all` description; do that in the same pass as the fix.
 
-### A wrong or missing `nestedFieldNames` silently produces a flat filter against a nested mapping
-
-**File:** `modules/graphql-router/src/middleware/buildQuery/index.js` (`wrapFilter`, `:45-55`), fed from the catalogue's index mapping
-**Severity:** medium generally, high on the access-control path for the reason below.
-**Kind:** silent misconfiguration on the enforcement surface
-**Issue:** Whether the compiler emits a `nested` query is decided entirely by the `nestedFieldNames` argument passed into `buildQuery`, not by the shape of the field name. Confirmed by execution against the same field name with and without it:
-
-```
-nestedFieldNames=[]          {"terms":{"donors.tags":["a"],"boost":0}}
-nestedFieldNames=['donors']  {"nested":{"path":"donors","query":{"bool":{"must":[{"terms":{"donors.tags":["a"],"boost":0}}]}}}}
-```
-
-A flat `terms` against a nested mapping matches nothing. So a wrong or missing entry is **fail-closed for a positive filter and fail-open for a negated one**, and an access-control filter expressed as an exclusion is exactly the negated case. The failure produces no error and no log line; the query simply returns the wrong set.
-
-**Concrete, not hypothetical: the Usher adapter's own enforcement clause is negated.** Its complement encoding (`must_not(terms(field, complement))`, the mechanism that turns a subset test into a disjointness test on a flat field) sits precisely on the fail-open side of this defect. A deployment whose `nestedFieldNames` omits or misconfigures the enforcement field silently widens access with no error, no log line, and nothing to review. The Usher Bridge's category check compares a catalogue's registration with the categories offered by each resource; it does not, and structurally cannot, verify `nestedFieldNames`, since that is Arranger catalogue configuration never seen by the Bridge.
-
-**A second index-side fact the query cannot see, found while verifying `in` for a consumer.** The emitted query is identical whether a field is single-valued or multi-valued, because Elasticsearch has no separate array type and the mapping does not distinguish them. So `in` on a single-valued identifier is an exact match, and the same clause on a multi-valued field is "carries **any** of these values". A resource identifier that becomes multi-valued through an indexing, pipeline, or mapping change silently widens every filter referencing it, with no code change, no error, and no diff to review.
-
-**Not covered by `resolveHits`'s isArray warning, checked directly.** That mechanism (`modules/graphql-router/src/mapping/resolveHits.js`) warns and coerces to the first element when an undeclared field returns 2+ values, but it is a response-shaping check: it only fires for a field actually present in the selection set, and stays silent at exactly one returned value. A field used only in a filter clause and never selected has no instrumentation at all, on either side of the count. Grepped: `isArray` appears nowhere in `compileFilter` or `buildQuery`.
-
-Both belong to one class: **the enforcement behaviour of a correct clause depends on index-side facts the query cannot express**, so they are assertions a deployment must guarantee rather than properties the filter establishes.
-
-This makes the correctness of `nestedFieldNames` part of the enforcement surface rather than query-builder detail, which is not how it currently reads anywhere.
-**Nesting is guarded; cardinality is not, and this entry is open for it.** Every call site derives nesting from the mapping, and `getAllData` throws rather than accepting an absent list, because `buildQuery` defaults the argument to `[]` and would otherwise emit the flat filter with nothing raised. A startup comparison of the mapping-derived and file-derived lists is not a fix: they can disagree only where the mapping extension falls back to file configuration, whose `type` carries no meaning.
-
-**Fix:** cardinality drift cannot be validated against the mapping, which carries no signal for it: Elasticsearch has no array type, so `isArray` is a configuration claim rather than a mapping fact and `extendMapping.ts` defaults it to `null` precisely because undeclared is not a confirmed single-value. The chosen check is a bounded sampling query against the live index at catalogue load: once, after the catalogue is marked available, and report-only, with no schedule. It is the same class of live-versus-configured drift as the mapping-drift detector in `.dev/roadmap.md`. Until then it stays a deployment precondition to document explicitly rather than a property the software can assert.
-**Standalone:** yes.
-
 ### Whether `nestingPrefix` is applied to a nested-field list before or after it is passed is decided per call site, with nothing naming the rule
 
 **Files:** `modules/graphql-router/src/middleware/buildQuery/index.js:305-311`; `modules/graphql-router/src/mapping/resolveHits.js:260` and `:286`; `modules/graphql-router/src/mapping/resolveAggregations.ts:95-98`
-**Severity:** low today, and the same family as the `nestedFieldNames` entry above, which is why it is worth recording before it produces its own instance.
+**Severity:** low today, and the same family as a wrong nested-field list, which is why it is worth recording before it produces its own instance.
 **Kind:** unstated invariant across call sites
 **Issue:** `buildQuery` applies the prefix to the nested-field list itself, so every caller passes the **raw** list plus `nestingPrefix` as separate arguments. `resolveAggregations` and `getAllData` both do exactly that. `resolveHits` also passes the raw list on the query path, but separately computes a prefixed copy for `nested_path` when it requests `_source`, because that one needs the real Elasticsearch path rather than the configured one. So the same value exists in two forms in one function, each correct for its own use, and which form a new call site needs is discoverable only by reading two existing call sites that differ and inferring the rule from the difference.
 
-The concrete hazard is pre-applying before calling `buildQuery`, which is the intuitive reading of `resolveHits` if a reader happens to land on the prefixed copy. `buildQuery` would then prefix an already-prefixed list, producing paths that exist in no mapping, which matches nothing: no rows for a positive clause and every row for a negated one. That is the identical failure mode and identical direction as the `nestedFieldNames` defect, reached through a different mistake.
+The concrete hazard is pre-applying before calling `buildQuery`, which is the intuitive reading of `resolveHits` if a reader happens to land on the prefixed copy. `buildQuery` would then prefix an already-prefixed list, producing paths that exist in no mapping, which matches nothing: no rows for a positive clause and every row for a negated one. That is the failure a wrong nested-field list produces, reached through a different mistake.
 
 **Fix:** state the rule where a caller will meet it, in a comment on `buildQuery`'s signature rather than in any one call site: the list it receives is raw and it owns applying the prefix. Worth checking the other `applyNestingPrefixToFieldNames` callers in the same pass, since this was found while verifying one of them rather than by looking for it.
 **Standalone:** yes, as documentation. A stronger version would make the two forms distinguishable by type rather than by name, which is a larger change and not obviously worth it at three call sites.
