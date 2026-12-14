@@ -67,7 +67,7 @@ const localsFor = (accessFor: AccessFor, result: Enforcement): Record<string, un
 };
 
 suite('the log events', () => {
-	for (const [description, accessFor, result, userId, suspended, credential] of [
+	for (const [description, accessFor, result, actorId, suspended, credential] of [
 		[
 			'a narrow result, for a signed-in principal',
 			signedInAna,
@@ -106,6 +106,7 @@ suite('the log events', () => {
 			assert.deepEqual(lines, [
 				{
 					fields: {
+						actorId,
 						capability: 'record.view',
 						catalogue: 'records',
 						credential,
@@ -113,7 +114,6 @@ suite('the log events', () => {
 						readPath: 'hits',
 						requestId: REQUEST_ID,
 						suspended,
-						userId,
 					},
 					level: 'info',
 					message: EVENTS.permitted,
@@ -136,6 +136,7 @@ suite('the log events', () => {
 			assert.deepEqual(lines, [
 				{
 					fields: {
+						actorId: null,
 						capability: 'record.view',
 						catalogue: 'records',
 						credential: 'none',
@@ -143,7 +144,6 @@ suite('the log events', () => {
 						reason,
 						requestId: REQUEST_ID,
 						suspended: false,
-						userId: null,
 					},
 					level: 'info',
 					message: EVENTS.denied,
@@ -167,13 +167,13 @@ suite('the log events', () => {
 			assert.deepEqual(lines, [
 				{
 					fields: {
+						actorId: null,
 						capability: 'record.view',
 						catalogue: 'records',
 						credential: 'unconfirmed',
 						readPath,
 						requestId: REQUEST_ID,
 						suspended: true,
-						userId: null,
 					},
 					level: 'warn',
 					message: EVENTS.unavailable,

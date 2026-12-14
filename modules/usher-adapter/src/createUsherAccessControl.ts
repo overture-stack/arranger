@@ -94,13 +94,13 @@ const requestFieldsOf = ({
 	principal: UsherPrincipal;
 	readPath: string | undefined;
 }) => ({
+	actorId: subjectToLog(principal),
 	capability,
 	catalogue: catalogueId,
+	credential: principal.credential,
 	readPath: readPath ?? null,
 	requestId: typeof locals.requestId === 'string' ? locals.requestId : null,
-	credential: principal.credential,
 	suspended: principal.suspended,
-	userId: subjectToLog(principal),
 });
 
 /**

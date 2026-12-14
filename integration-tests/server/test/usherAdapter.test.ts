@@ -469,7 +469,7 @@ suite('the Usher adapter through the GraphQL router', { concurrency: false }, ()
 					[
 						...new Set(
 							lines.map(({ fields, message }) =>
-								JSON.stringify([message, fields['userId'], fields['readPath']]),
+								JSON.stringify([message, fields['actorId'], fields['readPath']]),
 							),
 						),
 					],
@@ -1202,7 +1202,7 @@ suite('the failure cases', { concurrency: false }, () => {
 						message,
 						fields['readPath'],
 						fields['suspended'],
-						fields['userId'],
+						fields['actorId'],
 					]),
 					[[EVENTS.unavailable, 'export', true, null]],
 				);
