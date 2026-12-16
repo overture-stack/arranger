@@ -57,7 +57,7 @@ export const HANDLER_REPORTED_EVENT = 'mcp.handler_reported';
  *
  * The message carries request metadata only, such as tool and prompt names, resource URIs and protocol versions,
  * while no tool declares `x-mcp-header`. A tool that does puts its argument values into the SDK's mismatch message,
- * so its arguments must be kept out of this line before it ships.
+ * so its arguments must be kept out of the logs, the debug line's `err` included, before it ships.
  *
  * @param err - The error the handler reported.
  * @returns The log fields for the warn line.
