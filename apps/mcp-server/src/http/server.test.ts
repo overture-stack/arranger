@@ -7,7 +7,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { McpServer } from '@modelcontextprotocol/server';
 import { z as zod } from 'zod';
 
-import { hostAsUrlAuthority, startMcpHttpServer, type McpHttpServer } from '#http/server.js';
+import { handlerReportedFields, hostAsUrlAuthority, startMcpHttpServer, type McpHttpServer } from '#http/server.js';
 import { type ArrangerMcpConfig } from '#utils/config.js';
 
 const MAX_BODY_BYTES = 1024;
@@ -371,6 +371,19 @@ suite('startMcpHttpServer serving a modern client', () => {
 		const result = await client.callTool({ name: 'echo', arguments: { value: 'hello' } });
 
 		assert.deepEqual(result.content, [{ type: 'text', text: 'echoed hello' }]);
+	});
+});
+
+suite('handlerReportedFields', () => {
+	test('carries the event name and the message and no stack, so the warn line stays one parseable line', () => {
+		// Given the handler reports an error with a stack
+		const err = new Error('Method not allowed.');
+
+		// When the warn-line fields are built
+		const fields = handlerReportedFields(err);
+
+		// Then the line names its event and the SDK's message, and holds no stack
+		assert.deepEqual(fields, { event: 'mcp.handler_reported', message: 'Method not allowed.' });
 	});
 });
 
