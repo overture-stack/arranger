@@ -1,6 +1,7 @@
 import { localhostAllowedHostnames, localhostAllowedOrigins } from '@modelcontextprotocol/server';
 import { z as zod } from 'zod';
 
+import { logLevelSchema } from '#utils/logLevel.js';
 import { createLogger } from '#utils/logger.js';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -128,12 +129,7 @@ const envSchema = zod.object({
 			.optional()
 			.default(DEFAULT_MAX_BODY_BYTES),
 	),
-	LOG_LEVEL: zod
-		.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'], {
-			error: 'LOG_LEVEL must be one of: trace, debug, info, warn, error, fatal',
-		})
-		.optional()
-		.default('info'),
+	LOG_LEVEL: logLevelSchema,
 });
 
 /**
