@@ -82,6 +82,8 @@ _Design work needed: define the interface between core and transport. The config
 
 _Priority: medium. Blocked on the Overture ABAC design and the core module boundary._
 
+Tickets: overture-stack/admin#320 covers the CRE part of this entry, access control for the CRE's ICGC-ARGO deployment, including merging the Usher adapter. The rest of the entry is not CRE work.
+
 Arranger has no notion of who is querying or what they may see; server-side filters are an IoC escape hatch, not auth. Two safety defaults are not open questions and are built in from day one: fail closed on any enforcement failure, and every denial emits a structured log entry.
 
 [Detail: the open design questions, the Usher-owned decisions, and the `nestingPrefix` field-level incompatibility](docs/atlas/roadmap/auth-and-access-control.md#auth-and-fieldrecord-level-access-control)
@@ -89,6 +91,8 @@ Arranger has no notion of who is querying or what they may see; server-side filt
 ### Browser portals and token custody for controlled-data deployments
 
 _Priority: not yet set. Team decision needed; no code written._
+
+Tickets: overture-stack/admin#308 covers the CRE part of this entry, the MCP delegation decisions, including whether a portal backend holds the token. The rest of the entry is not CRE work.
 
 Arranger's components call the search server directly from the browser (`modules/components/src/DataContext`), so a portal built on them (Stage, the iMicroSeq portal, the Ontario Hereditary Cancer Research Network's researcher interface) that passes the person's token to the page is a client that cannot keep a secret. Under Usher's delegated-access rules (`.dev/design/delegated-access.md` in Usher's repository), such a client receives no token at all in a deployment holding controlled data, Usher's most restricted tier, until that kind of client is decided.
 
@@ -275,6 +279,8 @@ Full detail, including `build_sqon`'s as-built scope and the deferred TOON evalu
 ### MCP server Kubernetes deployment readiness
 
 _Priority: not yet set. Design complete; nothing built._
+
+Tickets: overture-stack/admin#297 (the readiness route, in the CRE pilot release) and overture-stack/admin#308 (Helm charts, for the CRE's ICGC-ARGO deployment).
 
 `apps/mcp-server` builds into a Docker image (`docker/Dockerfile.jenkins`, `mcp-server` stage, exposes port 3100) but has no liveness/readiness endpoint for Kubernetes probes, and no Helm values or manifest exist in `overture/infra`.
 
@@ -549,6 +555,8 @@ What stays here: Phase 0's spikes in `.dev/docs/mcp-host/`, which run `apps/mcp-
 ### MCP evaluation harness
 
 _Priority: not yet set. Plan drafted; nothing implemented. Deferred 2026-10-07 in favour of the CRE. Builds on the MCP host item above._
+
+Tickets: overture-stack/admin#310 (the CRE's Internal QA Report (Aim 1), which carries the harness).
 
 `eval`, built in the CRE repository or in this one (undecided): runs a changing `apps/mcp-server` against a frozen dataset and a pinned model, so a change is kept or reverted on evidence. Contract checks in `integration-tests/mcp-server` gate CI; model-driven runs report but never gate.
 
