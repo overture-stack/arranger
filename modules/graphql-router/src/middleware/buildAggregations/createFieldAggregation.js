@@ -39,6 +39,46 @@ const createNumericAggregation = ({ type, esFieldName, fieldName, graphqlField }
 	};
 };
 
+/**
+ * Compiles a bucket's `filter_by_term` SQON whole, as the query's own filter compiles: prefixed, normalized and
+ * compiled from its root, so the root operator means what it says. A single condition at the root compiles as that
+ * condition, an `or` as any of its children, a `not` as none of its children, and an `and` as all of them.
+ *
+ * A filter carrying no `op` (absent, `null` or `{}`, which the caller's check has already let through as no filter)
+ * restricts nothing, so every document in the bucket counts. The filter compiles with no nested field paths, so a
+ * condition on a nested field matches nothing here; see the tech-debt entry on a field aggregation's own filter.
+ *
+ * @param {object} args
+ * @param {boolean} [args.enableSets] whether saved sets are enabled.
+ * @param {string[]} [args.legacyDateFieldNames] date fields named by their real engine paths.
+ * @param {string} [args.nestingPrefix] prefix applied to the filter's field names.
+ * @param {string[]} [args.rootFieldNames] names exposed beside the nesting envelope.
+ * @param {string} [args.setsIndex] the catalogue's own sets index.
+ * @param {object} args.sqon the filter as the client sent it, already checked against SQON's schema.
+ * @param {string[]} [args.unlistedRootFieldNames] top-level names beside the envelope that are not exposed.
+ * @returns {object} an engine query for the bucket's filter aggregation.
+ */
+const compileTermFilter = ({
+	enableSets,
+	legacyDateFieldNames,
+	nestingPrefix,
+	rootFieldNames,
+	setsIndex,
+	sqon,
+	unlistedRootFieldNames,
+}) =>
+	sqon.op
+		? opSwitch({
+				enableSets,
+				filter: normalizeFilters(
+					applyNestingPrefixToSqon(sqon, nestingPrefix, rootFieldNames, unlistedRootFieldNames),
+				),
+				legacyDateFieldNames,
+				nestedFieldNames: [],
+				setsIndex,
+			})
+		: { bool: {} };
+
 const createTermAggregation = ({
 	disableClientFilters,
 	enableSets,
@@ -94,33 +134,20 @@ const createTermAggregation = ({
 		assertApplicableFilterIsSqon({ clientSideFilter: givenTerms, disableClientFilters });
 		const rawTerms = givenTerms || [];
 		assertListedRootFields({ sqon: rawTerms, nestingPrefix, unlistedRootFieldNames });
-		const terms = rawTerms.op
-			? applyNestingPrefixToSqon(rawTerms, nestingPrefix, rootFieldNames, unlistedRootFieldNames)
-			: rawTerms;
-
-		const aggsFilters = terms?.content?.map((sqonFilter) =>
-			opSwitch({
-				enableSets,
-				filter: normalizeFilters(sqonFilter),
-				legacyDateFieldNames,
-				nestedFieldNames: [],
-				setsIndex,
-			}),
-		);
 
 		innerAggs = {
 			...innerAggs,
-			...(terms
-				? {
-						term_filters: {
-							filter: {
-								bool: {
-									must: aggsFilters,
-								},
-							},
-						},
-					}
-				: {}),
+			term_filters: {
+				filter: compileTermFilter({
+					enableSets,
+					legacyDateFieldNames,
+					nestingPrefix,
+					rootFieldNames,
+					setsIndex,
+					sqon: rawTerms,
+					unlistedRootFieldNames,
+				}),
+			},
 		};
 	}
 

@@ -250,10 +250,16 @@ const noFilterBaselineFor = (pathName: ReadPathName): unknown =>
 	pathName === 'saved sets' ? { content: [], op: 'and' } : undefined;
 
 /**
- * The paths compiling a lone condition at the root. Facet building and a bucket's `filter_by_term` read a filter's
- * root as a group, so a lone condition fails there as a problem on the server, never as the client's mistake.
+ * The paths compiling a lone condition at the root. Facet building reads a filter's root as a group, so a lone
+ * condition fails there as a problem on the server, never as the client's mistake.
  */
-const PATHS_SERVING_A_LONE_CONDITION: ReadPathName[] = ['download', 'hits', 'network search', 'saved sets'];
+const PATHS_SERVING_A_LONE_CONDITION: ReadPathName[] = [
+	"a bucket's filter_by_term",
+	'download',
+	'hits',
+	'network search',
+	'saved sets',
+];
 
 /** Filters a client might send that SQON's schema refuses. */
 const REFUSED_FILTERS: [string, unknown][] = [

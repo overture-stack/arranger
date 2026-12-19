@@ -1052,10 +1052,10 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 
 ### `buildAggregations` crashes when the SQON root is a leaf filter clause
 
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`); `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (a bucket's `filter_by_term`)
+**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`)
 **Severity:** medium (valid SQON rejected with an opaque error; hits and aggregations paths behave inconsistently)
 **Kind:** bug
-**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. A bucket's `filter_by_term` makes the same assumption (`terms?.content?.map`) and fails the same way. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
+**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
 **Fix:** Accept a valid SQON as written on every read path: read the root through the SQON reader, so a single condition is one root conjunct, as the hits path already treats it. Never wrap it in a group to make it fit.
 **Side effects, part of the same fix:**
 
@@ -1070,8 +1070,8 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (the `term_filters` aggregation)
 **Severity:** low
 **Kind:** bug
-**Issue:** A field aggregation's own filter argument is compiled with `opSwitch({ nestedFields: [] })`, a key not read by `opSwitch`, so `nestedFieldNames` arrives undefined. A filter there carrying a pivot that names a field therefore fails with a `TypeError` instead of compiling or being refused with the pivot rule.
-**Fix:** Pass the key `nestedFieldNames`, as the aggregation path's other `opSwitch` calls do, and add a test with a pivoted filter on that argument.
+**Issue:** A field aggregation's own filter (a bucket's `filter_by_term`) compiles with no nested field paths (`nestedFieldNames: []`), so a condition on a nested field matches nothing there, and a pivot naming one is refused.
+**Fix:** Pass the catalogue's nested field names, as the aggregation path's other `opSwitch` calls do, and add tests with a condition on a nested field and a pivoted filter on that argument.
 **Standalone:** yes
 
 ### `GraphQLEndpointOptions` escape hatch
@@ -1393,15 +1393,6 @@ It also has no dot boundary, so a singly nested facet on `donors` selects a clau
 With exactly one sibling filter those are equivalent, which is why the naive fix looks harmless on the existing fixtures. With two or more sibling filters they are not, so "fixing" the coercion silently changes query semantics from OR to AND-on-top-of-OR for multi-filter depth-2 aggregations. That is a behavioural change to filtered aggregation counts, not a typo repair.
 **Fix:** Select by the facet's innermost nested path with a dot boundary, once the entry above has decided which mechanism owns filtering at that level; selecting at depth 2+ before then applies the same clauses twice with different operators. The minimal fix for a facet's deeper clauses, compiling each term filter with the nested paths below the facet's innermost path, leaves this selection alone on purpose.
 **Standalone:** no; it waits on the entry above.
-
-### A bucket's `filter_by_term` must name fields under the catalogue's nesting prefix
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (`createTermAggregation`, `term_filters`)
-**Severity:** low
-**Kind:** correctness
-**Issue:** A bucket's `filter_by_term` filter is compiled as the client sent it, with no `nestingPrefix` applied, while the query and every other facet filter are compiled under the prefix. On a catalogue with a `nestingPrefix`, its clauses name fields the index does not hold, so a bucket's `term_filters` count reads every clause against a missing field. Established from the code rather than from a deployed instance.
-**Fix:** Apply `applyNestingPrefixToSqon` to the `filter_by_term` filter before compiling it, as `buildAggregations` does for the client filter, and cover it with a facet under a prefix.
-**Standalone:** yes
 
 ### `saveSet` performs no structured logging on a sensitive, persistent write
 
