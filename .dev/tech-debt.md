@@ -1065,13 +1065,18 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 
 ### `buildAggregations` crashes when the SQON root is a leaf filter clause
 
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js:88`
+**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`); `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (a bucket's `filter_by_term`)
 **Severity:** medium (valid SQON rejected with an opaque error; hits and aggregations paths behave inconsistently)
 **Kind:** bug
-**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
-**Fix:** Normalize a root-level leaf by wrapping it in `{ op: 'and', content: [leaf] }` before (or inside) `buildAggregations`, matching the hits path's tolerance. The MCP query builder could defensively wrap root leaves too, but the canonical fix belongs in Arranger.
-**Downstream workaround to delete when this is fixed (2026-08-10):** `build_sqon` now works around it. `normalizeRoot` in `apps/mcp-server/src/mcp/buildSqonTool.ts` wraps a root leaf in an `and` group on output, because `reduceSqon` unwraps single-item groups and a one-clause build would otherwise emit a bare leaf that works for `queryType: "hits"` and fails for `"aggregations"` and `"both"`. It carries a `TODO` pointing here. Delete it once `buildAggregations` handles a leaf root, and drop the corresponding assertions in `buildSqonTool.test.ts`. Until then, note that every SQON `build_sqon` emits is `and`-wrapped even for a single condition, which is why its `summary` and a hand-written equivalent SQON differ in shape while meaning the same thing.
-**Standalone:** yes; small fix in `buildAggregations` plus a unit test for a root-leaf SQON. Removing the mcp-server workaround is a separate, optional follow-up: it stays correct either way.
+**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. A bucket's `filter_by_term` makes the same assumption (`terms?.content?.map`) and fails the same way. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
+**Fix:** Accept a valid SQON as written on every read path: read the root through the SQON reader, so a single condition is one root conjunct, as the hits path already treats it. Never wrap it in a group to make it fit.
+**Side effects, part of the same fix:**
+
+- `build_sqon`'s `normalizeRoot` (`apps/mcp-server/src/mcp/buildSqonTool.ts`) wraps a one-clause build in an `and` group only to avoid this crash. Delete it and its assertions in `buildSqonTool.test.ts`, and reword `integration-tests/mcp-server/test/buildSqon.ts` case 17, whose comment names the wrap. Until then, every SQON `build_sqon` emits is `and`-wrapped even for a single condition, which is why its `summary` and a hand-written equivalent SQON differ in shape while meaning the same thing.
+- `execute_query` forwards a client's filter as written and needs no wrapper of its own: once this is fixed, a lone condition with facets works. Add an `integration-tests/mcp-server` case running one with `queryType: "aggregations"`.
+- SQONViewer fails on the same shape; see [its entry](#sqonviewer-requires-the-top-level-sqonnode-to-always-be-a-combination-crashes-on-a-bare-leaf).
+
+**Standalone:** no; the facet rebuild on the SQON reader carries it, with the side effects above in the same change.
 
 ### A field aggregation's own filter must compile with the catalogue's nested fields
 

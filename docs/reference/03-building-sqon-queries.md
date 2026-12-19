@@ -349,3 +349,5 @@ Use `not-in` directly for value exclusion. Reserve `not { ... }` for negating op
 ## Going deeper
 
 The [SQONs in Detail](./04-sqon-in-detail.md) reference covers everything not needed for everyday use: operator aliases, the `pivot` property for nested field queries, accepted value shapes and their edge cases, and the rules for what Arranger currently tolerates in passthrough extra keys.
+
+To read a SQON in code, one node at a time, with each node's place in the tree and every operator alias in its canonical form, use `readSqon` from `@overture-stack/sqon`: see [Reading a SQON node by node](https://github.com/overture-stack/arranger/blob/main/modules/sqon/README.md#reading-a-sqon-node-by-node) in its README.

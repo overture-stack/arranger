@@ -69,6 +69,106 @@ switch that only checks canonical strings can accept a query that then silently 
 "unsupported operator" branch. Call the exported `normalizeSqonNode()` yourself if you have a reason
 to use `SqonSchema.parse()` without the builder.
 
+### Reading a SQON node by node
+
+`readSqon(sqon)` checks a SQON against the schema one node at a time and returns a reading: one visit per
+node, in written order, each saying where its node sits. Code that walks a SQON reads it through `readSqon`
+rather than descending `content` itself, so a root that is a single leaf, an empty group and an aliased
+operator all reach that code: the first two as written, and the alias under its canonical operator, its node
+unchanged. No node is skipped. The terms used here are defined under [Terms](#terms).
+
+```ts
+import { readSqon } from '@overture-stack/sqon';
+
+const sqon = {
+	content: [
+		{ content: { fieldName: 'study', value: ['A'] }, op: '=' },
+		{ content: [{ content: { fieldName: 'tier', value: ['1'] }, op: 'in' }], op: 'not' },
+	],
+	op: 'and',
+};
+
+const { visits } = readSqon(sqon);
+```
+
+| `index` | `kind`  | `op`              | `location` | `negations` | `ancestors`, each `op` and `pivot` |
+| ------- | ------- | ----------------- | ---------- | ----------- | ---------------------------------- |
+| 0       | `group` | `and`             | `[]`       | 0           | none                               |
+| 1       | `leaf`  | `in`, written `=` | `[0]`      | 0           | `and`, `null`                      |
+| 2       | `group` | `not`             | `[1]`      | 0           | `and`, `null`                      |
+| 3       | `leaf`  | `in`              | `[1, 0]`   | 1           | `and`, `null`; `not`, `null`       |
+
+Each visit also carries `node`, the input's own object by reference; `pivot`, the node's own pivot or `null`;
+`parentIndex`; and `childIndexes`, its children's indexes in written order. `kind` narrows `node` and `op`: a
+group's node is a `SqonCombination`, and a leaf's node is a `SqonLeaf` and its `op` a field operator.
+
+- **Total, or refused.** `readSqon` accepts exactly what `SqonSchema` accepts, aliases included, and throws a
+  `SqonReadError` for anything else. It never returns part of a reading.
+- **Every node, once, in written order.** Visits are pre-order, children in written order, the root at
+  index 0. `readSqon` takes no options, so nothing can be skipped, filtered or stopped early.
+- **Polarity and ancestry on every visit.** Each visit carries `negations`, how many enclosing groups are
+  `not`, and the `op` and `pivot` of each enclosing group in `ancestors`, so code collecting the leaves on
+  a field can tell which are negated and which hold only within a pivoted group.
+- **Empty groups as written.** An empty `and`, `or` or `not` is one visit with no children, wherever it sits.
+  The reader never drops, flattens or rewrites one; see [Empty groups](#empty-groups) for what one means.
+- **Read-only.** `readSqon` never changes its input, and the reading, each visit and each list in a visit are
+  frozen. It reads raw and normalized SQONs alike, and normalizes neither.
+- **Bounded.** A SQON nesting deeper than `SQON_MAX_DEPTH` JSON levels is refused before any node is read.
+
+A `SqonReadError` names the rule broken in `problem`, and where in `location`, a path of SQON's own keys and
+list indexes, such as `['content', 1, 'op']`. Its message says both and never repeats a value from the SQON, so it
+can be shown to whoever sent the SQON.
+
+| `problem`  | The SQON holds                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `content`  | A group whose `content` is not a list                                                                                                                                     |
+| `depth`    | More than `SQON_MAX_DEPTH` JSON levels; checked before anything else                                                                                                      |
+| `leaf`     | A leaf refused by its operator's schema: a `null` value, a `between` without exactly two values, an `all` with none, no `fieldName`, or a `wildcard` without `fieldNames` |
+| `node`     | A node that is not an object, such as `null`, a string or a list                                                                                                          |
+| `operator` | No `op`, or one outside SQON's operators and their aliases, such as `nand` or `AND`                                                                                       |
+| `pivot`    | A `pivot` that is neither a string nor `null`                                                                                                                             |
+
+`foldSqon(reading, { group, leaf })` folds a reading bottom-up into a value of your own: each leaf
+once, and each group once with its children's results in written order. It refuses anything but a reading
+returned by `readSqon`, a copy of its visits included, with a `TypeError`.
+
+```ts
+import { foldSqon, readSqon } from '@overture-stack/sqon';
+
+// 'and(in, not(in))' for the SQON above: its shape, with every alias in its canonical form
+const shape = foldSqon<string>(readSqon(sqon), {
+	group: ({ op }, children) => `${op}(${children.join(', ')})`,
+	leaf: ({ op }) => op,
+});
+```
+
+#### Using a reading in access control
+
+- **Rewrite only the client's filter.** Logic that drops or changes nodes, such as a facet leaving out its
+  own field, applies to the filter the client sent. The access filter is joined afterwards with `and`, whole and
+  unchanged. Compiling and normalizing it are not rewriting it.
+- **Remove only what cannot widen the filter past its purpose.** Dropping a root conjunct leaves the rest
+  meaning what it meant; dropping a leaf under a `not`, or inside a pivoted group, does not. Read
+  `negations` and the ancestors' pivots before removing anything, and leave whole any group you cannot rewrite
+  soundly.
+- **Decide what an empty group means by [Empty groups](#empty-groups).** The reader only reports one. Refuse an
+  access filter that holds one anywhere, since an empty group matches everything.
+- **Express a denial yourself.** Answer a principal with no access with
+  [`SqonBuilder.matchNothing(fieldName)`](#match-none-filters) before any filter is built; never rely on the
+  reader to refuse one.
+
+#### Terms
+
+Each of these words has one meaning throughout this package's API and documentation.
+
+| Term          | Means                                                                                                                                               | Not to be confused with                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| group         | A `SqonCombination`: an `and`, `or` or `not` around a list of nodes, which may be empty                                                             |                                                                                                               |
+| leaf          | A `SqonLeaf`: one test on one or more fields, such as an `in` or a `wildcard`. Arranger's documentation calls it a filter clause                    | "filter", which the codebase also uses for a whole SQON; an Usher category's condition, which is a whole SQON |
+| negations     | How many of the groups enclosing a node are `not`                                                                                                   | a `not-in` or `some-not-in` leaf's own negation, which `negations` does not count                             |
+| reading       | The checked, complete list of visits returned by `readSqon`                                                                                         | a walk in progress, which a consumer never sees                                                               |
+| root conjunct | Each child of the root, when the root is an `and` without a pivot; otherwise the root itself. Each one must hold on its own for a document to match | a member of a deeper `and`, or of a pivoted root `and`, which is one root conjunct whole                      |
+
 ### Building filters
 
 ```ts
@@ -133,10 +233,10 @@ touched. Pivot affects each one differently:
 | `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                     | Matches pivoted and unpivoted filters. |
 | `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter whose values are exactly those listed is removed; listing all its values plus others leaves an `in` with no values, which matches nothing; listing only values it does not hold leaves it unchanged. | Matches pivoted and unpivoted filters. |
 | `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored.                                                                                                                                                                    | Must match the given `pivot`.          |
-| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one condition, and the new filter must hold beside it.                                                                            | Never touches a pivoted filter.        |
+| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one root conjunct, and the new filter must hold beside it.                                                                        | Never touches a pivoted filter.        |
 
-Only the conditions of an unpivoted `and` must all hold, so only they can be replaced. A root that is an
-`or`, a `not`, a pivoted group or a filter on another field is one condition: `setFilter` keeps it whole and
+Only the root conjuncts of an unpivoted `and` must all hold, so only they can be replaced. A root that is an
+`or`, a `not`, a pivoted group or a filter on another field is one [root conjunct](#terms): `setFilter` keeps it whole and
 puts it in an `and` with the new filter, so setting a filter always narrows the match. Setting `sex` to `F` on
 a root matching study `A` or tier `1` gives `and[or[study A, tier 1], sex F]`. Such a root comes from the
 builder too, since it reduces an `and` holding one group to that group.
@@ -149,24 +249,32 @@ range. See [Building filters](#building-filters).
 
 A facet checkbox adds or removes one value of one field. Under `and`, two `in` filters on one field mean
 their intersection, so the helper below keeps a field's selected values in one `in` filter (see
-[Same-field merge rules](#same-field-merge-rules)). It reads them through `asCombination`, since the root may be a
-single filter, and as a list, since an `in` filter's value may be a single value.
+[Same-field merge rules](#same-field-merge-rules)). It reads them through `readSqon` (see
+[Reading a SQON node by node](#reading-a-sqon-node-by-node)), from the first unpivoted `in` filter on the field
+among the root conjuncts. The reading takes a root that is a single filter as readily as a group, and reports the
+alias `=` as `in`. The values come back as a list, since an `in` filter's value may be a single value.
 
 ```ts
-import { asCombination, isFieldFilter, SqonBuilder, type SqonNode } from '@overture-stack/sqon';
+import { isFieldFilter, readSqon, SqonBuilder, type SqonNode, type SqonVisit } from '@overture-stack/sqon';
+
+// A child of a root `and` without a pivot, or any other root
+const isRootConjunct = ({ ancestors, kind, op, pivot }: SqonVisit) =>
+	ancestors.length === 1
+		? ancestors[0]?.op === 'and' && ancestors[0]?.pivot === null
+		: ancestors.length === 0 && !(kind === 'group' && op === 'and' && pivot === null);
 
 const selectedValues = (sqon: SqonNode | null, fieldName: string) => {
-	const values = sqon
-		? asCombination(sqon).content.find(
-				(node) =>
-					isFieldFilter(node) &&
-					node.op === 'in' &&
-					node.content.fieldName === fieldName &&
-					node.pivot === undefined,
-			)?.content.value
-		: undefined;
+	const [values = []] = (sqon ? readSqon(sqon).visits : []).flatMap((visit) =>
+		isRootConjunct(visit) &&
+		visit.op === 'in' &&
+		visit.pivot === null &&
+		isFieldFilter(visit.node) &&
+		visit.node.content.fieldName === fieldName
+			? [visit.node.content.value]
+			: [],
+	);
 
-	return values === undefined ? [] : Array.isArray(values) ? values : [values];
+	return Array.isArray(values) ? values : [values];
 };
 
 const toggleValue = (sqon: SqonNode | null, fieldName: string, value: string): SqonNode => {
@@ -274,7 +382,8 @@ If something downstream needs the top level to always be a combination (for exam
 does `sqon.content.map(...)` assuming `content` is always an array), reach for `asCombination()`
 instead of a builder call for that specific construction: it wraps a lone node in a combination but
 never unwraps one that's already there, so the result's `content` is always an array, regardless of
-how many items it holds.
+how many items it holds. Code reading a SQON, whatever its root, reads it through `readSqon` instead: see
+[Reading a SQON node by node](#reading-a-sqon-node-by-node).
 
 ```ts
 import { asCombination, SqonBuilder, type SqonNode } from '@overture-stack/sqon';
@@ -287,12 +396,13 @@ function addFirstFilter(newFilter: SqonNode): SqonNode {
 
 ### Type reference
 
-| Type                | What it is                                                                          |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| `SqonNode`          | Plain JSON-serializable SQON data. Use in function signatures.                      |
-| `SqonBuilder`       | The factory object type. Use only when holding or passing the factory itself.       |
-| `SqonBuilderHandle` | The chainable handle returned by factory methods. Rarely needs explicit annotation. |
-| `SqonFieldFilter`   | A field-based leaf node (has `content.fieldName`). Used with `removeExactFilter`.   |
+| Type                | What it is                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `SqonNode`          | Plain JSON-serializable SQON data. Use in function signatures.                                  |
+| `SqonBuilder`       | The factory object type. Use only when holding or passing the factory itself.                   |
+| `SqonBuilderHandle` | The chainable handle returned by factory methods. Rarely needs explicit annotation.             |
+| `SqonFieldFilter`   | A field-based leaf node (has `content.fieldName`). Used with `removeExactFilter`.               |
+| `SqonLeaf`          | A leaf node, `wildcard` included: one test on one or more fields. A leaf's `node` in a reading. |
 
 ### Type guards
 

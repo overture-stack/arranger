@@ -21,6 +21,8 @@ export type {
 	SqonFieldOp,
 	SqonOpAlias,
 } from './operators/index.js';
+export { foldSqon, readSqon, SqonReadError } from './reader/index.js';
+export type { SqonEnclosingGroup, SqonReading, SqonVisit, SqonVisitKind } from './reader/index.js';
 export {
 	AllFilterSchema,
 	BetweenFilterSchema,
@@ -35,6 +37,6 @@ export {
 	SqonScalarValueSchema as SqonScalarSchema,
 	SqonScalarOrArrayValueSchema as SqonScalarOrArraySchema,
 } from './schema/constants.js';
-export type { SqonCombination, SqonNode, SqonScalar, SqonScalarOrArray } from './schema/index.js';
+export type { SqonCombination, SqonLeaf, SqonNode, SqonScalar, SqonScalarOrArray } from './schema/index.js';
 export { checkSqonDepth, SQON_MAX_DEPTH } from './schema/depth.js';
 export { SQON_SCHEMA_VERSION } from './version/index.js';
