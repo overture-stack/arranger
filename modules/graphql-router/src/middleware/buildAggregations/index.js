@@ -1,5 +1,6 @@
 import { get, isEqual } from 'lodash-es';
 
+import { applicableClientFilter } from '#mapping/utils/compileFilter.js';
 import { opSwitch } from '#middleware/buildQuery/index.js';
 import normalizeFilters from '#middleware/buildQuery/normalizeFilters.js';
 import {
@@ -174,10 +175,12 @@ const buildAggregations = ({
 		applyNestingPrefixToFieldNames(rawNestedFieldNames, nestingPrefix, rootFieldNames, unlistedRootFieldNames) ??
 		rawNestedFieldNames ??
 		[];
-	// Where client filters are disabled, no facet reads the client's filter, as the query does not.
-	const normalizedSqon = disableClientFilters
-		? undefined
-		: normalizeFilters(applyNestingPrefixToSqon(sqon, nestingPrefix, rootFieldNames, unlistedRootFieldNames));
+	// A facet reads the client's filter as the query applies it: none where client filters are disabled, and none
+	// for `null`, an absent filter or `{}`.
+	const clientFilter = applicableClientFilter({ clientSideFilter: sqon, disableClientFilters });
+	const normalizedSqon = normalizeFilters(
+		applyNestingPrefixToSqon(clientFilter, nestingPrefix, rootFieldNames, unlistedRootFieldNames),
+	);
 	const aggs = Object.entries(graphqlFields).reduce((aggregations, [fieldKey, graphqlField]) => {
 		const fieldName = fieldKey.replace(/__/g, '.');
 		// `fieldName` stays the response key; only the ES path is translated back. Undoing `__`

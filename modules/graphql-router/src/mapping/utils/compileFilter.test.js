@@ -294,6 +294,31 @@ suite('compileFilter refusing an empty combination anywhere in the server-side f
 	});
 });
 
+suite('compileFilter applying a client filter by the rule the client-filter check follows', () => {
+	test('applies no client filter for null, an absent filter or {}', () => {
+		// Given the values a client sends for no filter
+		for (const noFilter of [undefined, null, {}, Object.create(null)]) {
+			// When each is composed with the server-side filter
+			const compiled = compileFilter({ clientSideFilter: noFilter, serverSideFilter });
+
+			// Then the server-side filter applies alone
+			assert.deepEqual(compiled, { content: [serverSideFilter], op: 'and' });
+		}
+	});
+
+	test('keeps every other client value as given, so none the check passes is dropped', () => {
+		// Given values the client-filter check reads rather than treating as no filter
+		for (const value of [clientSideFilter, { content: [clientSideFilter] }, [], '', 0, false]) {
+			// When each is composed with the server-side filter
+			const compiled = compileFilter({ clientSideFilter: value, serverSideFilter });
+
+			// Then it is composed beside the server-side filter, as the same value
+			assert.equal(compiled.content.length, 2, JSON.stringify(value));
+			assert.equal(compiled.content[0], value);
+		}
+	});
+});
+
 suite('compileFilter composing without a client filter', () => {
 	test('adds no empty combination of its own when there is no client filter to apply', () => {
 		// Given no client filter, and a client filter dropped because client filters are disabled

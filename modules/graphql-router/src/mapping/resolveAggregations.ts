@@ -4,6 +4,7 @@ import { sanitizeGraphqlFlatName } from '@overture-stack/arranger-types/tools';
 import getFields from 'graphql-fields';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
+import { serverSideFilterFor } from '#accessControl/networkServerSideFilter.js';
 import { buildAggregations, buildQuery, flattenAggregations } from '#middleware/index.js';
 import {
 	assertListedRootFields,
@@ -13,6 +14,7 @@ import {
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext, Resolver, Root } from '#types.js';
 
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
 import compileFilter, { applicableClientFilter } from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
@@ -79,12 +81,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 	type: SchemaTypesDefinition;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 }) => {
-	const resolver: AggregationsResolver<Context> = async (
-		root,
-		{ filters, aggregations_filter_themselves, include_missing = true },
-		context,
-		graphqlResolveInfo,
-	) => {
+	const resolver: AggregationsResolver<Context> = async (root, args, context, graphqlResolveInfo) => {
+		const { filters, aggregations_filter_themselves, include_missing = true } = args;
 		const legacyDateFieldNames = type.legacyDateFieldNames;
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
@@ -93,9 +91,15 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 
 		const { esClient } = context;
 
-		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
+		// One value for every use below, so the search query, a facet's restated constraints and the engine's refusal
+		// handling all apply network search's filter where it is handed one.
+		const serverSideFilter = serverSideFilterFor({
+			args,
+			serverSideFilter: evaluateFilterCallback({ context, getServerSideFilter }),
+		});
 
 		// The client's own filter is checked before it is merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: filters, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({ nestingPrefix, sqon: filters, unlistedRootFieldNames });
 
 		const query = buildQuery({

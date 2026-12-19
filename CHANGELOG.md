@@ -37,6 +37,8 @@ This file covers high-level release notes for the Arranger project as a whole. W
 
 - **Selected-row downloads filter on the table's row id field**: `DownloadButton` in `@overture-stack/arranger-components` exported selected rows by filtering on `file_autocomplete` by default. It now filters on the table's `rowIdFieldName`, and a theme `exportSelectedRowsField` still wins. A table on the default `rowIdFieldName`, `id`, now exports nothing for a selection: set `rowIdFieldName` to a field unique to each record, or set `exportSelectedRowsField` to `file_autocomplete` to keep the old behaviour. See [Selected-row downloads filter on the row id field](docs/reference/08-Migration/v3.1.md#download-button-row-id).
 
+- **Every read path refuses a client filter SQON's schema refuses, as the client's mistake**: one rule decides a client's filter on hits, aggregations, a bucket's `filter_by_term`, saved sets, network search and `/download`. `null`, an absent filter and `{}` mean no filter, and where client filters are disabled nothing is checked. Any other filter is read with `readSqon` from `@overture-stack/sqon` before it is compiled, and one the schema refuses is answered before any search as the client's mistake, with `BAD_USER_INPUT`, or `400` from `/download`, in a message naming the rule broken and where, never a value from the filter. Newly refused: an object with keys but no `op`, such as `{ "content": [...] }`, which hits and saved sets read as no filter; an `all` with no values; a `between` without exactly two values; `null` as a value, in a value list or as a range bound; an empty `fieldName`; and `field` in place of `fieldName`. A filter that failed on the server, such as a group whose `content` is not a list, is refused the same way. The server-side filter is never read by this check. See [the migration guide](docs/reference/08-Migration/v3.1.md#client-filter-schema).
+
 See [docs/reference/08-Migration/v3.1.md](docs/reference/08-Migration/v3.1.md) for upgrade instructions.
 
 ### Breaking changes since the 3.1 release candidates
@@ -46,6 +48,8 @@ These change behaviour that only the 3.1 release candidates had, so a deployment
 - **A folder whose name starts with a dot is no longer loaded as a catalogue**: it is skipped and logged under `configs.entry_skipped`, naming the folder. Rename it to load it.
 - **`DISABLE_FILTERS` (`disableFilters`) leaves a filter written into the query itself out of the search query**: a request whose GraphQL variables carry `filters` or `sqon` is refused with `400`. A filter written as a literal argument in the query document is left out of the search query and of every facet, a bucket's `filter_by_term` included, and the request answers `200`. An export's `sqon` is left out the same way, and a saved set records no client filter. Clients that send inline filters to such a server should stop, or the operator should unset the flag; the server-side filter applies either way.
 - **With `DISABLE_DOWNLOADS` (`disableDownloads`) set, the router's `/download` answers `404`**: it does so with a JSON error for every method and path beneath it. Remove the flag wherever downloads should stay available. It gates the router's own route only, so an integration serving its own export route through `getAllData` or `dataStream` should apply it there too.
+- **Network search answers a filter SQON's schema refuses with the rule it broke**: under `BAD_USER_INPUT`, naming the rule and where, where the release candidates answered "The filter must be a valid SQON."
+- **An export's `sqon` that is an object with keys but no `op` is refused with `400`**, naming the rule, where the release candidates exported every row the server-side filter permits, as if no filter had been given.
 
 - **`execute_query`'s `sqon` argument is now enforced as required**: omitting it fails schema validation instead of reaching the handler, since Zod 4 treats an `unknown()` key as required. The tool already documented it as required, so this closes a gap rather than changing intent. The error still names the fix and the empty-root-SQON form, behind the validator's own opening text.
 - **The MCP server serves protocol revision `2026-07-28` only, and refuses 2025-era clients**: it now runs on v2 of the MCP TypeScript SDK. Every SDK client negotiates the 2025 era by default, so a consumer must opt into modern negotiation explicitly or the endpoint refuses the connection with an unsupported-protocol-version error. The MCP Inspector needs `"protocolEra": "modern"` in its server entry. Serving both eras was not an option: the 2025 path cannot carry `execute_query`'s confirmation step.
@@ -76,6 +80,10 @@ These correct behaviour that only the 3.1 release candidates had, so a deploymen
 - **`setFilter` keeps a `not` root whole instead of throwing**, and adds the new filter beside it under an `and`.
 
 - **`setFilter` reads a `null` pivot as no pivot**, as the schema does: an `and` root or a filter written with `pivot: null` has its filter on the field replaced, rather than kept beside the new one.
+
+- **Network search reads `null` and `{}` as no filter, and checks nothing where client filters are disabled**, as every other read path does. The release candidates refused both, and with client filters disabled still refused a malformed filter they wouldn't have applied.
+
+- **Aggregations read `{}` as no filter**, as hits do, where the release candidates refused it with "Each filter node must name its operator in op."
 
 ---
 

@@ -4,6 +4,7 @@ import { JSONPath } from 'jsonpath-plus';
 import { chunk, isObject, flattenDeep } from 'lodash-es';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
+import { serverSideFilterFor } from '#accessControl/networkServerSideFilter.js';
 // import { ENV_CONFIG } from '#config/index.js';
 import { buildQuery, isESValueSafeJSInt } from '#middleware/index.js';
 import {
@@ -15,6 +16,7 @@ import {
 	unwrapHits,
 } from '#middleware/utils/nestingPrefix.js';
 
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
 import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
@@ -292,12 +294,8 @@ export const applyResultsWindow = (first, maxResultsWindow) =>
 	Math.min(first, maxResultsWindow ?? tableDefaults.MAX_RESULTS_WINDOW);
 
 export default ({ type, Parallel, getServerSideFilter }) =>
-	async (
-		obj,
-		{ first = 10, offset = 0, filters, score, sort, searchAfter, trackTotalHits = true },
-		context,
-		info,
-	) => {
+	async (obj, args, context, info) => {
+		const { first = 10, offset = 0, filters, score, sort, searchAfter, trackTotalHits = true } = args;
 		const fields = getFields(info);
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
@@ -309,9 +307,13 @@ export default ({ type, Parallel, getServerSideFilter }) =>
 
 		const { esClient } = context;
 		const { extendedFields } = type;
-		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
+		const serverSideFilter = serverSideFilterFor({
+			args,
+			serverSideFilter: evaluateFilterCallback({ context, getServerSideFilter }),
+		});
 
 		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: filters, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({
 			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
 			nestingPrefix,

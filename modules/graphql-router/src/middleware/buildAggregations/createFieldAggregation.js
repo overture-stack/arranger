@@ -1,5 +1,6 @@
 import { get, isEmpty } from 'lodash-es';
 
+import { assertApplicableFilterIsSqon } from '#mapping/utils/assertFilterIsSqon.js';
 import { opSwitch } from '#middleware/buildQuery/index.js';
 import normalizeFilters from '#middleware/buildQuery/normalizeFilters.js';
 import { STATS, HISTOGRAM, BUCKETS, BUCKET_COUNT, CARDINALITY, TOPHITS, RANGE } from '#middleware/constants.js';
@@ -89,7 +90,9 @@ const createTermAggregation = ({
 
 	if (termFilter) {
 		// The term filter is a client's filter, so it is checked as one, then prefixed like every other filter.
-		const rawTerms = termFilter.__arguments?.[0]?.filter?.value || [];
+		const givenTerms = termFilter.__arguments?.[0]?.filter?.value;
+		assertApplicableFilterIsSqon({ clientSideFilter: givenTerms, disableClientFilters });
+		const rawTerms = givenTerms || [];
 		assertListedRootFields({ sqon: rawTerms, nestingPrefix, unlistedRootFieldNames });
 		const terms = rawTerms.op
 			? applyNestingPrefixToSqon(rawTerms, nestingPrefix, rootFieldNames, unlistedRootFieldNames)

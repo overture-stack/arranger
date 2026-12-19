@@ -169,7 +169,7 @@ Most leaf nodes use:
 - `fieldName`
 - `value`
 
-`fieldName` is the dotted path of the field tested by the clause, such as `donor.age`. The key must be `fieldName`: a clause that uses the key `field` instead names no field.
+`fieldName` is the dotted path of the field tested by the clause, such as `donor.age`. The key must be `fieldName`: a clause using the key `field` instead names no field, and is refused.
 
 The `wildcard` operator is the exception and instead uses `fieldNames` (plural): a document matches if any one of those fields matches the pattern.
 
@@ -407,22 +407,21 @@ A pivot can still be rejected later at runtime if it does not match a valid nest
 
 ## Current Accepted Value Shapes
 
-The current Arranger SQON schema accepts:
+The SQON schema accepts these values, where a scalar is a string, a number or a boolean:
 
-- membership operators: scalar or array
-- range operators: scalar or array
-- `between`: scalar or array with at least 2 items
-- `filter`: string
+| Operator | `value` |
+| --- | --- |
+| `in`, `not-in`, `some-not-in` | A scalar, or a list of scalars, the empty list included |
+| `gt`, `gte`, `lt`, `lte` | A scalar, or a list of scalars |
+| `between` | A list of exactly two scalars, `[min, max]` |
+| `all` | A list of at least one scalar |
+| `wildcard`, `filter` | A string |
 
-That reflects current compatibility behavior, not necessarily the final ideal shape. In particular:
+`null` is refused as a value, alone or in a list. Every leaf but a wildcard names its field in a non-empty `fieldName`, and a wildcard lists at least one non-empty field name in `fieldNames`.
 
-- range operators currently tolerate arrays even though scalar values are usually clearer
-- `between` currently accepts arrays longer than 2, and downstream logic may reduce them to a min/max pair
+Arranger refuses a client's filter that the schema refuses, on every read path, as the client's mistake, naming the rule it broke and where. `null`, an absent filter and `{}` mean no filter, and are never refused, and where client filters are disabled, nothing is checked; an object with keys but no `op` is refused.
 
-Programmatic clients should prefer the clearer forms:
-
-- `gt`, `gte`, `lt`, `lte`: single scalar value
-- `between`: exactly 2 values
+Range operators accept a list for compatibility, though a single scalar is clearer: programmatic clients should send `gt`, `gte`, `lt` and `lte` one bound.
 
 ## Extra Keys
 

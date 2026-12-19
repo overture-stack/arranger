@@ -7,6 +7,7 @@ import {
 	isAccessControlError,
 	isAccessControlQueryTooLargeError,
 } from '#accessControl/AccessControlError.js';
+import { withNetworkServerSideFilter } from '#accessControl/networkServerSideFilter.js';
 import { type AggregationsQueryVariables } from '#mapping/resolveAggregations.js';
 import { isInvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 import { AggregationAccumulator, type NetworkAggregationsMap } from '#network/aggregations/AggregationAccumulator.js';
@@ -78,14 +79,22 @@ const nodeErrorMessageFor = ({
 /**
  * Query each network node then combine the results into total aggregations.
  * This will also return the total hits for each node separate from the aggregations.
+ *
+ * A local node in network search applies the server-side filter evaluated for network search as well as its
+ * catalogue's own, and checks only the client's filter. So a local node's resolvers get `localQueryVariables`, holding
+ * the client's own filter, with `networkServerSideFilter` in a slot no client can set, and compose it beside their
+ * catalogue's filter. A remote node gets `remoteQueryVariables`, whose filter already composes the client's filter with
+ * `networkServerSideFilter`.
  */
 export const aggregationPipeline = async <Context extends ArrangerBaseContext>(params: {
 	context: Context;
 	customizeRemoteRequest?: CustomizeRemoteRequestFn<Context>;
 	graphqlResolveInfo: GraphQLResolveInfo;
 	localNodes: NetworkLocalNode<Context>[];
-	queryVariables: AggregationsQueryVariables;
+	localQueryVariables: AggregationsQueryVariables;
+	networkServerSideFilter: unknown;
 	remoteNodes: NetworkRemoteNode[];
+	remoteQueryVariables: AggregationsQueryVariables;
 	requestedAggregationFields: RequestedFieldsMap;
 }): Promise<{
 	aggregationResults: NetworkAggregationsMap;
@@ -96,8 +105,10 @@ export const aggregationPipeline = async <Context extends ArrangerBaseContext>(p
 		customizeRemoteRequest,
 		graphqlResolveInfo,
 		localNodes,
-		queryVariables,
+		localQueryVariables,
+		networkServerSideFilter,
 		remoteNodes,
+		remoteQueryVariables,
 		requestedAggregationFields,
 	} = params;
 
@@ -129,7 +140,7 @@ export const aggregationPipeline = async <Context extends ArrangerBaseContext>(p
 				customRequestProps: customizeRemoteRequest?.({ context, remoteNode: config }),
 				gqlQuery: gqlResponseData,
 				nodeName: config.displayName,
-				queryVariables,
+				queryVariables: remoteQueryVariables,
 				url: config.graphqlUrl,
 			});
 
@@ -212,10 +223,10 @@ export const aggregationPipeline = async <Context extends ArrangerBaseContext>(p
 				// Create the hits query argument object for the hits resolver.
 				// Args are based on the inputs to the function returned in resolveHits.js:
 				// Reference as of May 11, 2026 - { first = 10, offset = 0, filters, score, sort, searchAfter, trackTotalHits = true },
-				const hitsQueryArgs = {
-					// Important Values
-					filters: queryVariables.filters,
-				};
+				const hitsQueryArgs = withNetworkServerSideFilter(
+					{ filters: localQueryVariables.filters },
+					networkServerSideFilter,
+				);
 
 				// Make sure we call this hits resolver within a try/catch since we are assuming its input shape is that of the arranger
 				// hits resolver (and there is no check here to confirm)
@@ -262,7 +273,12 @@ export const aggregationPipeline = async <Context extends ArrangerBaseContext>(p
 					path: { prev: graphqlResolveInfo.path, key: 'aggregations', typename: undefined },
 				};
 
-				const aggregations = await config.resolvers.aggregations({}, queryVariables, context, aggregationsInfo);
+				const aggregations = await config.resolvers.aggregations(
+					{},
+					withNetworkServerSideFilter(localQueryVariables, networkServerSideFilter),
+					context,
+					aggregationsInfo,
+				);
 				const hits = { total: localNodeStatusInfo.hits };
 
 				aggregationAccumulator.resolve({ aggregations, hits });

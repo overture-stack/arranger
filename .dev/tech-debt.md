@@ -93,13 +93,13 @@ context: `modules/sqon/README.md` carries a "No stable release yet" section (mar
 **Fix:** Type the literals (`as const`, or the package's builders), narrow the schema reads, and add a `typecheck` script (`tsc --noEmit`).
 **Standalone:** yes
 
-### A malformed client filter must be refused as the client's mistake on every read path
+### A range bound that is text on a numeric field must be refused as the client's mistake
 
-**File:** `modules/graphql-router/src/middleware/buildQuery/normalizeFilters.js`; `modules/sqon` (the schema)
+**File:** `modules/graphql-router/src/middleware/buildQuery/index.js` (`getRangeFilter`, `getBetweenFilter`)
 **Severity:** low
 **Kind:** error reporting
-**Issue:** A client filter must be refused when it is compiled, with the rule it broke, so that its sender is told the problem is theirs. Two shapes are not refused there: a clause whose `content` is a string, and a range whose bound is text on a numeric field. Both reach the search engine, which refuses them, so the sender is answered as if the server had failed. Every read path compiles through `buildQuery`, so all of them share this.
-**Fix:** `normalizeFilters` already refuses a node with no operator; refuse non-object content the same way. A bound's type needs the field's type, so that check belongs where the field types are known, in the compiler or in a SQON schema given the mapping.
+**Issue:** A client filter must be refused before it is compiled, with the rule it broke, so that its sender is told the problem is theirs. A range whose bound is text on a numeric field reaches the search engine, which refuses it, so the sender is answered as if the server had failed. Every read path compiles through `buildQuery`, so all of them share this.
+**Fix:** A bound's type needs the field's type, so the check belongs where the field types are known, in the compiler or in a SQON schema given the mapping. Text the engine reads as a number, such as `"40"`, and date math on a date field stay accepted.
 **Standalone:** yes
 
 ---
@@ -859,27 +859,14 @@ The exclusion list now also carries `**/*.fixture.ts`, added when `src/accessCon
 
 ## graphql-router
 
-### `buildQuery` never validates SQON against `SqonSchema`, so malformed clauses become silent nulls instead of errors
+### The server-side filter must be held to SQON's schema before it is composed
 
-**Files:** `modules/graphql-router/src/middleware/buildQuery/index.js` (whole module, no validation anywhere); `modules/sqon/src/schema/index.ts` (the unused contract); `modules/graphql-router/README.md:206` (a documented example the schema would reject)
-**Severity:** high, because the unvalidated input includes access-control filters. Not exploitable until a deployment configures `getServerSideFilter`, which the Usher work will.
-**Kind:** security (unenforced contract on the access-control path)
-**Issue:** `modules/sqon` publishes `SqonSchema`, whose leaf clauses require `fieldName: zod.string().min(1)`. So the schema already rejects a clause written with `field` instead of `fieldName`, and would reject several other malformed shapes.
-
-**It is never applied.** Confirmed by repo-wide grep: `modules/graphql-router/src/` imports `SqonBuilder` and the `SqonNode` _type_ in exactly one file (`network/utils/sqon.ts`) and calls `SqonSchema` or `safeParse` **nowhere**. The type import gives compile-time checking for SQON this package constructs itself, which is not the exposure: client SQON arrives as a GraphQL variable and a server-side filter arrives from a caller-supplied callback, both at runtime, where a type is nothing.
-
-`buildQuery` therefore accepts any object shape and emits whatever falls out. Verified by execution:
-
-```
-README example (field:)   -> {"bool":{"must":[null]}}
-correct     (fieldName:)  -> {"bool":{"must":[{"terms":{"acl":["user-1"],"boost":0}}]}}
-```
-
-Two tracked entries are specific symptoms of this general gap rather than independent bugs: `removeFilter` producing output its own package's schema rejects (`modules/sqon` section), and a root-level leaf SQON being valid per `SqonSchema` yet crashing the aggregations path (`buildAggregations` entry below). Both would surface as clean validation failures at the boundary instead of as a null clause or a `TypeError` deeper in.
-
-Worth noting the schema uses `.passthrough()` at every level, which is consistent with it being intended as a publishing artifact for external consumers rather than an enforced internal contract. That reading may be deliberate, so the design question belongs to `modules/sqon`'s owner and has been put to them: is `SqonSchema` the enforced contract at the `graphql-router` boundary, or documentation for consumers?
-**Fix:** Validate at the composition boundary rather than at each call site, which is the same seam argument as the filter-composition entries. `compileFilter` is the natural place, since both the client and server filters pass through it. Reject rather than coerce: a malformed access-control filter must fail closed, and a null clause is the opposite. If `SqonSchema` is to stay `.passthrough()`, add a stricter internal variant for this boundary rather than loosening the boundary to match the schema. Fix `README.md:206` in the same change, since it is the source that teaches the wrong key.
-**Standalone:** yes, though it should land with or after the empty-filter fail-closed work, since both are about the seam refusing degenerate input.
+**Files:** `modules/graphql-router/src/mapping/utils/compileFilter.js`; `modules/graphql-router/src/accessControl/requireServerSideFilter.ts`
+**Severity:** medium
+**Kind:** access control
+**Issue:** The server-side filter is held to SQON's schema before `compileFilter` composes it, as every read path holds the client's filter, so a malformed access filter fails closed with the rule it broke. `requireServerSideFilter` still refuses the broad parts the schema accepts, such as an empty combination.
+**Fix:** Read the server-side filter with `readSqon` before `compileFilter` composes it, refusing it with `AccessControlError` when the schema refuses it, and say in the migration guide that a callback returning such a filter now fails closed.
+**Standalone:** yes
 
 ### `not-in` and `some-not-in` are identical on flat fields, and on nested fields each behaves like the other's name
 
@@ -1236,14 +1223,14 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Issue:** Cardinality accumulation in `resolveAggregation` (summing `agg.cardinality` across nodes, with `undefined` passthrough) has no tests, nor did the pre-existing accumulation logic for `buckets` and `bucket_count`. Cases to cover: cardinality sums correctly across multiple nodes; a node with `cardinality: undefined` does not contribute to the sum; an empty aggregations list produces `cardinality: 0`.
 **Standalone:** yes; unit tests only, no application changes
 
-### No unit tests for `convertToSqon` or other `network/utils/` functions
+### No unit tests for `network/utils/` functions
 
-**Files:** `modules/graphql-router/src/network/utils/sqon.ts`, `modules/graphql-router/src/network/utils/gql.ts`, `modules/graphql-router/src/network/utils/promise.ts`
-**Severity:** medium
+**Files:** `modules/graphql-router/src/network/utils/gql.ts`, `modules/graphql-router/src/network/utils/promise.ts`
+**Severity:** low
 **Kind:** missing test coverage
-**Issue:** `convertToSqon` is a pure function at a user-input boundary: it parses an unknown value and returns `Result<SqonNode, { INVALID_SQON: string }>`. Every incoming SQON passes through it, making it security-relevant, yet it has zero test coverage. The other two utils files (`gql.ts`, `promise.ts`) are also untested.
-**Fix:** Unit tests for `convertToSqon` covering: valid SQON returns `success(SqonNode)`; invalid SQON (wrong shape, missing `op`) returns failure with `INVALID_SQON`; null/undefined input returns failure; JSON string input is accepted. Add tests for `gql.ts` and `promise.ts` once their exported surface is confirmed non-trivial.
-**Standalone:** yes; pure functions, no mocking required
+**Issue:** `gql.ts` and `promise.ts` have no tests.
+**Fix:** Add tests for them once their exported surface is confirmed non-trivial.
+**Standalone:** yes
 
 ### No unit tests for network resolvers
 

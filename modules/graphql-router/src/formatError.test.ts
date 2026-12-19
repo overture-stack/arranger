@@ -92,6 +92,9 @@ const MASKED_MESSAGE =
 const SERVER_PROBLEM_MESSAGE = 'The request failed because of a problem on the server, not in the request.';
 const CLAUSE_LIMIT_RULE = 'The filter must compile to no more clauses than the search engine accepts.';
 const INVALID_OPERATOR_RULE = 'Each filter node must name an operator SQON defines, such as and, or, not, in or gte.';
+/** The rule `readSqon` names for a root whose operator SQON does not define, as every read path answers it. */
+const UNKNOWN_ROOT_OPERATOR_RULE =
+	"A SQON node's op must name one of SQON's operators or their aliases, and the op of the root does not.";
 const SECRET_DETAIL = 'token service unreachable at 10.0.0.5';
 const ENGINE_FAILURE = 'engine unavailable at 10.0.0.9';
 /** An ordinary error that merely talks about filters and access control, which masking by message text would catch. */
@@ -1011,7 +1014,7 @@ suite("a request's own mistake keeps its message", () => {
 		// Then the client is told the rule, as its own mistake
 		assert.deepEqual(
 			graphQLErrorsOf(response).errors.map(({ extensions, message }) => [extensions?.code, message]),
-			[['BAD_USER_INPUT', INVALID_OPERATOR_RULE]],
+			[['BAD_USER_INPUT', UNKNOWN_ROOT_OPERATOR_RULE]],
 		);
 	});
 
@@ -1032,10 +1035,15 @@ suite("a request's own mistake keeps its message", () => {
 		// Then the client is told the rule, as its own mistake, and the log carries what the SQON check found
 		assert.deepEqual(
 			graphQLErrorsOf(response).errors.map(({ extensions, message }) => [extensions?.code, message]),
-			[['BAD_USER_INPUT', 'The filter must be a valid SQON.']],
+			[['BAD_USER_INPUT', UNKNOWN_ROOT_OPERATOR_RULE]],
 		);
 		assert.ok(
-			lines.some((line) => line.includes('graphql.invalid_request') && line.includes('invalid_union')),
+			lines.some(
+				(line) =>
+					line.includes('graphql.invalid_request') &&
+					line.includes('SqonReadError') &&
+					line.includes("problem: 'operator'"),
+			),
 			JSON.stringify(lines),
 		);
 	});
