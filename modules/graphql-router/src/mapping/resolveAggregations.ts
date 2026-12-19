@@ -3,6 +3,7 @@ import { configOptionalProperties } from '@overture-stack/arranger-types/configs
 import { sanitizeGraphqlFlatName } from '@overture-stack/arranger-types/tools';
 import getFields from 'graphql-fields';
 
+import { AccessControlError } from '#accessControl/AccessControlError.js';
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import { serverSideFilterFor } from '#accessControl/networkServerSideFilter.js';
 import { buildAggregations, buildQuery, flattenAggregations } from '#middleware/index.js';
@@ -15,7 +16,7 @@ import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext, Resolver, Root } from '#types.js';
 
 import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
-import compileFilter, { applicableClientFilter } from './utils/compileFilter.js';
+import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
 export type Bucket = {
@@ -118,27 +119,18 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			setsIndex: type.setsIndex,
 		});
 
-		/**
-		 * Each half compiled on its own, and kept apart from `query`, because aggregations wrapped in an
-		 * ES `global` aggregation ignore the search query and have their constraints rebuilt: the
-		 * caller's filter less the aggregated field's clauses, beside the access-control filter whole.
-		 * Once `compileFilter` has merged them, the rebuild could not tell one from the other.
-		 */
-		const clientSideQuery = buildQuery({
-			caller: 'resolveAggregations',
-			enableSets: type.enableSets,
-			legacyDateFieldNames,
-			nestedFieldNames,
-			nestingPrefix,
-			rootFieldNames,
-			unlistedRootFieldNames,
-			filters: applicableClientFilter({
-				clientSideFilter: filters,
-				disableClientFilters: context.disableClientFilters,
-			}),
-			setsIndex: type.setsIndex,
-		});
+		// The search query holds the access-control filter under `and`, so one compiled to nothing would count every
+		// document: it is refused rather than sent.
+		if (Object.keys(query ?? {}).length === 0) {
+			throw new AccessControlError(
+				'The aggregations search query must hold the access-control filter, but it compiled to no query.',
+			);
+		}
 
+		/**
+		 * The access-control filter compiled alone, kept apart from `query`, because a facet counted in an ES `global`
+		 * aggregation ignores the search query and restates it whole beside the client's filter less the facet's field.
+		 */
 		const serverSideQuery = buildQuery({
 			caller: 'resolveAggregations',
 			enableSets: type.enableSets,
@@ -158,7 +150,6 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 		 */
 		const graphqlFields = getFields(graphqlResolveInfo, {}, { processArguments: true });
 		const aggs = buildAggregations({
-			clientSideQuery,
 			disableClientFilters: context.disableClientFilters,
 			enableSets: type.enableSets,
 			serverSideQuery,
@@ -176,10 +167,7 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			aggregationsFilterThemselves: aggregations_filter_themselves,
 		});
 
-		const body = {
-			...(Object.keys(query || {}).length && { query }),
-			aggs,
-		};
+		const body = { aggs, query };
 
 		const response = await catalogueSearch({
 			catalogue: type.label ?? type.name,

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import includeEverything from '#accessControl/includeEverything.js';
 import buildAggregations from '#middleware/buildAggregations/index.js';
 import buildQuery from '#middleware/buildQuery/index.js';
 import { isSetsDisabledError } from '#sets/SetsDisabledError.js';
 
 const SETS_INDEX = 'catalogue-sets';
 const NESTED_FIELD_NAMES = ['donors'];
+const ALLOW_EVERYTHING_QUERY = buildQuery({ filters: includeEverything({}) });
 
-/** A saved-set clause on a field at the facet's own nested level, so every facet-level mechanism compiles it. */
+/** A saved-set clause on a field at the facet's own nested level, so the facet's level filter compiles it. */
 const SET_FILTER = {
 	content: [{ content: { fieldName: 'donors.donor_id', value: ['set_id:abc'] }, op: 'in' }],
 	op: 'and',
@@ -23,12 +25,6 @@ const lookupsIn = (node) =>
 const aggregationsFor = (aggregationsFilterThemselves) =>
 	buildAggregations({
 		aggregationsFilterThemselves,
-		clientSideQuery: buildQuery({
-			enableSets: true,
-			filters: SET_FILTER,
-			nestedFieldNames: NESTED_FIELD_NAMES,
-			setsIndex: SETS_INDEX,
-		}),
 		enableSets: true,
 		graphqlFields: {
 			donors__gender: {
@@ -39,19 +35,20 @@ const aggregationsFor = (aggregationsFilterThemselves) =>
 			},
 		},
 		nestedFieldNames: NESTED_FIELD_NAMES,
+		serverSideQuery: ALLOW_EVERYTHING_QUERY,
 		setsIndex: SETS_INDEX,
 		sqon: SET_FILTER,
 	});
 
 suite("a nested facet looks a saved set up in the catalogue's own sets index", () => {
 	for (const aggregationsFilterThemselves of [true, false]) {
-		test(`through its term filters, its nested filter and its bucket filter, filtering themselves ${aggregationsFilterThemselves}`, () => {
+		test(`through its level filter and its bucket filter, filtering themselves ${aggregationsFilterThemselves}`, () => {
 			// Given a facet on a nested field, and a saved-set clause on another field at that level
 			// When its aggregation compiles
 			const lookups = lookupsIn(aggregationsFor(aggregationsFilterThemselves));
 
-			// Then each of the three facet-level filters looks the set up, and every lookup names the catalogue's index
-			assert.equal(lookups.length, 3, JSON.stringify(lookups));
+			// Then each of the two facet-level filters looks the set up, and every lookup names the catalogue's index
+			assert.equal(lookups.length, 2, JSON.stringify(lookups));
 			assert.ok(
 				lookups.every((lookup) => lookup.index === SETS_INDEX),
 				JSON.stringify(lookups),
@@ -61,7 +58,7 @@ suite("a nested facet looks a saved set up in the catalogue's own sets index", (
 });
 
 suite('a nested facet refuses a saved-set filter when saved sets are not enabled', () => {
-	test('refuses the saved-set clause in its term filters before compiling any aggregation', () => {
+	test('refuses the saved-set clause in its level filter before compiling any aggregation', () => {
 		// Given a facet on a nested field, a saved-set clause on another field at that level, and saved sets disabled
 		// When its aggregation compiles
 		// Then it is refused with the disabled-feature refusal
@@ -69,7 +66,6 @@ suite('a nested facet refuses a saved-set filter when saved sets are not enabled
 			() =>
 				buildAggregations({
 					aggregationsFilterThemselves: true,
-					clientSideQuery: {},
 					enableSets: false,
 					graphqlFields: {
 						donors__gender: {
@@ -80,7 +76,7 @@ suite('a nested facet refuses a saved-set filter when saved sets are not enabled
 						},
 					},
 					nestedFieldNames: NESTED_FIELD_NAMES,
-					serverSideQuery: {},
+					serverSideQuery: ALLOW_EVERYTHING_QUERY,
 					setsIndex: SETS_INDEX,
 					sqon: SET_FILTER,
 				}),

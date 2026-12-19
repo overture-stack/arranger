@@ -1050,19 +1050,23 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Fix:** Clamp rather than default: `Math.min(callerValue ?? MAX_AGGREGATION_SIZE, MAX_AGGREGATION_SIZE)`, and give `top_hits(size:)` its own ceiling. Either rename the constant to say it is a default or make it behave as the maximum it is named for; the current pairing is the trap. This is the same shape as `allowCustomMaxRows` letting a client value replace a server cap rather than be bounded by it, so both are worth doing in one pass.
 **Standalone:** yes.
 
-### `buildAggregations` crashes when the SQON root is a leaf filter clause
+### A nested facet must count an outside condition by its truth in each record, not by its inclusive value
 
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`)
-**Severity:** medium (valid SQON rejected with an opaque error; hits and aggregations paths behave inconsistently)
-**Kind:** bug
-**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
-**Fix:** Accept a valid SQON as written on every read path: read the root through the SQON reader, so a single condition is one root conjunct, as the hits path already treats it. Never wrap it in a group to make it fit.
-**Side effects, part of the same fix:**
+**File:** `modules/graphql-router/src/middleware/buildAggregations/facetFilters.ts` (`filterAtLevel`), `index.js`
+**Severity:** low
+**Kind:** correctness
+**Issue:** A condition outside a nested facet's level cannot be tested inside the level's nested context, so `filterAtLevel` gives it its inclusive value for its polarity: met where it is not negated, unmet where it is. No item of a matching record is dropped, but under an `or` mixing a level condition with an outside one, every item of each matching record counts. Under `and[or[in(donors.sex, ['female']), in(name, ['f2'])]]`, the donors facet also counts D3 and D5, which meet neither branch: their records matched through a female donor beside them.
+**Fix:** Split the hits at the root by the truth values of the outside conditions mixed into the level's groups. Build one `filter` aggregation per combination of those values, wrapping the nested one. In each, build the level filter by the witness union with those conditions fixed to the combination's values, then merge the buckets across combinations. Do so for up to about three such conditions, and keep the inclusive value above that. Cost: merging every kind of aggregation a facet builds. Stats, histogram, range and missing buckets merge directly; terms truncated by a client's `max`, cardinality and per-bucket top hits each need a merge rule of their own.
+**Standalone:** yes
 
-- `build_sqon`'s `normalizeRoot` (`apps/mcp-server/src/mcp/buildSqonTool.ts`) wraps a one-clause build in an `and` group only to avoid this crash. Delete it and its assertions in `buildSqonTool.test.ts`, and reword `integration-tests/mcp-server/test/buildSqon.ts` case 17, whose comment names the wrap. Until then, every SQON `build_sqon` emits is `and`-wrapped even for a single condition, which is why its `summary` and a hand-written equivalent SQON differ in shape while meaning the same thing.
-- `execute_query` forwards a client's filter as written and needs no wrapper of its own: once this is fixed, a lone condition with facets works. Add an `integration-tests/mcp-server` case running one with `queryType: "aggregations"`.
+### A pivot on a nested path inside another nested path must hold its conditions on one item in hits
 
-**Standalone:** no; the facet rebuild on the SQON reader carries it, with the side effects above in the same change.
+**File:** `modules/graphql-router/src/middleware/buildQuery/` (the nested-path merge in the compiler)
+**Severity:** high before any server-side filter pivots on a nested path inside another
+**Kind:** access control and correctness
+**Issue:** A pivoted group's conditions hold on one item of the pivot's own path, at any depth, on every read path, the server-side filter included, and hits and facets agree on it. Facets already apply it on each item; the compiler's nested-path merge applies it on the pivot's own path, where a pivot names a nested path inside another one.
+**Fix:** Merge a pivoted group's conditions into one nested query on the pivot's own path, at any depth, and pin it with hits and facet counts on a record whose specimens meet the conditions separately.
+**Standalone:** yes
 
 ### A field aggregation's own filter must compile with the catalogue's nested fields
 
@@ -1341,57 +1345,6 @@ Three things remain open, and the first is the one that makes the others hard to
 **Issue:** A complete, self-contained ApolloServer v3 instance, using the old `graphql-tools` `mergeSchemas`/`makeExecutableSchema` and its own direct `@elastic/elasticsearch` client (independent of the module's own `searchClient` abstraction), auto-creating an `ARRANGER_PROJECT_INDEX` on `initialize()` if missing. It implements `newProject`/`deleteProject` mutations that write straight to Elasticsearch with no auth/authz check anywhere in the request context. This is the literal backend for the ES-config-mutation design already called a design mistake by the roadmap (see "Admin UI replacement"); it isn't gone, it's dormant. Confirmed unreachable today: not exported from `src/index.ts`, not imported by `router.ts`/`graphqlRoutes.ts` anywhere in the repo, and not in the package's `exports` map (only `.`, `./utils`, `./download` are exposed, confirmed directly against `package.json`). Despite that, it **is** compiled into `dist/admin/` and ships in the published tarball. Root cause: `tsconfig.json:97` already tries to exclude `src/admin/*`, but `tsconfig.release.json` (the config actually used by the real `build` script) defines its own `exclude` array that doesn't mention `admin` at all, `extends` does not merge array-valued options, the child's `exclude` fully replaces the parent's, so the exclusion never applies to the real build; even taken at face value, `"src/admin/*"` (single `*`) wouldn't have excluded nested files like `schemas/AggsState/index.ts` anyway. A live, real, current-monorepo dependency (`"graphql-tools": "^9.0.34"` in `package.json`) exists solely to support this dead subtree, confirmed by grep, every import of the old unscoped `graphql-tools` package (as opposed to the correctly-used scoped `@graphql-tools/*` packages) is under `src/admin/**`, nothing live uses it. This is distinct from the already-documented `modules/admin-ui`/`integration-tests/admin` deprecation (a separate frontend and its tests) and from the `enableAdmin` flag (gates unrelated behaviour in `schema/index.ts`/`createConnectionResolvers.ts`, never touches this directory). Confirmed a second, independent way this is truly abandoned, not just unused: `integration-tests/admin/test/index.test.js` imports `adminGraphql` from this package's `dist`, a symbol that doesn't exist and never did in the current `src/index.ts`; that suite would fail at import time if ever re-enabled. Git history shows exactly one commit ever touching `src/admin/` (`0a56b9c6`, "abstract server and types from main Arranger module"), consistent with code moved during a module split and never rewired.
 **Fix:** Confirm with the team whether this was intentionally kept for a future revival; if not, delete `src/admin/**` entirely (it implements the design being replaced, not anything to build on) and remove the now-unnecessary `graphql-tools` dependency. If somehow revived, note it has no access control of its own today.
 **Standalone:** yes, the deletion is self-contained; if kept, fixing `tsconfig.release.json`'s `exclude` array (add `"src/admin/**"`) is the minimum interim mitigation to stop it shipping in `dist/`.
-
-### A nested facet's filter must keep the operators around each clause
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/getNestedSqonFilters.js`, `injectNestedFiltersToAggs.js` (`<path>:filtered`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** A nested facet's filter at its level must mean what the client filter means there, so each clause on a nested field must keep the `not`, `and` or `or` around it. Under `not[in(donors.specimens.tissue, ['Solid'])]` the specimen facets must count the matching records' specimens, rather than narrow them to Solid ones and come back empty.
-**Fix:** Build each nested path's filter as the client filter's subtree for that path, keeping its combinations, instead of collecting leaves into one `should`. Cover it with real-engine cells for `not`, `and` and `or` around specimen-level clauses.
-**Standalone:** yes
-
-### A nested facet's term filters must follow the client filter's structure
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`, `termFilters`), feeding `createFieldAggregation.js` (`:nested_filtered`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** A nested facet's term filters must narrow it as the client filter means. They must reach a clause inside a group, and follow the root's operator: under a root `or` of `in(donors.donor_id, ['D1'])` and `in(donors.gender, ['F'])`, the donors facet must not require one donor to be both.
-**Fix:** Derive the term filters from the client filter's tree rather than from the root's direct children joined with `must`, likely sharing the subtree builder needed by the entry above.
-**Standalone:** yes
-
-### Several clauses on one nested level must narrow a facet only as far as the filter means
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (`:nested_filtered`, `bool.must`); `injectNestedFiltersToAggs.js` (`<path>:filtered`, `bool.should`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** Without a pivot, two clauses on the same nested level may each be met by a different item, so a facet on that level must not require one item to meet both. At one level of nesting both mechanisms fire on the same clauses, the injector's `should` wrapping the term filters' `must`. So under `and[in(donors.donor_id, ['D1']), in(donors.gender, ['F'])]`, a record whose D1 donor and female donor are different items matches, but adds no donor to the donors facet.
-**Fix:** Decide what a facet on that level counts for several unpivoted clauses, then let one mechanism own it and delete the other. Cover it with a fixture holding two clauses on one level, which no current fixture has.
-**Standalone:** no; it settles together with the two entries above, which decide what each mechanism applies.
-
-### A facet's term-filter selection must compare its nested paths, not a joined list of them
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`)
-**Severity:** low
-**Kind:** correctness
-**Issue:** `c.content?.fieldName?.startsWith(nestedPaths)` passes an _array_ to `startsWith`, which joins it with commas, so the selection depends on depth. Confirmed by execution:
-
-| nesting depth  | coerces to                              | effect                                                                                                              |
-| -------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 0 (flat field) | `''`                                    | always true, but `isNested` is falsy so `termFilters` is computed and never used. Harmless.                         |
-| 1              | `'participants'`                        | correct, **by coincidence**: a single-element array stringifies to exactly its element                              |
-| 2+             | `'participants,participants.diagnoses'` | never matches a real field name, so `termFilters` is always empty and the `:nested_filtered` wrapper is never built |
-
-It also has no dot boundary, so a singly nested facet on `donors` selects a clause on `donorsX.y`. At depth 2+ only `injectNestedFiltersToAggs` applies clauses at that level, through `<path>:filtered`, within the limits of the first entry above.
-
-**Why the obvious fix is not safe, confirmed empirically rather than argued.** Replacing the expression with `nestedPaths.some((path) => fieldName?.startsWith(path))` was applied and tested: the `buildAggregations` suite went from 10/10 to 7/10, failing exactly tests 6, 7, and 8, the three depth-2 sibling-filter cases. Dumping the real output shows why: both wrappers now fire, nested one inside the other, applying the same field filter twice. That alone would be merely redundant, but the two mechanisms do not use the same boolean semantics:
-
-- `injectNestedFiltersToAggs` builds `bool.should` (OR across sibling filters)
-- `createFieldAggregation`'s `:nested_filtered` builds `bool.must` (AND across sibling filters)
-
-With exactly one sibling filter those are equivalent, which is why the naive fix looks harmless on the existing fixtures. With two or more sibling filters they are not, so "fixing" the coercion silently changes query semantics from OR to AND-on-top-of-OR for multi-filter depth-2 aggregations. That is a behavioural change to filtered aggregation counts, not a typo repair.
-**Fix:** Select by the facet's innermost nested path with a dot boundary, once the entry above has decided which mechanism owns filtering at that level; selecting at depth 2+ before then applies the same clauses twice with different operators. The minimal fix for a facet's deeper clauses, compiling each term filter with the nested paths below the facet's innermost path, leaves this selection alone on purpose.
-**Standalone:** no; it waits on the entry above.
 
 ### `saveSet` performs no structured logging on a sensitive, persistent write
 

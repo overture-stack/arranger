@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import includeEverything from '#accessControl/includeEverything.js';
 import buildAggregations from '#middleware/buildAggregations/index.js';
 import createFieldAggregation from '#middleware/buildAggregations/createFieldAggregation.js';
-import injectNestedFiltersToAggs from '#middleware/buildAggregations/injectNestedFiltersToAggs.js';
+import buildQuery from '#middleware/buildQuery/index.js';
 import { InvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
+
+const ALLOW_EVERYTHING_QUERY = buildQuery({ filters: includeEverything({}) });
 
 const topHitsOn = (path) => ({
 	buckets: { top_hits: { __arguments: [{ _source: { value: [path] } }, { size: { value: 1 } }] } },
@@ -47,9 +50,8 @@ suite('buildAggregations passes the unlisted root names down to field aggregatio
 		assert.throws(
 			() =>
 				buildAggregations({
-					clientSideQuery: {},
 					graphqlFields: { age: topHitsOn('_organization') },
-					serverSideQuery: {},
+					serverSideQuery: ALLOW_EVERYTHING_QUERY,
 					sqon: undefined,
 					...base,
 				}),
@@ -58,20 +60,21 @@ suite('buildAggregations passes the unlisted root names down to field aggregatio
 	});
 });
 
-suite('injectNestedFiltersToAggs passes the unlisted root names when resolving aggregation fields', () => {
-	test('Given a nested aggregation on an unlisted root field, When injected, Then it fails closed with a plain Error', () => {
-		const aggs = {
-			'_organization:nested': {
-				nested: { path: 'data.biomarker' },
-				aggs: { _organization: { terms: { field: 'data.organization' } } },
-			},
-		};
-		// Nested filters are keyed by their nested path, so this path has a filter and the aggregation is wrapped.
-		const nestedSqonFilters = {
-			'data.biomarker': [{ op: 'in', content: { fieldName: 'data.biomarker.alc', value: ['x'] } }],
-		};
+suite('buildAggregations resolves each facet field before filtering its nested levels', () => {
+	test('Given a facet on an unlisted root field beside a nested client filter, When built, Then it fails closed with a plain Error', () => {
+		// Given a facet on a root field the catalogue does not list, and a client filter on a nested field
+		const build = () =>
+			buildAggregations({
+				aggregationsFilterThemselves: true,
+				graphqlFields: { _organization: { buckets: { key: {} } } },
+				nestedFieldNames: ['biomarker'],
+				serverSideQuery: ALLOW_EVERYTHING_QUERY,
+				sqon: { content: [{ content: { fieldName: 'biomarker.alc', value: ['x'] }, op: 'in' }], op: 'and' },
+				...base,
+			});
 
-		assert.throws(() => injectNestedFiltersToAggs({ aggs, nestedSqonFilters, ...base }), isPlainFailClosed);
+		// When it is built, Then it fails closed as a deployment fault, not as the client's mistake
+		assert.throws(build, isPlainFailClosed);
 	});
 });
 

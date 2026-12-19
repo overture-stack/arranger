@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import includeEverything from '#accessControl/includeEverything.js';
+import buildQuery from '#middleware/buildQuery/index.js';
+
 import buildAggregations from './index.js';
 
 const NESTED_FIELD_NAMES = ['donors', 'donors.specimens'];
+const ALLOW_EVERYTHING_QUERY = buildQuery({ filters: includeEverything({}) });
 
 /** One catalogue stores its documents at the top level, the other under a prefix the router strips. */
 const LAYOUTS = [
@@ -22,20 +26,19 @@ const findAggregation = (aggregations, key) =>
 		undefined,
 	);
 
-/** The filters the donor facet applies inside its own nested scope, before it counts donor ids. */
-const donorFacetTermFilters = ({ aggregationsFilterThemselves, nestingPrefix, sqon }) =>
+/** The filter the donor facet applies to each donor, inside the donors' nested scope, before it counts donor ids. */
+const donorLevelFilter = ({ aggregationsFilterThemselves, nestingPrefix, prefix, sqon }) =>
 	findAggregation(
 		buildAggregations({
 			aggregationsFilterThemselves,
-			clientSideQuery: {},
 			graphqlFields: { donors__donor_id: { buckets: { key: {} } } },
 			nestedFieldNames: NESTED_FIELD_NAMES,
 			nestingPrefix,
-			serverSideQuery: {},
-			sqon: { content: [sqon], op: 'and' },
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
+			sqon,
 		}),
-		'donors.donor_id:nested_filtered',
-	)?.filter?.bool?.must;
+		`${prefix}donors:filtered`,
+	)?.filter;
 
 suite('a facet on a nested field applies each clause at the level its field is on', () => {
 	for (const { description, nestingPrefix, prefix } of LAYOUTS) {
@@ -47,17 +50,15 @@ suite('a facet on a nested field applies each clause at the level its field is o
 				const sqon = clause('in', 'donors.specimens.tissue', ['Solid']);
 
 				// When the facet's aggregation is built
-				const termFilters = donorFacetTermFilters({ aggregationsFilterThemselves, nestingPrefix, sqon });
+				const filter = donorLevelFilter({ aggregationsFilterThemselves, nestingPrefix, prefix, sqon });
 
-				// Then the clause reaches the specimens through their own nested query
-				assert.deepEqual(termFilters, [
-					{
-						nested: {
-							path: `${prefix}donors.specimens`,
-							query: { bool: { must: [terms(`${prefix}donors.specimens.tissue`, ['Solid'])] } },
-						},
+				// Then a donor qualifies through one of its specimens, reached through their own nested query
+				assert.deepEqual(filter, {
+					nested: {
+						path: `${prefix}donors.specimens`,
+						query: { bool: { must: [terms(`${prefix}donors.specimens.tissue`, ['Solid'])] } },
 					},
-				]);
+				});
 			});
 
 			test(`a not-in on a level below the facet's negates inside that level's nested query, ${label}`, () => {
@@ -65,17 +66,15 @@ suite('a facet on a nested field applies each clause at the level its field is o
 				const sqon = clause('not-in', 'donors.specimens.tissue', ['Solid']);
 
 				// When the facet's aggregation is built
-				const termFilters = donorFacetTermFilters({ aggregationsFilterThemselves, nestingPrefix, sqon });
+				const filter = donorLevelFilter({ aggregationsFilterThemselves, nestingPrefix, prefix, sqon });
 
 				// Then a donor qualifies through a specimen outside the list, as it does for hits
-				assert.deepEqual(termFilters, [
-					{
-						nested: {
-							path: `${prefix}donors.specimens`,
-							query: { bool: { must_not: [terms(`${prefix}donors.specimens.tissue`, ['Solid'])] } },
-						},
+				assert.deepEqual(filter, {
+					nested: {
+						path: `${prefix}donors.specimens`,
+						query: { bool: { must_not: [terms(`${prefix}donors.specimens.tissue`, ['Solid'])] } },
 					},
-				]);
+				});
 			});
 
 			test(`a clause on the facet's own level applies as written, ${label}`, () => {
@@ -83,10 +82,21 @@ suite('a facet on a nested field applies each clause at the level its field is o
 				const sqon = clause('in', 'donors.sex', ['female']);
 
 				// When the facet's aggregation is built
-				const termFilters = donorFacetTermFilters({ aggregationsFilterThemselves, nestingPrefix, sqon });
+				const filter = donorLevelFilter({ aggregationsFilterThemselves, nestingPrefix, prefix, sqon });
 
 				// Then the clause needs no nested query, since the facet already counts within each donor
-				assert.deepEqual(termFilters, [terms(`${prefix}donors.sex`, ['female'])]);
+				assert.deepEqual(filter, terms(`${prefix}donors.sex`, ['female']));
+			});
+
+			test(`a not around a clause on the facet's own level stays around it, ${label}`, () => {
+				// Given a facet on donors, and a negated clause on the donor itself
+				const sqon = { content: [clause('in', 'donors.sex', ['female'])], op: 'not' };
+
+				// When the facet's aggregation is built
+				const filter = donorLevelFilter({ aggregationsFilterThemselves, nestingPrefix, prefix, sqon });
+
+				// Then a donor counts only if it does not meet the clause
+				assert.deepEqual(filter, { bool: { must_not: [terms(`${prefix}donors.sex`, ['female'])] } });
 			});
 		}
 	}

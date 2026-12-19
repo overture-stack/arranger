@@ -1,11 +1,14 @@
 import assert from 'node:assert';
 import { suite, test } from 'node:test';
 
+import includeEverything from '#accessControl/includeEverything.js';
 import buildAggregations from '#middleware/buildAggregations/index.js';
 import buildQuery from '#middleware/buildQuery/index.js';
 
-suite('middleware/buildAggregations', () => {
+/** The access-control query of a catalogue without access control: the compiled allow-all sentinel. */
+const ALLOW_EVERYTHING_QUERY = buildQuery({ filters: includeEverything({}) });
 
+suite('middleware/buildAggregations', () => {
 	test('1.buildAggregations should handle nested aggregations', () => {
 		const nestedFieldNames = [
 			'annotations',
@@ -34,7 +37,6 @@ suite('middleware/buildAggregations', () => {
 
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: buildQuery({ nestedFieldNames, filters: {} }),
 			graphqlFields: {
 				access: { buckets: { key: {} } },
 				cases__samples__portions__is_ffpe: { buckets: { key: {} } },
@@ -46,6 +48,7 @@ suite('middleware/buildAggregations', () => {
 				},
 			},
 			nestedFieldNames,
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon: null,
 		};
 
@@ -165,38 +168,16 @@ suite('middleware/buildAggregations', () => {
 		assert.deepEqual(actualOutput, expectedOutput);
 	});
 
-	test('2.buildAggregations should handle nested aggregations with filters on the same field', () => {
+	test('2.a nested facet not filtering itself, whose only conjunct names its own field, counts every permitted document', () => {
+		// Given a facet on a nested field, and a client filter naming only that field
 		const nestedFieldNames = ['participants'];
-
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: {
-				bool: {
-					must: [
-						{
-							nested: {
-								path: 'participants',
-								query: {
-									bool: {
-										must: [
-											{
-												terms: {
-													'participants.kf_id': ['PT_87QW2JKA'],
-													boost: 0,
-												},
-											},
-										],
-									},
-								},
-							},
-						},
-					],
-				},
-			},
 			graphqlFields: {
 				participants__kf_id: { buckets: { key: {} } },
 			},
 			nestedFieldNames,
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon: {
 				content: [
 					{
@@ -211,19 +192,19 @@ suite('middleware/buildAggregations', () => {
 			},
 		};
 
-		const expectedOutput = {
+		// When the facet is built
+		const actualOutput = buildAggregations(input);
+
+		// Then it is counted apart from the search query under the access query alone, and its level is not narrowed
+		assert.deepEqual(actualOutput, {
 			'participants.kf_id:global': {
 				global: {},
 				aggs: {
-					'participants.kf_id:nested': {
-						nested: { path: 'participants' },
+					'participants.kf_id:filtered': {
+						filter: ALLOW_EVERYTHING_QUERY,
 						aggs: {
-							'participants:filtered': {
-								filter: {
-									bool: {
-										should: [],
-									},
-								},
+							'participants.kf_id:nested': {
+								nested: { path: 'participants' },
 								aggs: {
 									'participants.kf_id:missing': {
 										aggs: { rn: { reverse_nested: {} } },
@@ -239,46 +220,19 @@ suite('middleware/buildAggregations', () => {
 					},
 				},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expectedOutput);
+		});
 	});
 
 	test('2b.buildAggregations applies a configured nestingPrefix to ES field paths while keeping response keys clean', () => {
-		const nestedFieldNames = ['biomarker'];
-
+		// Given a catalogue under a nesting prefix, a facet on a nested field, and a client filter naming only that field
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: {
-				bool: {
-					must: [
-						{
-							nested: {
-								path: 'data.biomarker',
-								query: {
-									bool: {
-										must: [
-											{
-												terms: {
-													'data.biomarker.alc': ['5'],
-													boost: 0,
-												},
-											},
-										],
-									},
-								},
-							},
-						},
-					],
-				},
-			},
 			graphqlFields: {
 				biomarker__alc: { buckets: { key: {} } },
 			},
-			nestedFieldNames,
+			nestedFieldNames: ['biomarker'],
 			nestingPrefix: 'data',
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon: {
 				content: [
 					{
@@ -293,19 +247,19 @@ suite('middleware/buildAggregations', () => {
 			},
 		};
 
-		const expectedOutput = {
+		// When the facet is built
+		const actualOutput = buildAggregations(input);
+
+		// Then every engine path carries the prefix, and every response key stays clean
+		assert.deepEqual(actualOutput, {
 			'biomarker.alc:global': {
 				global: {},
 				aggs: {
-					'biomarker.alc:nested': {
-						nested: { path: 'data.biomarker' },
+					'biomarker.alc:filtered': {
+						filter: ALLOW_EVERYTHING_QUERY,
 						aggs: {
-							'data.biomarker:filtered': {
-								filter: {
-									bool: {
-										should: [],
-									},
-								},
+							'biomarker.alc:nested': {
+								nested: { path: 'data.biomarker' },
 								aggs: {
 									'biomarker.alc:missing': {
 										aggs: { rn: { reverse_nested: {} } },
@@ -321,52 +275,61 @@ suite('middleware/buildAggregations', () => {
 					},
 				},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expectedOutput);
+		});
 	});
 
-	test('2c.buildAggregations correctly wraps a real nested-within-nested field (e.g. treatment.chemotherapy), matching donor.yaml\'s actual structure', () => {
+	test("2c.buildAggregations wraps a nested-within-nested field at each level, keeping an empty group as every item's filter", () => {
+		// Given a facet two nested levels down, under a prefix, and an empty and as the client filter
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: {},
 			graphqlFields: {
 				treatment__chemotherapy__drug_name: { buckets: { key: {} } },
 			},
 			nestedFieldNames: ['treatment', 'treatment.chemotherapy'],
 			nestingPrefix: 'data',
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon: { op: 'and', content: [] },
 		};
 
-		const expectedOutput = {
+		// When the facet is built
+		const actualOutput = buildAggregations(input);
+
+		// Then each level is nested in turn, and each carries the empty group, which every item meets
+		const everyItem = { bool: { must: [] } };
+		assert.deepEqual(actualOutput, {
 			'treatment.chemotherapy.drug_name:nested': {
 				nested: { path: 'data.treatment' },
 				aggs: {
-					'treatment.chemotherapy.drug_name:nested': {
-						nested: { path: 'data.treatment.chemotherapy' },
+					'data.treatment:filtered': {
+						filter: everyItem,
 						aggs: {
-							'treatment.chemotherapy.drug_name': {
-								aggs: { rn: { reverse_nested: {} } },
-								terms: { field: 'data.treatment.chemotherapy.drug_name', size: 300000 },
-							},
-							'treatment.chemotherapy.drug_name:missing': {
-								aggs: { rn: { reverse_nested: {} } },
-								missing: { field: 'data.treatment.chemotherapy.drug_name' },
+							'treatment.chemotherapy.drug_name:nested': {
+								nested: { path: 'data.treatment.chemotherapy' },
+								aggs: {
+									'data.treatment.chemotherapy:filtered': {
+										filter: everyItem,
+										aggs: {
+											'treatment.chemotherapy.drug_name': {
+												aggs: { rn: { reverse_nested: {} } },
+												terms: { field: 'data.treatment.chemotherapy.drug_name', size: 300000 },
+											},
+											'treatment.chemotherapy.drug_name:missing': {
+												aggs: { rn: { reverse_nested: {} } },
+												missing: { field: 'data.treatment.chemotherapy.drug_name' },
+											},
+										},
+									},
+								},
 							},
 						},
 					},
 				},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expectedOutput);
+		});
 	});
 
 	test('3.buildAggregations should handle `aggregations_filter_themselves` variable set to false', () => {
+		// Given two flat facets, each named by the client filter, beside another conjunct
 		const sqon = {
 			content: [
 				{
@@ -393,14 +356,10 @@ suite('middleware/buildAggregations', () => {
 			],
 			op: 'and',
 		};
-
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: buildQuery({
-				filters: sqon,
-				nestedFieldNames: [],
-			}),
 			nestedFieldNames: [],
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 			graphqlFields: {
 				acl: {
@@ -418,7 +377,11 @@ suite('middleware/buildAggregations', () => {
 			},
 		};
 
-		const expected = {
+		// When the facets are built
+		const actualOutput = buildAggregations(input);
+
+		// Then each is counted apart, under the conjuncts not naming its own field beside the access query whole
+		assert.deepEqual(actualOutput, {
 			'acl:global': {
 				aggs: {
 					'acl:filtered': {
@@ -430,7 +393,17 @@ suite('middleware/buildAggregations', () => {
 						},
 						filter: {
 							bool: {
-								must: [{ range: { mdx: { boost: 0, gte: 100 } } }, { range: { mdx: { boost: 0, lte: 200 } } }],
+								must: [
+									{
+										bool: {
+											must: [
+												{ range: { mdx: { boost: 0, gte: 100 } } },
+												{ range: { mdx: { boost: 0, lte: 200 } } },
+											],
+										},
+									},
+									ALLOW_EVERYTHING_QUERY,
+								],
 							},
 						},
 					},
@@ -443,18 +416,17 @@ suite('middleware/buildAggregations', () => {
 						aggs: { 'mdx:stats': { stats: { field: 'mdx' } } },
 						filter: {
 							bool: {
-								must: [{ terms: { acl: ['phs000178'], boost: 0 } }],
+								must: [
+									{ bool: { must: [{ terms: { acl: ['phs000178'], boost: 0 } }] } },
+									ALLOW_EVERYTHING_QUERY,
+								],
 							},
 						},
 					},
 				},
 				global: {},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expected);
+		});
 	});
 
 	test('4.buildAggregations should handle `aggregations_filter_themselves` variable set to true', () => {
@@ -487,7 +459,6 @@ suite('middleware/buildAggregations', () => {
 
 		const input = {
 			aggregationsFilterThemselves: true,
-			clientSideQuery: buildQuery({ nestedFieldNames: [], filters: sqon }),
 			graphqlFields: {
 				acl: {
 					buckets: {
@@ -503,6 +474,7 @@ suite('middleware/buildAggregations', () => {
 				},
 			},
 			nestedFieldNames: [],
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 		};
 
@@ -517,9 +489,8 @@ suite('middleware/buildAggregations', () => {
 		assert.deepEqual(actualOutput, expected);
 	});
 
-	test('5.buildAggregations should handle queries not in a group', () => {
-		const nestedFieldNames = [];
-
+	test('5.a facet whose own field is the only conjunct is counted apart, and the other facet within the search query', () => {
+		// Given two flat facets, and a client filter naming one of them
 		const sqon = {
 			content: [
 				{
@@ -532,38 +503,111 @@ suite('middleware/buildAggregations', () => {
 			],
 			op: 'and',
 		};
-
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: buildQuery({ nestedFieldNames, filters: sqon }),
 			graphqlFields: {
 				access: { buckets: { key: {} } },
 				case: { buckets: { key: {} } },
 			},
-			nestedFieldNames,
+			nestedFieldNames: [],
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 		};
 
-		const expectedOutput = {
+		// When the facets are built
+		const actualOutput = buildAggregations(input);
+
+		// Then the facet on the named field counts under the access query alone, and the other within the search query
+		assert.deepEqual(actualOutput, {
 			access: { terms: { field: 'access', size: 300000 } },
 			'access:missing': { missing: { field: 'access' } },
 			'case:global': {
 				aggs: {
-					case: { terms: { field: 'case', size: 300000 } },
-					'case:missing': { missing: { field: 'case' } },
+					'case:filtered': {
+						aggs: {
+							case: { terms: { field: 'case', size: 300000 } },
+							'case:missing': { missing: { field: 'case' } },
+						},
+						filter: ALLOW_EVERYTHING_QUERY,
+					},
 				},
 				global: {},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expectedOutput);
+		});
 	});
 
-	test('6.buildAggregations should drop nested sqon filters down to appropriate aggregation filters', () => {
-		const nestedFieldNames = ['participants', 'participants.diagnoses'];
+	const mondoTerms = {
+		terms: {
+			'participants.diagnoses.mondo_id_diagnosis': ['SOME_VALUE'],
+			boost: 0,
+		},
+	};
+	const sourceTextTerms = {
+		terms: {
+			'participants.diagnoses.source_text_diagnosis': ['SOME_VALUE'],
+			boost: 0,
+		},
+	};
+	const inDiagnoses = (query) => ({
+		nested: {
+			path: 'participants.diagnoses',
+			query: { bool: { must: [query] } },
+		},
+	});
+	const sourceTextAggregations = {
+		'participants.diagnoses.source_text_diagnosis': {
+			aggs: {
+				rn: {
+					reverse_nested: {},
+				},
+			},
+			terms: {
+				field: 'participants.diagnoses.source_text_diagnosis',
+				size: 300000,
+			},
+		},
+		'participants.diagnoses.source_text_diagnosis:missing': {
+			aggs: {
+				rn: {
+					reverse_nested: {},
+				},
+			},
+			missing: {
+				field: 'participants.diagnoses.source_text_diagnosis',
+			},
+		},
+	};
 
+	/** The facet on the diagnoses' source text, with each nested level filtered as given. */
+	const sourceTextFacetFilteredBy = ({ diagnoses, participants }) => ({
+		'participants.diagnoses.source_text_diagnosis:nested': {
+			nested: {
+				path: 'participants',
+			},
+			aggs: {
+				'participants:filtered': {
+					filter: participants,
+					aggs: {
+						'participants.diagnoses.source_text_diagnosis:nested': {
+							nested: {
+								path: 'participants.diagnoses',
+							},
+							aggs: {
+								'participants.diagnoses:filtered': {
+									filter: diagnoses,
+									aggs: sourceTextAggregations,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	});
+
+	test("6.a condition on the facet's level filters each nested level it lies under, tested on that level's item", () => {
+		// Given a facet on the diagnoses, and a client filter on another field of the diagnoses
+		const nestedFieldNames = ['participants', 'participants.diagnoses'];
 		const sqon = {
 			content: [
 				{
@@ -576,79 +620,32 @@ suite('middleware/buildAggregations', () => {
 			],
 			op: 'and',
 		};
-
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: buildQuery({ nestedFieldNames, filters: sqon }),
 			graphqlFields: {
 				participants__diagnoses__source_text_diagnosis: { buckets: { key: {} } },
 			},
 			nestedFieldNames,
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 		};
 
-		const expectedOutput = {
-			'participants.diagnoses.source_text_diagnosis:nested': {
-				nested: {
-					path: 'participants',
-				},
-				aggs: {
-					'participants.diagnoses.source_text_diagnosis:nested': {
-						nested: {
-							path: 'participants.diagnoses',
-						},
-						aggs: {
-							'participants.diagnoses:filtered': {
-								filter: {
-									bool: {
-										should: [
-											{
-												terms: {
-													'participants.diagnoses.mondo_id_diagnosis': ['SOME_VALUE'],
-													boost: 0,
-												},
-											},
-										],
-									},
-								},
-								aggs: {
-									'participants.diagnoses.source_text_diagnosis': {
-										aggs: {
-											rn: {
-												reverse_nested: {},
-											},
-										},
-										terms: {
-											field: 'participants.diagnoses.source_text_diagnosis',
-											size: 300000,
-										},
-									},
-									'participants.diagnoses.source_text_diagnosis:missing': {
-										aggs: {
-											rn: {
-												reverse_nested: {},
-											},
-										},
-										missing: {
-											field: 'participants.diagnoses.source_text_diagnosis',
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		};
-
+		// When the facet is built
 		const actualOutput = buildAggregations(input);
 
-		assert.deepEqual(actualOutput, expectedOutput);
+		// Then a participant counts through a diagnosis meeting the condition, and a diagnosis by meeting it itself
+		assert.deepEqual(
+			actualOutput,
+			sourceTextFacetFilteredBy({
+				diagnoses: { bool: { must: [mondoTerms] } },
+				participants: { bool: { must: [inDiagnoses(mondoTerms)] } },
+			}),
+		);
 	});
 
-	test('7.buildAggregations can drop nested sqon filters down to filters excluding aggregations that would filter themselves', () => {
+	test("7.a facet not filtering itself drops its own field's conjunct at every level and keeps the rest", () => {
+		// Given a facet on the diagnoses' source text, and a client filter on it and on another diagnosis field
 		const nestedFieldNames = ['participants', 'participants.diagnoses'];
-
 		const sqon = {
 			content: [
 				{
@@ -668,18 +665,21 @@ suite('middleware/buildAggregations', () => {
 			],
 			op: 'and',
 		};
-
 		const input = {
 			aggregationsFilterThemselves: false,
-			clientSideQuery: buildQuery({ nestedFieldNames, filters: sqon }),
 			graphqlFields: {
 				participants__diagnoses__source_text_diagnosis: { buckets: { key: {} } },
 			},
 			nestedFieldNames,
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 		};
 
-		const expectedOutput = {
+		// When the facet is built
+		const actualOutput = buildAggregations(input);
+
+		// Then it is counted apart under the other conjunct beside the access query, which also filters each level
+		assert.deepEqual(actualOutput, {
 			'participants.diagnoses.source_text_diagnosis:global': {
 				global: {},
 				aggs: {
@@ -688,102 +688,34 @@ suite('middleware/buildAggregations', () => {
 							bool: {
 								must: [
 									{
-										nested: {
-											path: 'participants',
-											query: {
-												bool: {
-													must: [
-														{
-															nested: {
-																path: 'participants.diagnoses',
-																query: {
-																	bool: {
-																		must: [
-																			{
-																				terms: {
-																					'participants.diagnoses.mondo_id_diagnosis': ['SOME_VALUE'],
-																					boost: 0,
-																				},
-																			},
-																		],
-																	},
-																},
-															},
-														},
-													],
+										bool: {
+											must: [
+												{
+													nested: {
+														path: 'participants',
+														query: { bool: { must: [inDiagnoses(mondoTerms)] } },
+													},
 												},
-											},
+											],
 										},
 									},
+									ALLOW_EVERYTHING_QUERY,
 								],
 							},
 						},
-						aggs: {
-							'participants.diagnoses.source_text_diagnosis:nested': {
-								nested: {
-									path: 'participants',
-								},
-								aggs: {
-									'participants.diagnoses.source_text_diagnosis:nested': {
-										nested: {
-											path: 'participants.diagnoses',
-										},
-										aggs: {
-											'participants.diagnoses:filtered': {
-												filter: {
-													bool: {
-														should: [
-															{
-																terms: {
-																	'participants.diagnoses.mondo_id_diagnosis': ['SOME_VALUE'],
-																	boost: 0,
-																},
-															},
-														],
-													},
-												},
-												aggs: {
-													'participants.diagnoses.source_text_diagnosis': {
-														aggs: {
-															rn: {
-																reverse_nested: {},
-															},
-														},
-														terms: {
-															field: 'participants.diagnoses.source_text_diagnosis',
-															size: 300000,
-														},
-													},
-													'participants.diagnoses.source_text_diagnosis:missing': {
-														aggs: {
-															rn: {
-																reverse_nested: {},
-															},
-														},
-														missing: {
-															field: 'participants.diagnoses.source_text_diagnosis',
-														},
-													},
-												},
-											},
-										},
-									},
-								},
-							},
-						},
+						aggs: sourceTextFacetFilteredBy({
+							diagnoses: { bool: { must: [mondoTerms] } },
+							participants: { bool: { must: [inDiagnoses(mondoTerms)] } },
+						}),
 					},
 				},
 			},
-		};
-
-		const actualOutput = buildAggregations(input);
-
-		assert.deepEqual(actualOutput, expectedOutput);
+		});
 	});
 
-	test('8.buildAggregations can drop nested sqon filters down to filters including aggregations that would filter themselves', () => {
+	test('8.a facet filtering itself counts an item meeting any of the unpivoted conditions on its level', () => {
+		// Given a facet on the diagnoses' source text, and two unpivoted conditions on the diagnoses under and
 		const nestedFieldNames = ['participants', 'participants.diagnoses'];
-
 		const sqon = {
 			content: [
 				{
@@ -803,80 +735,26 @@ suite('middleware/buildAggregations', () => {
 			],
 			op: 'and',
 		};
-
 		const input = {
 			aggregationsFilterThemselves: true,
-			clientSideQuery: buildQuery({ nestedFieldNames, filters: sqon }),
 			graphqlFields: {
 				participants__diagnoses__source_text_diagnosis: { buckets: { key: {} } },
 			},
 			nestedFieldNames,
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon,
 		};
 
-		const expectedOutput = {
-			'participants.diagnoses.source_text_diagnosis:nested': {
-				nested: {
-					path: 'participants',
-				},
-				aggs: {
-					'participants.diagnoses.source_text_diagnosis:nested': {
-						nested: {
-							path: 'participants.diagnoses',
-						},
-						aggs: {
-							'participants.diagnoses:filtered': {
-								filter: {
-									bool: {
-										should: [
-											{
-												terms: {
-													'participants.diagnoses.mondo_id_diagnosis': ['SOME_VALUE'],
-													boost: 0,
-												},
-											},
-											{
-												terms: {
-													'participants.diagnoses.source_text_diagnosis': ['SOME_VALUE'],
-													boost: 0,
-												},
-											},
-										],
-									},
-								},
-								aggs: {
-									'participants.diagnoses.source_text_diagnosis': {
-										aggs: {
-											rn: {
-												reverse_nested: {},
-											},
-										},
-										terms: {
-											field: 'participants.diagnoses.source_text_diagnosis',
-											size: 300000,
-										},
-									},
-									'participants.diagnoses.source_text_diagnosis:missing': {
-										aggs: {
-											rn: {
-												reverse_nested: {},
-											},
-										},
-										missing: {
-											field: 'participants.diagnoses.source_text_diagnosis',
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		};
-
+		// When the facet is built
 		const actualOutput = buildAggregations(input);
 
-		assert.deepEqual(actualOutput, expectedOutput);
+		// Then each level holds the conditions under or, since a different diagnosis may meet each of them
+		assert.deepEqual(
+			actualOutput,
+			sourceTextFacetFilteredBy({
+				diagnoses: { bool: { should: [mondoTerms, sourceTextTerms] } },
+				participants: { bool: { should: [inDiagnoses(mondoTerms), inDiagnoses(sourceTextTerms)] } },
+			}),
+		);
 	});
-
 });

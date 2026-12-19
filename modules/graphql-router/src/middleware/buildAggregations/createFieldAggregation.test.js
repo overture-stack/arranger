@@ -274,48 +274,6 @@ suite('middleware/createFieldAggregation', () => {
 		assert.deepEqual(createFieldAggregation(input), output);
 	});
 
-	test('7.createFieldAggregation should generate nested terms filters in aggs ', () => {
-		const input = {
-			fieldName: 'donors.zygosity',
-			graphqlField: {
-				buckets: {
-					key: {},
-					doc_count: {},
-				},
-			},
-			isNested: 1,
-			termFilters: [
-				{ terms: { 'donors.parental_origin': ['mother'], boost: 0 } },
-				{ terms: { 'donors.patient_id': ['PA00001'], boost: 0 } },
-			],
-		};
-
-		const output = {
-			'donors.zygosity:nested_filtered': {
-				filter: {
-					bool: {
-						must: [
-							{ terms: { 'donors.parental_origin': ['mother'], boost: 0 } },
-							{ terms: { 'donors.patient_id': ['PA00001'], boost: 0 } },
-						],
-					},
-				},
-				aggs: {
-					'donors.zygosity': {
-						aggs: { rn: { reverse_nested: {} } },
-						terms: { field: 'donors.zygosity', size: 300000 },
-					},
-					'donors.zygosity:missing': {
-						aggs: { rn: { reverse_nested: {} } },
-						missing: { field: 'donors.zygosity' },
-					},
-				},
-			},
-		};
-
-		assert.deepEqual(createFieldAggregation(input), output);
-	});
-
 });
 
 suite("a bucket's filter_by_term", () => {

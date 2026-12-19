@@ -149,10 +149,10 @@ suite('accessControl/serverSideFilters fixture', () => {
 	suite('nested fields', () => {
 		/**
 		 * The record path composes sibling nested clauses as `must`. Asserted rather than assumed,
-		 * because the known `should`-for-`must` defect is on the aggregation path
-		 * (`injectNestedFiltersToAggs`), and OR where AND was intended is an over-disclosure for an
-		 * access predicate. This pins the record path as correct so a later reconciliation of the two
-		 * mechanisms cannot quietly bring the aggregation behaviour across.
+		 * because a facet's filter at a nested level joins a client's sibling unpivoted conditions with
+		 * `or` (`filterAtLevel`), and OR where AND was intended is an over-disclosure for an access
+		 * predicate. The access filter is composed whole and never read by that rule; this pins the
+		 * record path so the facet rule cannot quietly reach it.
 		 */
 		const nestedAcl = {
 			op: 'and',

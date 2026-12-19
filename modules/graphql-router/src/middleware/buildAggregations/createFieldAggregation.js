@@ -91,7 +91,6 @@ const createTermAggregation = ({
 	rootFieldNames,
 	unlistedRootFieldNames,
 	setsIndex,
-	termFilters,
 }) => {
 	const maxAggregations = get(graphqlField, ['buckets', '__arguments', 0, 'max', 'value'], MAX_AGGREGATION_SIZE);
 	// A bucket's filter_by_term is a client filter too, so it is left out where those are disabled.
@@ -151,7 +150,7 @@ const createTermAggregation = ({
 		};
 	}
 
-	const aggs = {
+	return {
 		[fieldName]: {
 			...(!isEmpty(innerAggs) ? { aggs: { ...innerAggs } } : {}),
 			terms: { field: esFieldName, size: maxAggregations },
@@ -161,19 +160,6 @@ const createTermAggregation = ({
 			missing: { field: esFieldName },
 		},
 	};
-
-	return isNested && termFilters.length > 0
-		? {
-				[`${fieldName}:nested_filtered`]: {
-					filter: {
-						bool: {
-							must: termFilters,
-						},
-					},
-					aggs: aggs,
-				},
-			}
-		: aggs;
 };
 
 const getPrecisionThreshold = (graphqlField) => {
@@ -193,8 +179,8 @@ const computeCardinalityAggregation = ({ esFieldName, fieldName, graphqlField })
 /**
  * graphqlFields: output from `graphql-fields` (https://github.com/robrichard/graphql-fields)
  *
- * `fieldName` is the clean, Phase-1-shaped name every response key (bucket name, `:missing`/
- * `:nested_filtered` suffix, `.hits`) is built from, so the GraphQL layer always sees the same
+ * `fieldName` is the clean, Phase-1-shaped name every response key (bucket name, `:missing`
+ * suffix, `.hits`) is built from, so the GraphQL layer always sees the same
  * names its schema was built with. `esFieldName` (defaults to `fieldName`) is the real ES field
  * path used inside the query clauses themselves; the two diverge only when the catalogue has a
  * `nestingPrefix` configured (see `middleware/utils/nestingPrefix.ts`). `legacyDateFieldNames` names
@@ -212,7 +198,6 @@ export default ({
 	rootFieldNames,
 	unlistedRootFieldNames,
 	setsIndex,
-	termFilters = [],
 }) => {
 	const resolvedEsFieldName = esFieldName ?? fieldName;
 	const types = [BUCKETS, STATS, HISTOGRAM, RANGE, BUCKET_COUNT, CARDINALITY, TOPHITS].filter((t) => graphqlField[t]);
@@ -233,7 +218,6 @@ export default ({
 					rootFieldNames,
 					unlistedRootFieldNames,
 					setsIndex,
-					termFilters,
 				}),
 			);
 		} else if ([STATS, HISTOGRAM, RANGE].includes(type)) {

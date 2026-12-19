@@ -34,6 +34,7 @@ const FIELDS = {
 		},
 		type: 'nested',
 	},
+	donorsX: { properties: { y: { type: 'keyword' } } },
 	name: { type: 'keyword' },
 };
 
@@ -43,9 +44,12 @@ const donor = (donor_id: string, sex: string, ...tissues: string[]) => ({
 	specimens: tissues.map((tissue) => ({ tissue })),
 });
 
-/** f5 holds a donor whose specimens are all Solid beside one with a Blood specimen, so the two levels give different answers. */
+/**
+ * f5 holds a donor whose specimens are all Solid beside one with a Blood specimen, so the two levels give different
+ * answers. f1 alone holds `donorsX`, a path sharing its first characters with `donors` but outside it.
+ */
 const RECORDS = [
-	{ donors: [donor('D1', 'female', 'Solid')], name: 'f1' },
+	{ donors: [donor('D1', 'female', 'Solid')], donorsX: { y: 'a' }, name: 'f1' },
 	{ donors: [donor('D2', 'male', 'Blood')], name: 'f2' },
 	{ donors: [donor('D1', 'female', 'Blood', 'Solid'), donor('D3', 'male', 'Blood')], name: 'f3' },
 	{ donors: [donor('D4', 'female', 'Solid')], name: 'f4' },
@@ -70,10 +74,10 @@ const LAYOUTS = [
 	},
 ];
 
-const clause = (op: string, fieldName: string, value: string[]): Sqon => ({
-	content: [{ content: { fieldName, value }, op }],
-	op: 'and',
-});
+const condition = (op: string, fieldName: string, value: string[]): Sqon => ({ content: { fieldName, value }, op });
+const group = (op: string, content: Sqon[]): Sqon => ({ content, op });
+const clause = (op: string, fieldName: string, value: string[]): Sqon =>
+	group('and', [condition(op, fieldName, value)]);
 
 const FACETS = ['donors__donor_id', 'donors__specimens__tissue'];
 
@@ -104,8 +108,10 @@ const answerTo = async (url: string, filters: Sqon, filterThemselves: boolean) =
 type Expected = Partial<Awaited<ReturnType<typeof answerTo>>>;
 
 /**
- * Each case: a filter, and what hits and the facets answer to it. A donor facet counts, per donor, the
- * records holding that donor where the donor itself meets every clause on its own level or below.
+ * Each case: a filter, and what hits and the facets answer to it, read off the records. A facet on a nested level
+ * counts, per key, the records holding an item at that level that the filter selects there: an item meeting any of
+ * several unpivoted conditions on its level, and every item of a matching record where no condition applies at its
+ * level. A facet not filtering itself first drops the root conjuncts naming only its own field.
  */
 const CASES: [string, Sqon, (filterThemselves: boolean) => Expected][] = [
 	[
@@ -136,7 +142,78 @@ const CASES: [string, Sqon, (filterThemselves: boolean) => Expected][] = [
 			tissues: filterThemselves ? ['Solid:4'] : ['Blood:3', 'Solid:4'],
 		}),
 	],
+	[
+		'a not around a clause on the donors counts the donors outside it, and their specimens',
+		group('and', [group('not', [condition('in', 'donors.sex', ['female'])])]),
+		() => ({ donors: ['D2:1'], hits: ['f2'], tissues: ['Blood:1'] }),
+	],
+	[
+		'a not around a clause on the specimens counts the donors with no such specimen, and the specimens outside it',
+		group('and', [group('not', [condition('in', 'donors.specimens.tissue', ['Solid'])])]),
+		(filterThemselves) => ({
+			donors: ['D2:1'],
+			hits: ['f2'],
+			tissues: filterThemselves ? ['Blood:1'] : ['Blood:3', 'Solid:4'],
+		}),
+	],
+	[
+		'an or of two clauses on the donors counts a donor meeting either one',
+		group('or', [condition('in', 'donors.donor_id', ['D1']), condition('in', 'donors.sex', ['female'])]),
+		() => ({ donors: ['D1:2', 'D4:1', 'D6:1'], hits: ['f1', 'f3', 'f4', 'f5'] }),
+	],
+	[
+		'an or met through a clause outside the donors counts every donor of the records it matches',
+		group('and', [group('or', [condition('in', 'donors.sex', ['female']), condition('in', 'name', ['f2'])])]),
+		() => ({ donors: ['D1:2', 'D2:1', 'D3:1', 'D4:1', 'D5:1', 'D6:1'], hits: ['f1', 'f2', 'f3', 'f4', 'f5'] }),
+	],
+	[
+		'two clauses on the donors met by different donors count each donor meeting one of them',
+		group('and', [condition('in', 'donors.donor_id', ['D5']), condition('in', 'donors.sex', ['female'])]),
+		(filterThemselves) => ({
+			donors: filterThemselves ? ['D5:1', 'D6:1'] : ['D1:2', 'D4:1', 'D6:1'],
+			hits: ['f5'],
+		}),
+	],
+	[
+		'two clauses on the donors met by one donor count that donor',
+		group('and', [condition('in', 'donors.donor_id', ['D1']), condition('in', 'donors.sex', ['female'])]),
+		(filterThemselves) => ({
+			donors: filterThemselves ? ['D1:2'] : ['D1:2', 'D4:1', 'D6:1'],
+			hits: ['f1', 'f3'],
+		}),
+	],
+	[
+		'two clauses on the specimens count each specimen and each donor meeting one of them',
+		group('and', [
+			condition('in', 'donors.specimens.tissue', ['Solid']),
+			condition('in', 'donors.specimens.tissue', ['Blood']),
+		]),
+		(filterThemselves) => ({
+			donors: ['D1:1', 'D3:1', 'D5:1', 'D6:1'],
+			hits: ['f3', 'f5'],
+			tissues: filterThemselves ? ['Blood:2', 'Solid:2'] : ['Blood:3', 'Solid:4'],
+		}),
+	],
+	[
+		'a clause on a path sharing the first characters of the donors counts every donor of the matching records',
+		clause('in', 'donorsX.y', ['a']),
+		() => ({ donors: ['D1:1'], hits: ['f1'] }),
+	],
 ];
+
+/** The lone member of an `and` holding exactly one, or `undefined` for any other filter. */
+const loneMemberOf = (filter: Sqon): Sqon | undefined =>
+	filter.op === 'and' && Array.isArray(filter.content) && filter.content.length === 1 ? filter.content[0] : undefined;
+
+/** Every case, and every case whose filter is one node in an `and` again with that node as the whole filter. */
+const CASES_WITH_BARE_ROOTS = CASES.flatMap(([description, filters, expectedFor]) => {
+	const loneMember = loneMemberOf(filters);
+
+	return [
+		[description, filters, expectedFor] as const,
+		...(loneMember ? [[`${description}, sent as a bare root`, loneMember, expectedFor] as const] : []),
+	];
+});
 
 for (const layout of LAYOUTS) {
 	suite(
@@ -178,7 +255,7 @@ for (const layout of LAYOUTS) {
 				await esClient.indices.delete({ index: layout.esIndex }).catch(() => undefined);
 			});
 
-			for (const [description, filters, expectedFor] of CASES) {
+			for (const [description, filters, expectedFor] of CASES_WITH_BARE_ROOTS) {
 				for (const filterThemselves of [false, true]) {
 					test(`${description}, filtering themselves ${filterThemselves}`, async () => {
 						// Given records whose donors and specimens fall on both sides of the filter
