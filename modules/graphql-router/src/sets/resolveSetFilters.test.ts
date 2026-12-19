@@ -77,7 +77,7 @@ suite('setFilterResolverFor under getRequester', () => {
 
 		assert.equal(get.mock.callCount(), 1);
 		assert.deepEqual(get.mock.calls[0]?.arguments[0], {
-			_source_excludes: ['provenance'],
+			_source_excludes: ['provenance', 'provenanceSemantics'],
 			id: SET_X,
 			index: 'sets-index',
 		});

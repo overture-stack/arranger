@@ -22,7 +22,7 @@ import {
 } from './narrowSet.js';
 import { fetchSet, type SetFilterResolver, setFilterResolverFor } from './resolveSetFilters.js';
 import { checkedSearchCap, type SearchLimit, searchLimitOf } from './searchLimiter.js';
-import { PROVENANCE_FIELD } from './setProvenance.js';
+import { PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD } from './setProvenance.js';
 import {
 	attributionOf,
 	type GetRequesterFn,
@@ -46,16 +46,16 @@ export const SETS_PAGE_LIMIT = 20;
 const STORED_SET_FIELDS = ['attribution', 'path', 'size', 'sqon', 'type', 'userId'];
 
 /** The stored fields no read of a set's document asks the engine for, whichever the client selected. */
-const WITHHELD_SOURCE_FIELDS = [PROVENANCE_FIELD];
+const WITHHELD_SOURCE_FIELDS = [PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD];
 
 type SetNode = Readonly<Record<string, unknown>>;
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
 /**
- * The sets connection's resolvers. A set's `userId` and `provenance` are given to no reader, and a field a reader may
- * be given other than as stored is no filter or sort key, its aggregation answering nothing (`withheldSetFieldsFor`);
- * nor is a field the sets index stores and never indexes (`usableSetFieldsOf`).
+ * The sets connection's resolvers. A set's `userId`, `provenance` and `provenanceSemantics` are given to no reader, and
+ * a field a reader may be given other than as stored is no filter or sort key, its aggregation answering nothing
+ * (`withheldSetFieldsFor`); nor is a field the sets index stores and never indexes (`usableSetFieldsOf`).
  *
  * With `getRequester`, sets have owners, read from each set's `attribution`: a page lists a principal's own sets,
  * the sets with no owner and the sets the client names by id, and its aggregations count the same sets. Each is also
@@ -325,8 +325,9 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 		[`${setsType.name}Node`]: {
 			ids: async (node: SetNode, _args: unknown, context: Context) =>
 				narrowed ? ((await checkOf(node, context))?.ids ?? null) : node.ids,
-			// A set's provenance is given to no reader, as stored or otherwise.
+			// A set's provenance is given to no reader, as stored or otherwise, nor are its semantics.
 			provenance: () => null,
+			provenanceSemantics: () => null,
 			size: async (node: SetNode, _args: unknown, context: Context) =>
 				narrowed ? ((await countOf(node, context))?.size ?? null) : node.size,
 			sqon: async (node: SetNode, _args: unknown, context: Context) => {

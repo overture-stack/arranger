@@ -9,10 +9,9 @@ import type { CatalogueRecord } from './types.js';
  * `global.anyone` selects, `registered` at the signed-in level, which `global.signed_in` selects and no
  * record holds, and `controlled` or `community-governed` at that category. Each resource holds
  * records at the anyone level; HEART_STUDY also holds `controlled` ones, and REEF_ARCHIVE `controlled`
- * and `community-governed` ones. A record holding a blank value is at no level, so it is staged: only
- * its resource's owners reach it, and its curators where the resource allows them. A record lacking a
- * field a condition reads counts as carrying the category. Its resource and category fields are flat
- * keywords.
+ * and `community-governed` ones. A record holding a blank value, or lacking the category field, is at
+ * no level, so it is staged: only its resource's owners reach it, and its curators where the resource
+ * allows them. Its resource and category fields are flat keywords.
  * The other fields carry no access meaning; they give the shared spread of client queries what it needs.
  */
 

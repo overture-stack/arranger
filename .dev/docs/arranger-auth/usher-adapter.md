@@ -1058,14 +1058,15 @@ The set's `provenance` holds the distinct entries, sorted by code unit: `A`, `A:
 
 The rules behind the trace:
 
-- A record missing a field that a category's condition reads counts as in that category, as narrowing treats it.
+- A record matches a category only when the category's condition holds for it, as narrowing treats it. A record matching no category, a blank value included, is unmarked.
 - A record holding several resource values records under each of them.
 - Recording does not depend on who asks, so an anonymous save records too.
 - A save refuses rather than records partly: a record with no resource value, or a count the search engine does not answer exactly, refuses the save and stores nothing.
 - A set saved without the option has no `provenance`, which means nothing was recorded. A set with no records stores an empty list.
 - A set saved before the record existed has none, and no migration recovers it.
+- Each save stores, in `provenanceSemantics` beside `provenance`, what the categories' tests mean: the option's `testSemantics`, which the adapter takes from usher-types' `CATEGORY_TEST_SEMANTICS`. Since that meaning can change between usher-types releases, a reader of provenance treats a set whose stored value is missing or different as unknown, and refuses it without evaluating what is stored. A set saved before the field existed holds none, so its provenance is unknown.
 
-`provenanceFor` in the Usher adapter returns each record-key registration's categories, the field each record's resource is read from, and the unmatched name. A catalogue open by configuration returns none, so its saved sets record none. The search server hands the router a function calling `provenanceFor` at each save, never while the routers are built, so a registration breaking a rule is refused at verification and does not stop the routers from being built.
+`provenanceFor` in the Usher adapter returns each record-key registration's categories, the field each record's resource is read from, the semantics of the categories' tests, and the unmatched name. A catalogue open by configuration returns none, so its saved sets record none. The search server hands the router a function calling `provenanceFor` at each save, never while the routers are built, so a registration breaking a rule is refused at verification and does not stop the routers from being built.
 
 ## Resolved since this file was written
 

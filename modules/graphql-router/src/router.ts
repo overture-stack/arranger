@@ -79,9 +79,10 @@ export const createRequestPreprocessingMiddleware = <Context extends ArrangerBas
  * @param getArtifactCreateFilter the records a requester may create an artifact (a saved set) from. Left out, saving a
  *   set is not checked against any filter; given, a set holding a record outside it is refused whole.
  * @param provenance a function giving what each saved set records of its records' provenance, read when a set is saved:
- *   the field each record's resource is read from, and the categories each record may draw on, each with its test and
- *   its name. Given, a saved set records the resources its records hold and the categories it draws on, and the sets
- *   index must map `provenance` as a keyword, which startup adds where it can. Left out, a set records none, and saving
+ *   the field each record's resource is read from, the categories each record may draw on, each with its test and its
+ *   name, and what those tests mean, as `testSemantics`. Given, a saved set records the resources its records hold and the
+ *   categories it draws on, with those semantics beside them, and the sets index must map `provenance` and
+ *   `provenanceSemantics` as keywords, which startup adds where it can. Left out, a set records none, and saving
  *   is as before. A value that is not a non-async function makes construction reject; the function is not called until
  *   a save, and a save whose answer is malformed or whose call throws is refused.
  * @param getRequester who made a request, read from the same context and stated explicitly: a principal with its

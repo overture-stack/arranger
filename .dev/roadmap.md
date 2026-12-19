@@ -94,6 +94,12 @@ At startup, the Usher adapter lists each category's condition per catalogue, sid
 
 [Detail: readers, design, refusals and estimate](docs/arranger-auth/startup-listing.md)
 
+### Count blank values in the fields categories read
+
+_Priority: low. After MVP, scheduled with Usher's proposal that a field left empty never widens who sees a record._
+
+At startup, the Usher adapter reports for each enforced catalogue how many records hold no value in each field read by a category's condition, counts only, so a data manager sees where a category may not cover blank records. A record matches a category only when the category's condition holds for it, so a blank record is unmarked unless a condition is written to hold for blanks. A deployment can mark a field's blanks as intended, so a field left blank by design raises no warning. The counts follow the startup listing's rules: a count from 1 to 4 is written as `<5`, and the lines stay in the server's log.
+
 ### Refuse only the catalogue whose Usher registration is broken
 
 _Priority: low. After MVP, and only once Usher decides it, since it changes Usher's posture for every Overture app; estimated at 5 points, the size of narrowing saved-set reads to each reader's access._

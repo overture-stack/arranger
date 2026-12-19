@@ -359,8 +359,9 @@ const provenanceOfRecords = async ({
  * @param {Function} [args.getArtifactCreateFilter] the records the requester may create an artifact from. Absent, no
  *   creation check runs; given, the set is refused when any of its records falls outside it.
  * @param {Function} [args.provenance] the router's `provenance` function, called on each save, which answers the
- *   `SetProvenanceOption` the set records its provenance by, or undefined to record none. Absent, the set records none,
- *   and no provenance is read or written.
+ *   `SetProvenanceOption` the set records its provenance by, or undefined to record none. The set stores the option's
+ *   `testSemantics` in `provenanceSemantics` beside its `provenance`, and neither is ever stored without the other. Absent,
+ *   the set records none, and no provenance is read or written.
  * @param {string} [args.setsIndex] the catalogue's own sets index, absent while saved sets are not enabled.
  * @param {object} [args.setsScope] the catalogue the saved set is recorded as belonging to, and scoped by under `getRequester`.
  * @param {Array} args.types the catalogue's types.
@@ -370,8 +371,8 @@ const provenanceOfRecords = async ({
  *   is read or anything stored.
  * @throws {AccessControlDeniedError} of kind `no-artifact-create` when a record the set would hold falls outside the
  *   artifact-create filter, before anything is stored; the set is saved whole or not at all.
- * @throws {AccessControlError} where the provenance function answers an option and the sets index does not map
- *   `provenance` as a keyword, before any record is read or anything stored.
+ * @throws {AccessControlError} where the provenance function answers an option and the sets index does not map both
+ *   `provenance` and `provenanceSemantics` as keywords, before any record is read or anything stored.
  * @throws {Error} where the provenance function throws, or a `TypeError` where it answers a malformed option, before
  *   any record is read or anything stored; logged as `sets.provenance_failed`.
  */
@@ -440,7 +441,7 @@ export const saveSet =
 		// is refused first. A function answering no option records nothing, so it needs no mapping.
 		if (recordedOption !== undefined && !(await recordsProvenance({ esClient, setsIndex }))) {
 			throw new AccessControlError(
-				`The sets index "${setsIndex}" does not map provenance as a keyword, so it cannot record the records a set holds, and no set is saved with provenance recorded. Add it as ${MIGRATION_GUIDE_URL}#sets-index-provenance describes.`,
+				`The sets index "${setsIndex}" does not map both provenance and provenanceSemantics as keywords, so it cannot record the records a set holds, and no set is saved with provenance recorded. Add them as ${MIGRATION_GUIDE_URL}#sets-index-provenance describes.`,
 			);
 		}
 
@@ -577,7 +578,10 @@ export const saveSet =
 			index: setsIndex,
 			id: body.setId,
 			refresh: refresh.toLowerCase(),
-			body: recordedProvenance === undefined ? body : { ...body, provenance: recordedProvenance },
+			body:
+				recordedProvenance === undefined
+					? body
+					: { ...body, provenance: recordedProvenance, provenanceSemantics: recordedOption.testSemantics },
 		});
 
 		return { ...body, userId: null };

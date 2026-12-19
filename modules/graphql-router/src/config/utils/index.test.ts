@@ -237,6 +237,33 @@ suite('initializeSets', () => {
 		);
 	});
 
+	test('creates the sets index mapping provenance and provenanceSemantics as keywords', async () => {
+		// Given no sets index yet
+		const created: unknown[] = [];
+		const esClient = {
+			indices: {
+				create: async (request: unknown) => {
+					created.push(request);
+					return { acknowledged: true };
+				},
+				exists: async () => ({ statusCode: 404 }),
+			},
+		} as any;
+
+		// When the router initializes its sets
+		await initializeSets({ enableSets: true, esClient, recordsProvenance: true, setsIndex: 'arranger-sets' });
+
+		// Then the index is created mapping both as keywords
+		assert.deepEqual(
+			created.map((request: any) => {
+				const { provenance, provenanceSemantics } = request.body.mappings.properties;
+
+				return { provenance, provenanceSemantics };
+			}),
+			[{ provenance: { type: 'keyword' }, provenanceSemantics: { type: 'keyword' } }],
+		);
+	});
+
 	test('creates the sets index recording how each set was saved, as a keyword', async () => {
 		const created: unknown[] = [];
 		const esClient = {
@@ -395,8 +422,8 @@ suite('initializeSets', () => {
 		return { added, esClient };
 	};
 
-	test('adds provenance as a keyword to an existing sets index lacking it when the router records provenance, warning nothing', async () => {
-		// Given an existing sets index lacking provenance, whose other marks are mapped
+	test('adds provenance and provenanceSemantics as keywords to an existing sets index lacking them when the router records provenance, warning nothing', async () => {
+		// Given an existing sets index lacking provenance and provenanceSemantics, whose other marks are mapped
 		const { added, esClient } = existingIndexRecording(async () => ({ acknowledged: true }));
 
 		// When the router initializes its sets with provenance recorded
@@ -404,9 +431,10 @@ suite('initializeSets', () => {
 			initializeSets({ enableSets: true, esClient, recordsProvenance: true, setsIndex: 'arranger-sets' }),
 		);
 
-		// Then provenance is added as a keyword, with no reindex, and nothing is warned
+		// Then each is added as a keyword, with no reindex, and nothing is warned
 		assert.deepEqual(added, [
 			{ body: { properties: { provenance: { type: 'keyword' } } }, index: 'arranger-sets' },
+			{ body: { properties: { provenanceSemantics: { type: 'keyword' } } }, index: 'arranger-sets' },
 		]);
 		assert.deepEqual(lines, []);
 	});
@@ -422,8 +450,8 @@ suite('initializeSets', () => {
 		assert.deepEqual(added, []);
 	});
 
-	test('warns of an existing sets index whose provenance cannot be added, naming the migration section, and starts', async () => {
-		// Given an existing sets index lacking provenance, which the engine refuses to change
+	test('warns of an existing sets index whose provenance and provenanceSemantics cannot be added, once for each, naming the migration section, and starts', async () => {
+		// Given an existing sets index lacking provenance and provenanceSemantics, which the engine refuses to change
 		const { esClient } = existingIndexRecording(async () => {
 			throw new Error('security_exception: action [indices:admin/mapping/put] is unauthorized');
 		});
@@ -433,9 +461,15 @@ suite('initializeSets', () => {
 			initializeSets({ enableSets: true, esClient, recordsProvenance: true, setsIndex: 'arranger-sets' }),
 		);
 
-		// Then it starts, warning once and naming the migration section
-		assert.equal(lines.length, 1, JSON.stringify(lines));
-		assert.match(lines[0] ?? '', /sets\.index_mapping_outdated/u);
-		assert.match(lines[0] ?? '', /#sets-index-provenance/u);
+		// Then it starts, warning once for each field, naming the field and the migration section
+		assert.equal(lines.length, 2, JSON.stringify(lines));
+		for (const [line, field] of [
+			[lines[0], 'provenance'],
+			[lines[1], 'provenanceSemantics'],
+		]) {
+			assert.match(line ?? '', /sets\.index_mapping_outdated/u);
+			assert.ok((line ?? '').includes(`\`${field}\` as a keyword`), line);
+			assert.match(line ?? '', /#sets-index-provenance/u);
+		}
 	});
 });

@@ -1,5 +1,6 @@
 import type { RecordKeyRegistration } from '@overture-stack/usher-bridge--express';
 import {
+	CATEGORY_TEST_SEMANTICS,
 	type CategoryCondition,
 	categoryTest,
 	fieldNamesReadBy,
@@ -62,8 +63,9 @@ const categoriesOf = (
 
 /**
  * What a saved set records about its records' resources under a record-key registration: each category's test, the
- * field holding a record's resource, and the category recorded for a record matching none of the categories that
- * apply to it.
+ * field holding a record's resource, what the tests mean, and the category recorded for a record matching none of the
+ * categories that apply to it. The tests are built by usher-types' `categoryTest`, so their semantics are its
+ * `CATEGORY_TEST_SEMANTICS`, stored beside each saved set's provenance.
  *
  * @param catalogueId the catalogue's key, which the error for a refused category names.
  * @param registration a record-key registration as configured. Each category's condition is checked here, so a
@@ -73,5 +75,6 @@ const categoriesOf = (
 export const provenanceOf = (catalogueId: string, registration: RecordKeyRegistration): CatalogueProvenance => ({
 	categories: categoriesOf(catalogueId, registration),
 	fieldName: registration.resourceFieldName,
+	testSemantics: CATEGORY_TEST_SEMANTICS,
 	unmatched: UNMATCHED_CATEGORY,
 });

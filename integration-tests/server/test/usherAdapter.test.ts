@@ -1590,8 +1590,11 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 		resources: [...CONFIGURED_RESOURCES],
 	};
 
-	/** HEART_STUDY held with its anyone level and `heldCategories`, rendered on the root fields as the Bridge does. */
-	const heartHolding = (heldCategories: CategoryName[]): Enforcement => ({
+	/**
+	 * HEART_STUDY held with its anyone level and `heldCategories`, and its unmarked records where `unmarkedHeld`, rendered
+	 * on the root fields as the Bridge does.
+	 */
+	const heartHolding = (heldCategories: CategoryName[], unmarkedHeld = false): Enforcement => ({
 		kind: 'narrow',
 		sqon: canonicalRecordNarrowing({
 			globalCategories: ROOT_CONDITIONS,
@@ -1600,7 +1603,7 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 					heldCategories: ['global.anyone', ...heldCategories],
 					resource: 'HEART_STUDY',
 					resourceCategories: {},
-					unmarkedHeld: false,
+					unmarkedHeld,
 				},
 			],
 			knownResources: [...CONFIGURED_RESOURCES],
@@ -1611,6 +1614,7 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 		heartAnyone: heartHolding([]),
 		heartControlled: heartHolding(['global.controlled']),
 		heartEvery: heartHolding(['global.community-governed', 'global.controlled']),
+		heartUnmarked: heartHolding([], true),
 	};
 	const ROOT_TABLE: FakeBridgeTable = {
 		anonymous: { [CATALOGUE]: { kind: 'deny', reason: 'no-grants' } },
@@ -1686,9 +1690,10 @@ suite('access fields that are root fields beside a nestingPrefix envelope', { co
 	for (const [principal, visible] of [
 		['heartAnyone', ['h2']],
 		['heartControlled', ['h1', 'h2']],
-		['heartEvery', ['h1', 'h2', 'h3']],
+		['heartEvery', ['h1', 'h2']],
+		['heartUnmarked', ['h2', 'h3', 'h4']],
 	] as const) {
-		test(`${principal} sees ${visible.join(', ')} on every read path: a record lacking the root category field is restricted as carrying every category`, async () => {
+		test(`${principal} sees ${visible.join(', ')} on every read path: a record lacking the root category field is unmarked, as one holding a blank value is`, async () => {
 			assertRecordsAre(await rootReaders.recordsFor(host.targetFor(CATALOGUE, principal), null), visible);
 		});
 	}

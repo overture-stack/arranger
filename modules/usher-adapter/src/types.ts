@@ -13,12 +13,18 @@ export type ProvenanceCategory = Readonly<{ filter: SqonNode; name: string; reso
 
 /**
  * What a saved set records about its records' resources, for one record-key catalogue: each category's test, the
- * field holding a record's resource, and the category recorded for a record matching none of the categories that
- * apply to it.
+ * field holding a record's resource, what the tests mean, and the category recorded for a record matching none of the
+ * categories that apply to it.
  */
 export type CatalogueProvenance = Readonly<{
 	categories: readonly ProvenanceCategory[];
 	fieldName: string;
+	/**
+	 * What each category's test means: usher-types' `CATEGORY_TEST_SEMANTICS`, for the tests its `categoryTest` builds.
+	 * The GraphQL router stores it beside each saved set's provenance, and a reader of that provenance treats a set
+	 * whose stored value is missing or different as unknown, refusing it without evaluating what is stored.
+	 */
+	testSemantics: string;
 	unmatched: string;
 }>;
 

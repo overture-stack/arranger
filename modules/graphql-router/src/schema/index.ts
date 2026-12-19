@@ -25,6 +25,7 @@ export const setsMapping = {
 	size: { type: 'long' },
 	createdAt: { type: 'date' },
 	provenance: { type: 'keyword' },
+	provenanceSemantics: { type: 'keyword' },
 };
 
 /**

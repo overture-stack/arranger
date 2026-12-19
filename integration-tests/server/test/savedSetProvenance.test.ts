@@ -3,7 +3,7 @@ import { after, suite, test } from 'node:test';
 import path from 'path';
 
 import { createUsherMiddleware } from '@overture-stack/usher-bridge--express';
-import { canonicalRecordNarrowing, type Enforcement } from '@overture-stack/usher-types';
+import { CATEGORY_TEST_SEMANTICS, canonicalRecordNarrowing, type Enforcement } from '@overture-stack/usher-types';
 import axios from 'axios';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -57,7 +57,10 @@ const SETS_INDEX = `${ES_INDEX}-sets`;
 
 const LEGACY_SETS_INDEX = `${ES_INDEX}-legacy-sets`;
 
-/** A sets index as the router created it before `provenance` existed: every other field of this version's mapping. */
+/**
+ * A sets index as the router created it before `provenance` and `provenanceSemantics` existed: every other field of this
+ * version's mapping.
+ */
 const LEGACY_SETS_MAPPING = {
 	properties: {
 		attribution: { type: 'keyword' },
@@ -141,6 +144,16 @@ const storedProvenanceOf = async (index: string, setId: string): Promise<unknown
 	return (body as { _source: { provenance?: unknown } })._source.provenance;
 };
 
+/** The semantics a sets index stores beside the provenance of the saved set `setId`, as the engine holds them. */
+const storedSemanticsOf = async (index: string, setId: string): Promise<unknown> => {
+	const { body } = await esClient.get({ id: setId, index });
+
+	return (body as { _source: { provenanceSemantics?: unknown } })._source.provenanceSemantics;
+};
+
+/** The fields a sets index stores for each saved set's provenance, which no read serves. */
+const PROVENANCE_FIELDS = ['provenance', 'provenanceSemantics'];
+
 /** Sends a GraphQL request, answering its body whether or not the request failed. */
 const graphqlOf = async (target: Target, query: string, variables: Record<string, unknown> = {}): Promise<any> => {
 	const { data } = await axios.post(
@@ -205,12 +218,15 @@ const served: Served = await serve(express().use([createUsherMiddleware(bridge.c
 
 await esClient.indices.create({ body: { mappings: LEGACY_SETS_MAPPING }, index: LEGACY_SETS_INDEX });
 const { body: beforeStart } = await esClient.indices.getMapping({ index: LEGACY_SETS_INDEX });
-assert.equal(
-	(Object.values(beforeStart)[0] as { mappings: { properties: Record<string, unknown> } }).mappings.properties
-		.provenance,
-	undefined,
-	'the legacy sets index holds provenance before the router starts',
-);
+for (const field of PROVENANCE_FIELDS) {
+	assert.equal(
+		(Object.values(beforeStart)[0] as { mappings: { properties: Record<string, unknown> } }).mappings.properties[
+			field
+		],
+		undefined,
+		`the legacy sets index holds ${field} before the router starts`,
+	);
+}
 
 const legacyRouter = await arrangerRouter({
 	configs: {
@@ -274,109 +290,132 @@ suite(
 			assert.deepEqual(await storedProvenanceOf(SETS_INDEX, saved.setId), expected);
 		});
 
-		test("a saved set's answer offers no provenance field", async () => {
-			// When a saved set's answer asks for provenance
-			const data = await graphqlOf(
-				targetFor('everything'),
-				`mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TYPE}, sqon: $sqon, path: "${CATEGORY_ID_FIELD}") { ids provenance } }`,
-				{ sqon: {} },
-			);
+		test("a saved set stores usher-types' CATEGORY_TEST_SEMANTICS beside its provenance", async () => {
+			// When a principal saves a set
+			const saved = await saveSet(targetFor('everything'), null);
 
-			// Then the schema refuses the field, and no set is answered
-			assert.ok(
-				messagesOf(data).some((message) => message.startsWith('Cannot query field "provenance"')),
-				JSON.stringify(data),
-			);
-			assert.equal(data.data?.saveSet, undefined);
+			// Then the index stores the semantics of the tests the adapter built beside the set's provenance
+			assert.ok(Array.isArray(await storedProvenanceOf(SETS_INDEX, saved.setId)), 'the index stores provenance');
+			assert.equal(await storedSemanticsOf(SETS_INDEX, saved.setId), CATEGORY_TEST_SEMANTICS);
 		});
 
-		test("the sets connection answers a saved set's provenance as null, so no read serves it", async () => {
-			// Given a saved set whose index stores provenance
+		for (const field of PROVENANCE_FIELDS) {
+			test(`a saved set's answer offers no ${field} field`, async () => {
+				// When a saved set's answer asks for the field
+				const data = await graphqlOf(
+					targetFor('everything'),
+					`mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TYPE}, sqon: $sqon, path: "${CATEGORY_ID_FIELD}") { ids ${field} } }`,
+					{ sqon: {} },
+				);
+
+				// Then the schema refuses the field, and no set is answered
+				assert.ok(
+					messagesOf(data).some((message) => message.startsWith(`Cannot query field "${field}"`)),
+					JSON.stringify(data),
+				);
+				assert.equal(data.data?.saveSet, undefined);
+			});
+		}
+
+		test("the sets connection answers a saved set's provenance and provenanceSemantics as null, so no read serves them", async () => {
+			// Given a saved set whose index stores provenance and their semantics
 			const saved = await saveSet(targetFor('everything'), null);
 			assert.ok(Array.isArray(await storedProvenanceOf(SETS_INDEX, saved.setId)), 'the index stores provenance');
+			assert.equal(await storedSemanticsOf(SETS_INDEX, saved.setId), CATEGORY_TEST_SEMANTICS);
 
-			// When the sets connection answers that set with its provenance
+			// When the sets connection answers that set with both
 			const data = await graphqlOf(
 				targetFor('everything'),
-				'query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { setId provenance } } } } }',
+				'query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { setId provenance provenanceSemantics } } } } }',
 				{ filters: clause('in', 'setId', [saved.setId]) },
 			);
 
-			// Then the connection answers the set, with its provenance as null
+			// Then the connection answers the set, with each as null
 			assert.deepEqual(data.errors, undefined, JSON.stringify(data));
-			assert.deepEqual(data.data.sets.hits.edges, [{ node: { provenance: null, setId: saved.setId } }]);
+			assert.deepEqual(data.data.sets.hits.edges, [
+				{ node: { provenance: null, provenanceSemantics: null, setId: saved.setId } },
+			]);
 		});
 
-		test('a filter on provenance is refused as a field the sets connection cannot filter by', async () => {
-			// When the sets connection is filtered by provenance
-			const data = await graphqlOf(
-				targetFor('everything'),
-				'query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { setId } } } } }',
-				{ filters: clause('in', 'provenance', ['A']) },
-			);
+		for (const field of PROVENANCE_FIELDS) {
+			test(`a filter on ${field} is refused as a field the sets connection cannot filter by`, async () => {
+				// When the sets connection is filtered by the field
+				const data = await graphqlOf(
+					targetFor('everything'),
+					'query ($filters: JSON) { sets { hits(filters: $filters) { edges { node { setId } } } } }',
+					{ filters: clause('in', field, ['A']) },
+				);
 
-			// Then the request is refused as a bad input, naming the fields the connection can be filtered by
-			assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
-			assert.match(data.errors[0].message, /can be filtered only by/);
-		});
+				// Then the request is refused as a bad input, naming the fields the connection can be filtered by
+				assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
+				assert.match(data.errors[0].message, /can be filtered only by/);
+			});
 
-		test('a sort on provenance is refused as a field the sets connection cannot sort by', async () => {
-			// When the sets connection is sorted by provenance
-			const data = await graphqlOf(
-				targetFor('everything'),
-				'query ($sort: [Sort]) { sets { hits(sort: $sort) { edges { node { setId } } } } }',
-				{ sort: [{ fieldName: 'provenance', order: 'asc' }] },
-			);
+			test(`a sort on ${field} is refused as a field the sets connection cannot sort by`, async () => {
+				// When the sets connection is sorted by the field
+				const data = await graphqlOf(
+					targetFor('everything'),
+					'query ($sort: [Sort]) { sets { hits(sort: $sort) { edges { node { setId } } } } }',
+					{ sort: [{ fieldName: field, order: 'asc' }] },
+				);
 
-			// Then the request is refused as a bad input, naming the fields the connection can be sorted by
-			assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
-			assert.match(data.errors[0].message, /can be sorted only by/);
-		});
+				// Then the request is refused as a bad input, naming the fields the connection can be sorted by
+				assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
+				assert.match(data.errors[0].message, /can be sorted only by/);
+			});
+		}
 
-		test('no top hit of a sets aggregation serves provenance, whether the request names it or names no source', async () => {
-			// Given a saved set, and a request for the top hit of each path bucket, once naming provenance and once naming no source
+		test('no top hit of a sets aggregation serves provenance or provenanceSemantics, whether the request names one or names no source', async () => {
+			// Given a saved set, and a request for the top hit of each path bucket naming each field, and one naming no source
 			await saveSet(targetFor('everything'), null);
-			const named = await graphqlOf(
-				targetFor('everything'),
-				'query { sets { aggregations { path { buckets { top_hits(_source: ["provenance"], size: 1) } } } } }',
+			const named = await Promise.all(
+				PROVENANCE_FIELDS.map((field) =>
+					graphqlOf(
+						targetFor('everything'),
+						`query { sets { aggregations { path { buckets { top_hits(_source: ["${field}"], size: 1) } } } } }`,
+					),
+				),
 			);
 			const unnamed = await graphqlOf(
 				targetFor('everything'),
 				'query { sets { aggregations { path { buckets { top_hits(size: 1) } } } } }',
 			);
 
-			// When the top hits are answered, Then each carries no provenance
-			for (const data of [named, unnamed]) {
+			// When the top hits are answered, Then none carries either field
+			for (const data of [...named, unnamed]) {
 				assert.deepEqual(data.errors, undefined, JSON.stringify(data));
 				const buckets = data.data.sets.aggregations.path.buckets;
 				assert.ok(buckets.length > 0, JSON.stringify(data));
 				for (const { top_hits: topHits } of buckets) {
-					assert.ok(!('provenance' in (topHits ?? {})), JSON.stringify(topHits));
+					for (const field of PROVENANCE_FIELDS) {
+						assert.ok(!(field in (topHits ?? {})), JSON.stringify(topHits));
+					}
 				}
 			}
 		});
 
-		test('a sets index created before provenance is recorded gains the field when the router starts', async () => {
+		test('a sets index created before provenance is recorded gains provenance and provenanceSemantics when the router starts', async () => {
 			// When the sets index's mapping is read after the router that records provenance started on it
 			const { body } = await esClient.indices.getMapping({ index: LEGACY_SETS_INDEX });
+			const { properties } = (
+				Object.values(body)[0] as { mappings: { properties: Record<string, { type?: string }> } }
+			).mappings;
 
-			// Then the mapping holds provenance as a keyword
-			assert.equal(
-				(Object.values(body)[0] as { mappings: { properties: Record<string, { type?: string }> } }).mappings
-					.properties.provenance?.type,
-				'keyword',
-			);
+			// Then the mapping holds each as a keyword
+			assert.equal(properties.provenance?.type, 'keyword');
+			assert.equal(properties.provenanceSemantics?.type, 'keyword');
 		});
 
-		test('a save on a sets index that gained the field stores the provenance the category checker finds', async () => {
+		test('a save on a sets index that gained the fields stores the provenance the category checker finds, beside its semantics', async () => {
 			// Given the records the checker shows the principal whose saves the legacy router serves
 			const expected = provenanceOf(shownBy(CATEGORY_PRINCIPALS.everything));
 
 			// When the principal saves a set through the router started on that index
 			const saved = await saveSet(legacyTargetFor('everything'), null);
 
-			// Then the index stores the checker's provenance for those records
+			// Then the index stores the checker's provenance for those records, beside usher-types' semantics for its tests
 			assert.deepEqual(await storedProvenanceOf(LEGACY_SETS_INDEX, saved.setId), expected);
+			assert.equal(await storedSemanticsOf(LEGACY_SETS_INDEX, saved.setId), CATEGORY_TEST_SEMANTICS);
 		});
 
 		test('the fake bridge is asked only for the principals its table holds', () => {

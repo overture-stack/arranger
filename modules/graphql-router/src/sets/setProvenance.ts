@@ -6,21 +6,41 @@ import { isAsyncFunction } from '#accessControl/filterCallback.js';
 export type EngineQuery = Readonly<Record<string, unknown>>;
 
 /**
- * The sets index field a saved set's provenance is stored in. No read of a set document returns it: each excludes it
- * from the stored document it asks the engine for.
+ * The sets index field a saved set's provenance is stored in, beside `PROVENANCE_SEMANTICS_FIELD`. No read of a set
+ * document returns it: each excludes it from the stored document it asks the engine for.
  */
 export const PROVENANCE_FIELD = 'provenance';
 
 /**
+ * The sets index field holding what the category tests a saved set's provenance was recorded by mean: the option's
+ * `testSemantics`, written whenever `PROVENANCE_FIELD` is, and withheld from every read as it is.
+ *
+ * Contract for any reader of provenance: read the stored provenance only where this field holds the semantics the
+ * reader evaluates by. A set whose value is missing or different holds provenance of unknown meaning, which the reader
+ * refuses rather than evaluating anything stored. A set saved before this field existed holds none, so its provenance
+ * is unknown.
+ */
+export const PROVENANCE_SEMANTICS_FIELD = 'provenanceSemantics';
+
+/**
  * What a saved set records of its records' provenance, as the router's `provenance` function gives it on each save: the
- * field each record's resource is read from, and the categories a record may draw on. A category with a `resourceId`
- * applies to the records of that resource alone; one without applies to every resource.
+ * field each record's resource is read from, the categories a record may draw on, and what their tests mean. A category
+ * with a `resourceId` applies to the records of that resource alone; one without applies to every resource.
  */
 export type SetProvenanceOption = {
 	/** The categories, each with the test a record matches to draw on it, and the full name recorded for it. */
 	categories: readonly { filter: SqonNode; name: string; resourceId?: string }[];
 	/** The field a record's resource is read from, named as the filters name fields. */
 	fieldName: string;
+	/**
+	 * A non-empty name for what the categories' tests mean, stored beside each saved set's provenance in
+	 * `PROVENANCE_SEMANTICS_FIELD`. The router stores it as given and never interprets it.
+	 *
+	 * Contract for any reader of provenance: provenance recorded under one meaning is never read as another. A reader
+	 * treats a set whose stored value is missing or differs from the semantics it evaluates by as unknown, and refuses it
+	 * without evaluating what is stored.
+	 */
+	testSemantics: string;
 	/** The name recorded under a resource for each of its records that match none of the categories applying to it. */
 	unmatched: string;
 };
@@ -77,9 +97,9 @@ const describeMalformedCategory = (category: unknown): string | undefined => {
 };
 
 /**
- * Why `value` cannot serve as the provenance option, or undefined when it can: an object naming a non-empty field and
- * unmatched name, and a list of categories each with a non-empty name, and a resourceId where one is given, that holds
- * no colon.
+ * Why `value` cannot serve as the provenance option, or undefined when it can: an object naming a non-empty field,
+ * semantics and unmatched name, and a list of categories each with a non-empty name, and a resourceId where one is
+ * given, that holds no colon. No reason quotes a value of the option.
  *
  * @param value the candidate option, of any type.
  */
@@ -90,6 +110,10 @@ export const describeMalformedSetProvenance = (value: unknown): string | undefin
 
 	if (!isNonEmptyString(value.fieldName)) {
 		return 'its fieldName is not a non-empty string';
+	}
+
+	if (!isNonEmptyString(value.testSemantics)) {
+		return 'its testSemantics is not a non-empty string';
 	}
 
 	if (!isNonEmptyString(value.unmatched)) {

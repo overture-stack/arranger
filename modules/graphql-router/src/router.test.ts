@@ -1466,6 +1466,7 @@ suite('arrangerRouter accepts only undefined or a function giving the provenance
 			{ filter: RESOURCE_FILTER, name: 'resource.consented', resourceId: 'HEART_STUDY' },
 		],
 		fieldName: 'study',
+		testSemantics: 'semantics-r7',
 		unmatched: 'global.unmarked',
 	};
 

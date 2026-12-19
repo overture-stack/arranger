@@ -88,8 +88,9 @@ const inClause = (fieldName: string, value: unknown[]): Sqon => ({ content: { fi
 const group = (op: string, content: Sqon[]): Sqon => ({ content, op });
 
 /**
- * The largest access filter of its size: one alternative per resource, each admitting only that resource, excluding
- * every other one, and excluding records that meet any category's condition or lack its field.
+ * An access filter at least as large as any the Bridge renders for as many resources and categories: one alternative
+ * per resource, each admitting only that resource, excluding every other one, and excluding a record by each category
+ * twice over, once for meeting its value and once for lacking its field.
  */
 const accessFilterFor = (resourceCount: number, categoryCount: number): Sqon => {
 	const resources = Array.from({ length: resourceCount }, (_, index) => `R${index}`);

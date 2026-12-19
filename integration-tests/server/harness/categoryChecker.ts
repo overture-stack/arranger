@@ -594,21 +594,17 @@ const matches = (mapping: IndexMapping, record: CatalogueRecord, condition: Cond
 };
 
 /**
- * Whether `record` carries the category `condition` defines. Missing any field the condition reads, whether absent,
- * null, an empty array or an array of nulls, places the record in the category whatever the rest of the condition
- * says, so a record the condition cannot be judged on fails closed.
+ * The names among `named` whose condition holds for `record`. A record matches a category only when its condition
+ * holds, so a field it lacks counts for nothing: an `in` on it fails, and a `not` around one holds. A record matching
+ * no category, a blank value included, is unmarked.
  */
-const carries = (mapping: IndexMapping, record: CatalogueRecord, condition: Condition): boolean =>
-	fieldNamesReadBy(condition).some((fieldName) => presentValuesOf(record, fieldName).length === 0) ||
-	matches(mapping, record, condition);
-
 const carriedAmong = (
 	mapping: IndexMapping,
 	record: CatalogueRecord,
 	named: Readonly<{ [name: string]: Condition }>,
 ): string[] =>
 	Object.entries(named)
-		.filter(([, condition]) => carries(mapping, record, condition))
+		.filter(([, condition]) => matches(mapping, record, condition))
 		.map(([name]) => name);
 
 const resourceIdsOf = (registration: RecordKeyRegistration, record: CatalogueRecord): string[] => {
@@ -647,7 +643,7 @@ export const carriedBy = (
  * Whether the rendered access filter serves `record` to a principal holding `grants`. With V the record's resource
  * values, the known resources are the ones the payload serves together with the registration's own list where it has
  * one, and the held resources are the granted ones, every one of them served. The filter serves the record only when
- * all of these hold, the missing-field rule deciding which categories it carries:
+ * all of these hold, a record carrying a category only where its condition holds for it:
  *
  * 1. some value in V is a held resource;
  * 2. no value in V is known but not held, values that are not known being passed over;

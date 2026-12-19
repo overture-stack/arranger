@@ -192,10 +192,18 @@ suite('mayReadStoredFilterOf', () => {
 
 suite('withheldSetFieldsFor', () => {
 	for (const [description, regime, withheld] of [
-		['a router with neither', { narrowed: false, owned: false }, ['provenance', 'userId']],
-		['a filter callback', { narrowed: true, owned: false }, ['ids', 'provenance', 'size', 'userId']],
-		['getRequester', { narrowed: false, owned: true }, ['provenance', 'sqon', 'userId']],
-		['both', { narrowed: true, owned: true }, ['ids', 'provenance', 'size', 'sqon', 'userId']],
+		['a router with neither', { narrowed: false, owned: false }, ['provenance', 'provenanceSemantics', 'userId']],
+		[
+			'a filter callback',
+			{ narrowed: true, owned: false },
+			['ids', 'provenance', 'provenanceSemantics', 'size', 'userId'],
+		],
+		['getRequester', { narrowed: false, owned: true }, ['provenance', 'provenanceSemantics', 'sqon', 'userId']],
+		[
+			'both',
+			{ narrowed: true, owned: true },
+			['ids', 'provenance', 'provenanceSemantics', 'size', 'sqon', 'userId'],
+		],
 	] as const) {
 		test(`withholds ${withheld.join(', ')} as filter and sort keys for ${description}`, () => {
 			assert.deepEqual([...withheldSetFieldsFor(regime)].sort(), withheld);
@@ -211,7 +219,7 @@ suite('usableSetFieldsOf', () => {
 			withheld: withheldSetFieldsFor({ narrowed: false, owned: false }),
 		});
 
-		// Then every indexed field but provenance and userId is usable, and sqon, stored and never indexed, is not
+		// Then every indexed field but provenance, provenanceSemantics and userId is usable, and sqon, stored and never indexed, is not
 		assert.deepEqual([...usable].sort(), [
 			'attribution',
 			'catalogue',
@@ -542,34 +550,36 @@ suite('setsVisibleFilterFor', () => {
 	});
 });
 
-suite('provenance as a filter or sort key', () => {
+suite('provenance and provenanceSemantics as filter or sort keys', () => {
 	const fieldIn = (fieldName: unknown) => ({ content: { fieldName, value: ['A'] }, op: 'in' });
 
-	for (const [description, regime] of [
-		['a router with neither', { narrowed: false, owned: false }],
-		['a filter callback', { narrowed: true, owned: false }],
-		['getRequester', { narrowed: false, owned: true }],
-		['both', { narrowed: true, owned: true }],
-	] as const) {
-		test(`refuses a filter and a sort on provenance for ${description}, naming the fields it may use`, () => {
-			// Given the sets mapping, with the fields withheld for this regime
-			const usable = usableSetFieldsOf({ mapping: setsMapping, withheld: withheldSetFieldsFor(regime) });
+	for (const field of ['provenance', 'provenanceSemantics']) {
+		for (const [description, regime] of [
+			['a router with neither', { narrowed: false, owned: false }],
+			['a filter callback', { narrowed: true, owned: false }],
+			['getRequester', { narrowed: false, owned: true }],
+			['both', { narrowed: true, owned: true }],
+		] as const) {
+			test(`refuses a filter and a sort on ${field} for ${description}, naming the fields it may use`, () => {
+				// Given the sets mapping, with the fields withheld for this regime
+				const usable = usableSetFieldsOf({ mapping: setsMapping, withheld: withheldSetFieldsFor(regime) });
 
-			// Then a filter on provenance, or a sort on it, is refused as an invalid filter
-			assert.ok(!usable.includes('provenance'));
-			assert.throws(
-				() => refuseUnusableSetFields({ filters: fieldIn('provenance'), sort: undefined, usable }),
-				(error: unknown) => error instanceof Error && error.name === 'InvalidFilterError',
-			);
-			assert.throws(
-				() =>
-					refuseUnusableSetFields({
-						filters: undefined,
-						sort: [{ fieldName: 'provenance', order: 'asc' }],
-						usable,
-					}),
-				(error: unknown) => error instanceof Error && error.name === 'InvalidFilterError',
-			);
-		});
+				// Then a filter on the field, or a sort on it, is refused as an invalid filter
+				assert.ok(!usable.includes(field));
+				assert.throws(
+					() => refuseUnusableSetFields({ filters: fieldIn(field), sort: undefined, usable }),
+					(error: unknown) => error instanceof Error && error.name === 'InvalidFilterError',
+				);
+				assert.throws(
+					() =>
+						refuseUnusableSetFields({
+							filters: undefined,
+							sort: [{ fieldName: field, order: 'asc' }],
+							usable,
+						}),
+					(error: unknown) => error instanceof Error && error.name === 'InvalidFilterError',
+				);
+			});
+		}
 	}
 });

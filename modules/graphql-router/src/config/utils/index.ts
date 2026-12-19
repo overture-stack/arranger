@@ -1,4 +1,5 @@
 import { setsMapping } from '#schema/index.js';
+import { PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD } from '#sets/setProvenance.js';
 import { fieldMappingOf } from '#sets/setsIndexMapping.js';
 import { logSeparator } from '#utils/label.js';
 import { logEvent } from '#utils/logEvent.js';
@@ -10,21 +11,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The marks every saved set records, which an existing sets index must map as keywords to record them. */
 const MARKED_FIELDS = ['attribution', 'catalogue'] as const;
 
-/** The mark a router with a `provenance` option also records, which its sets index must map as a keyword. */
-const PROVENANCE_FIELD = 'provenance';
+/** The marks a router with a `provenance` option also records, which its sets index must map as keywords. */
+const PROVENANCE_FIELDS = [PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD] as const;
 
-type MarkedField = (typeof MARKED_FIELDS)[number] | typeof PROVENANCE_FIELD;
+type MarkedField = (typeof MARKED_FIELDS)[number] | (typeof PROVENANCE_FIELDS)[number];
 
 const MARK_DESCRIPTIONS: Record<MarkedField, string> = {
 	attribution: 'how each set was saved',
 	catalogue: 'which catalogue each set was saved from',
 	provenance: 'which resources and categories each set holds',
+	provenanceSemantics: "what the category tests recording each set's provenance mean",
 };
 
 const MARK_MIGRATION_ANCHORS: Record<MarkedField, string> = {
 	attribution: 'sets-index-attribution',
 	catalogue: 'sets-index-per-catalogue',
 	provenance: 'sets-index-provenance',
+	provenanceSemantics: 'sets-index-provenance',
 };
 
 /** Whether an index's mapping stores each saved set's filter as data, as the sets index this version creates does. */
@@ -152,7 +155,10 @@ export const initializeSets = async ({
 	esClient: SearchClient;
 	/** Identifies this catalogue in log output, so concurrent multicatalogue loads are distinguishable. */
 	label?: string;
-	/** Whether the router records each set's provenance, which its existing sets index must then map as a keyword. */
+	/**
+	 * Whether the router records each set's provenance, whose two fields its existing sets index must then map as
+	 * keywords.
+	 */
 	recordsProvenance?: boolean;
 	setsIndex: string;
 }): Promise<void> => {
@@ -194,7 +200,7 @@ export const initializeSets = async ({
 		await checkExistingSetsIndex({
 			esClient,
 			label,
-			marks: recordsProvenance ? [...MARKED_FIELDS, PROVENANCE_FIELD] : MARKED_FIELDS,
+			marks: recordsProvenance ? [...MARKED_FIELDS, ...PROVENANCE_FIELDS] : MARKED_FIELDS,
 			setsIndexName,
 		});
 		console.log('\n  Success!');

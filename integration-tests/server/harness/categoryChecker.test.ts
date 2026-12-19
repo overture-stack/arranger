@@ -384,20 +384,32 @@ suite('the category checker', () => {
 		});
 	});
 
-	suite('places a record missing a field a condition reads in that category', () => {
+	suite('places a record in a category only when its condition holds, a blank value included', () => {
 		const tagAndAmount = and(inValues('tag', ['wanted']), range('gte', 'amount', 10));
-		const missing: readonly [string, CatalogueRecord][] = [
+		const blank: readonly [string, CatalogueRecord][] = [
 			['absent', {}],
-			['null', { amount: null }],
-			['an empty array', { amount: [] }],
-			['an array holding one null', { amount: [null] }],
-			['an array holding only nulls', { amount: [null, null] }],
+			['null', { tag: null }],
+			['an empty array', { tag: [] }],
+			['an array holding one null', { tag: [null] }],
+			['an array holding only nulls', { tag: [null, null] }],
 		];
+		const restrictedOrNotOpen = or(inValues('tag', ['restricted']), not(inValues('tag', ['open'])));
 
-		missing.forEach(([description, fields]) => {
-			test(`places a record whose field is ${description} in the category, though its other field fails the condition`, () => {
-				assert.equal(carriesTested(tagAndAmount, { ...fields, tag: ['other'] }), true);
+		blank.forEach(([description, fields]) => {
+			test(`leaves a record whose field is ${description} out of a category listing that field's values`, () => {
+				assert.equal(carriesTested(inValues('tag', ['wanted']), fields), false);
+				assert.equal(carriesTested(tagAndAmount, { ...fields, amount: 50 }), false);
 			});
+
+			test(`places a record whose field is ${description} in a category matching every value but the unrestricted one`, () => {
+				assert.equal(carriesTested(restrictedOrNotOpen, fields), true);
+			});
+		});
+
+		test('places a record holding the unrestricted value outside that category, and one holding a restricted value in it', () => {
+			assert.equal(carriesTested(restrictedOrNotOpen, { tag: ['open'] }), false);
+			assert.equal(carriesTested(restrictedOrNotOpen, { tag: ['restricted'] }), true);
+			assert.equal(carriesTested(restrictedOrNotOpen, { tag: ['unforeseen'] }), true);
 		});
 
 		test('leaves out a record holding every field it reads when those values fail the condition', () => {
@@ -410,11 +422,11 @@ suite('the category checker', () => {
 			assert.equal(carriesTested(inValues('tag', ['wanted']), { tag: [null, 'wanted'] }), true);
 		});
 
-		test('reads a field named like a built-in object property as missing when the record does not hold it', () => {
+		test('reads a field named like a built-in object property as blank when the record does not hold it', () => {
 			const catalogue: Catalogue = {
 				mapping: { constructor: { type: 'keyword' }, study: { type: 'keyword' } },
 				registration: {
-					categories: { global: { [TESTED]: inValues('constructor', ['wanted']) } },
+					categories: { global: { [TESTED]: not(inValues('constructor', ['other'])) } },
 					kind: 'record',
 					resourceFieldName: 'study',
 				},
@@ -422,10 +434,6 @@ suite('the category checker', () => {
 
 			assert.deepEqual(categoriesOf({ catalogue, record: { study: 'one' } }), [TESTED]);
 			assert.deepEqual(categoriesOf({ catalogue, record: { constructor: 'other', study: 'one' } }), []);
-		});
-
-		test('reads an empty string as a value, not as a missing field', () => {
-			assert.equal(carriesTested(inValues('tag', ['wanted']), { tag: '' }), false);
 		});
 
 		test("leaves a record unmarked by a field that only another resource's category reads", () => {
@@ -1026,16 +1034,21 @@ suite('the category checker', () => {
 			'a-before-pilot',
 			'a-before-pilot-last-instant',
 			'a-after-pilot',
+			'a-tier-absent',
+			'a-tier-null',
+			'a-labels-empty',
+			'a-release-only-nulls',
 			'a-file-count-absent',
 		];
-		const unmarkedOnStudyB = ['b-unmarked', 'b-embargoed-label', 'b-pilot-date', 'b-day-after-launch'];
-		const onlyBulkOnStudyB = [
-			'b-bulk-on-bound',
-			'b-bulk-labelled',
-			'b-file-counts-one-bulk',
+		const unmarkedOnStudyB = [
+			'b-unmarked',
+			'b-embargoed-label',
+			'b-pilot-date',
 			'b-file-count-only-nulls',
 			'b-labels-absent',
+			'b-day-after-launch',
 		];
+		const onlyBulkOnStudyB = ['b-bulk-on-bound', 'b-bulk-labelled', 'b-file-counts-one-bulk'];
 		const missingStudy = ['no-study-absent', 'no-study-null', 'no-study-empty', 'no-study-only-nulls'];
 
 		const recordOf = (recordId: string): CatalogueRecord => {
@@ -1102,11 +1115,11 @@ suite('the category checker', () => {
 				['a-before-pilot', []],
 				['a-before-pilot-last-instant', []],
 				['a-after-pilot', []],
-				['a-tier-absent', ['global.community', 'global.controlled']],
-				['a-tier-null', ['global.community', 'global.controlled']],
+				['a-tier-absent', []],
+				['a-tier-null', []],
 				['a-tier-null-beside-value', ['global.controlled']],
-				['a-labels-empty', ['resource.embargoed']],
-				['a-release-only-nulls', ['global.unreleased', 'resource.pilot']],
+				['a-labels-empty', []],
+				['a-release-only-nulls', []],
 				['a-file-count-absent', []],
 				['b-unmarked', []],
 				['b-bulk-on-bound', ['resource.bulk']],
@@ -1116,8 +1129,8 @@ suite('the category checker', () => {
 				['b-pilot-date', []],
 				['b-controlled', ['global.controlled']],
 				['b-community-bulk', ['global.community', 'resource.bulk']],
-				['b-file-count-only-nulls', ['resource.bulk']],
-				['b-labels-absent', ['resource.bulk']],
+				['b-file-count-only-nulls', []],
+				['b-labels-absent', []],
 				['b-launch-day-afternoon', ['resource.launch-day']],
 				['b-day-after-launch', []],
 				['ab-unmarked', []],

@@ -297,6 +297,7 @@ suite("each catalogue's access control under Usher", () => {
 				},
 			],
 			fieldName: 'organization',
+			testSemantics: 'semantics-r7',
 			unmatched: 'global.unmarked',
 		};
 		const unreached = (): never => {

@@ -3,7 +3,12 @@ import { suite, test } from 'node:test';
 
 import type { SqonNode } from '@overture-stack/sqon';
 import type { KeyRegistration } from '@overture-stack/usher-bridge--express';
-import { CONDITION_RULES, RECORD_NARROWING_RULES, UsherContractError } from '@overture-stack/usher-types';
+import {
+	CATEGORY_TEST_SEMANTICS,
+	CONDITION_RULES,
+	RECORD_NARROWING_RULES,
+	UsherContractError,
+} from '@overture-stack/usher-types';
 
 import {
 	ABSENT_CATEGORIES_REGISTRATION,
@@ -25,18 +30,6 @@ const accessControlFor = (catalogues: Readonly<Record<string, KeyRegistration>>)
 	const { logger } = createRecordingLogger();
 	return createUsherAccessControl({ bridge, catalogues, logger });
 };
-
-/** The clause matching a record that lacks `fieldName`, as narrowing counts a missing field toward a category. */
-const missingOn = (fieldName: string): SqonNode => ({
-	content: { fieldName, value: ['__missing__'] },
-	op: 'in',
-});
-
-/** A category's test as the rule states it: its condition, or a record lacking any field the condition reads. */
-const testOver = (condition: SqonNode, ...fieldNames: string[]): SqonNode => ({
-	content: [condition, ...fieldNames.map((fieldName) => missingOn(fieldName))],
-	op: 'or',
-});
 
 /** A condition reading sample_type, then data_category, then sample_type again: not in field-name order. */
 const CONDITION_READING_TWO_FIELDS: SqonNode = {
@@ -87,15 +80,15 @@ suite('provenanceFor', () => {
 
 		// Then each global category is listed by its full name, and the resource category under its resource
 		assert.deepStrictEqual(provenance?.categories, [
-			{ filter: testOver(categoryCondition('general'), 'data_category'), name: 'global.anyone' },
+			{ filter: categoryCondition('general'), name: 'global.anyone' },
 			{
-				filter: testOver(categoryCondition('community-governed'), 'data_category'),
+				filter: categoryCondition('community-governed'),
 				name: 'global.community-governed',
 			},
-			{ filter: testOver(categoryCondition('controlled'), 'data_category'), name: 'global.controlled' },
-			{ filter: testOver(categoryCondition('registered'), 'data_category'), name: 'global.signed_in' },
+			{ filter: categoryCondition('controlled'), name: 'global.controlled' },
+			{ filter: categoryCondition('registered'), name: 'global.signed_in' },
 			{
-				filter: testOver(categoryCondition('reef-elders'), 'data_category'),
+				filter: categoryCondition('reef-elders'),
 				name: 'resource.reef-elders',
 				resourceId: 'REEF_ARCHIVE',
 			},
@@ -121,7 +114,7 @@ suite('provenanceFor', () => {
 		assert.deepStrictEqual(allAbsentProvenance?.categories, []);
 	});
 
-	test("builds each category's test as its condition or a missing marker on each field the condition reads, in field-name order", () => {
+	test("builds each category's test as its condition alone, one reading several fields included", () => {
 		// Given a catalogue whose one global category reads sample_type and data_category, sample_type twice
 		const accessControl = accessControlFor({
 			records: {
@@ -133,13 +126,26 @@ suite('provenanceFor', () => {
 		// When its provenance is read
 		const provenance = accessControl.provenanceFor('records');
 
-		// Then the test is the condition or a missing marker on each distinct field, sorted by name
+		// Then the test is the condition, so a record matches the category only when the condition holds for it
 		assert.deepStrictEqual(provenance?.categories, [
 			{
-				filter: testOver(CONDITION_READING_TWO_FIELDS, 'data_category', 'sample_type'),
+				filter: CONDITION_READING_TWO_FIELDS,
 				name: 'global.controlled',
 			},
 		]);
+	});
+
+	test("names usher-types' CATEGORY_TEST_SEMANTICS as what its categories' tests mean", () => {
+		// Given a record-key catalogue
+		const accessControl = accessControlFor({ records: RECORDS_REGISTRATION });
+
+		// When its provenance is read
+		const provenance = accessControl.provenanceFor('records');
+
+		// Then its semantics are the non-empty value usher-types gives for the tests categoryTest builds
+		assert.equal(typeof CATEGORY_TEST_SEMANTICS, 'string');
+		assert.ok(CATEGORY_TEST_SEMANTICS.length > 0);
+		assert.equal(provenance?.testSemantics, CATEGORY_TEST_SEMANTICS);
 	});
 
 	test('names global.unmarked as the category recorded for records matching none', () => {

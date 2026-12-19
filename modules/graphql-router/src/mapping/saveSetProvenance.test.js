@@ -11,14 +11,11 @@ const SETS_INDEX = 'arranger-sets';
 
 const SET_TYPES = [['donor', { name: 'donor', index: 'donor', nested_fieldNames: [], config: undefined }]];
 
-/** A category test as the adapter builds it: its condition, or a missing marker on each field the condition reads. */
-const testOn = (fieldName, value) => ({
-	content: [
-		{ content: { fieldName, value: [value] }, op: 'in' },
-		{ content: { fieldName, value: ['__missing__'] }, op: 'in' },
-	],
-	op: 'or',
-});
+/** A category test as the adapter builds it: its condition alone. */
+const testOn = (fieldName, value) => ({ content: { fieldName, value: [value] }, op: 'in' });
+
+/** What the fixtures' category tests mean, as a provenance option names it in `testSemantics`. */
+const TEST_SEMANTICS = 'semantics-r7';
 
 /** A provenance option of two global-or-resource categories over the `consent` field, resources in `study`. */
 const PROVENANCE = {
@@ -27,10 +24,21 @@ const PROVENANCE = {
 		{ filter: testOn('consent', 'yes'), name: 'resource.consented', resourceId: 'HEART_STUDY' },
 	],
 	fieldName: 'study',
+	testSemantics: TEST_SEMANTICS,
 	unmatched: 'global.unmarked',
 };
 
-const NO_CATEGORIES = { categories: [], fieldName: 'study', unmatched: 'global.unmarked' };
+const NO_CATEGORIES = {
+	categories: [],
+	fieldName: 'study',
+	testSemantics: TEST_SEMANTICS,
+	unmatched: 'global.unmarked',
+};
+
+/** The provenance option with its testSemantics left out. */
+const WITHOUT_TEST_SEMANTICS = Object.fromEntries(
+	Object.entries(PROVENANCE).filter(([key]) => key !== 'testSemantics'),
+);
 
 /** A view restricting the catalogue to the given studies. */
 const viewOf = (studies) => () => ({ content: { fieldName: 'study', value: studies }, op: 'in' });
@@ -45,7 +53,7 @@ const donor = (id, study, consent) => ({
 /** A record lacking the saved path, saved by its `_id`. */
 const looseRecord = (id, study, consent) => ({ _id: id, study, ...(consent !== undefined && { consent }) });
 
-const PROVENANCE_MAPPING = { provenance: { type: 'keyword' } };
+const PROVENANCE_MAPPING = { provenance: { type: 'keyword' }, provenanceSemantics: { type: 'keyword' } };
 
 /** Saves a donor set through `engine`, with the given provenance option, view and chunk size. */
 const saveWith = ({
@@ -117,6 +125,30 @@ suite('saveSet records a set provenance', () => {
 		assert.equal('provenance' in saved, false);
 	});
 
+	test("records the semantics each save's option names beside its provenance, and withholds them from the answer", async () => {
+		// Given two options whose categories are the same and whose semantics differ
+		const engine = provenanceEngine({ documents: [donor('DO_1', 'A', 'controlled')], mapping: PROVENANCE_MAPPING });
+		const otherTestSemantics = { ...PROVENANCE, testSemantics: 'semantics-q4' };
+
+		// When a set is saved under each
+		const first = await saveWith({ engine, provenance: () => PROVENANCE });
+		const second = await saveWith({ engine, provenance: () => otherTestSemantics });
+
+		// Then each stored set holds its own option's semantics beside its provenance, and neither answer holds them
+		assert.deepEqual(
+			engine.indexes.map(({ body }) => ({
+				provenance: body.provenance,
+				provenanceSemantics: body.provenanceSemantics,
+			})),
+			[
+				{ provenance: ['A', 'A:global.controlled'], provenanceSemantics: TEST_SEMANTICS },
+				{ provenance: ['A', 'A:global.controlled'], provenanceSemantics: 'semantics-q4' },
+			],
+		);
+		assert.equal('provenanceSemantics' in first, false);
+		assert.equal('provenanceSemantics' in second, false);
+	});
+
 	test('records a resource category only under its own resource', async () => {
 		// Given a record of resource A that matches the test of the resource category of HEART_STUDY
 		const engine = provenanceEngine({ documents: [donor('DO_5', 'A', 'yes')], mapping: PROVENANCE_MAPPING });
@@ -170,15 +202,15 @@ suite('saveSet records a set provenance', () => {
 		assert.deepEqual(engine.indexes[0].body.provenance, ['A', 'A:global.unmarked', 'B', 'B:global.unmarked']);
 	});
 
-	test('counts a record missing a field a category reads as in that category', async () => {
-		// Given a record of B with no consent, which the category on consent reads as a missing value
+	test('records a record lacking the field every category reads as global.unmarked', async () => {
+		// Given a record of B with no consent, for which no category's condition holds
 		const engine = provenanceEngine({ documents: [donor('DO_7', 'B')], mapping: PROVENANCE_MAPPING });
 
 		// When the set is saved
 		await saveWith({ engine, provenance: () => PROVENANCE });
 
-		// Then B records the global category, and not the unmatched name
-		assert.deepEqual(engine.indexes[0].body.provenance, ['B', 'B:global.controlled']);
+		// Then B records the unmatched name, and no category
+		assert.deepEqual(engine.indexes[0].body.provenance, ['B', 'B:global.unmarked']);
 	});
 
 	test('records a record lacking the saved path by its _id', async () => {
@@ -242,15 +274,16 @@ suite('saveSet records a set provenance', () => {
 		assert.ok(searches.every((search) => search.allow_partial_search_results === false));
 	});
 
-	test('stores an empty provenance for a set with no records, without a provenance search', async () => {
+	test("stores an empty provenance and the option's semantics for a set with no records, without a provenance search", async () => {
 		// Given a selection holding no records
 		const engine = provenanceEngine({ documents: [], mapping: PROVENANCE_MAPPING });
 
 		// When the set is saved
 		await saveWith({ engine, provenance: () => PROVENANCE });
 
-		// Then the set stores an empty provenance, and no provenance search runs
+		// Then the set stores an empty provenance beside the option's semantics, and no provenance search runs
 		assert.deepEqual(engine.indexes[0].body.provenance, []);
+		assert.equal(engine.indexes[0].body.provenanceSemantics, TEST_SEMANTICS);
 		assert.equal(provenanceSearchesOf(engine.searches).length, 0);
 	});
 
@@ -262,6 +295,7 @@ suite('saveSet records a set provenance', () => {
 				attribution: { type: 'keyword' },
 				catalogue: { type: 'keyword' },
 				provenance: { type: 'keyword' },
+				provenanceSemantics: { type: 'keyword' },
 			},
 		});
 
@@ -380,36 +414,48 @@ suite('saveSet records a set provenance', () => {
 		assert.deepEqual(events, ['sets.provenance_failed']);
 	});
 
-	test('refuses a save before any record is read when the sets index does not map provenance as a keyword', async () => {
-		// Given a sets index that does not map provenance
-		const engine = provenanceEngine({ documents: [donor('DO_1', 'A', 'controlled')], mapping: {} });
+	for (const [description, mapping] of [
+		['maps neither provenance nor provenanceSemantics', {}],
+		['maps provenance as a keyword and not provenanceSemantics', { provenance: { type: 'keyword' } }],
+		['maps provenanceSemantics as a keyword and not provenance', { provenanceSemantics: { type: 'keyword' } }],
+		[
+			'maps provenanceSemantics as text',
+			{ provenance: { type: 'keyword' }, provenanceSemantics: { type: 'text' } },
+		],
+	]) {
+		test(`refuses a save before any record is read when the sets index ${description}`, async () => {
+			// Given a sets index that does not map both provenance and provenanceSemantics as keywords
+			const engine = provenanceEngine({ documents: [donor('DO_1', 'A', 'controlled')], mapping });
 
-		// When the set is saved with the provenance option
-		const attempt = saveWith({ engine, provenance: () => PROVENANCE });
+			// When the set is saved with the provenance option
+			const attempt = saveWith({ engine, provenance: () => PROVENANCE });
 
-		// Then the save is refused naming the migration section, and no search runs
-		await assert.rejects(attempt, (error) => {
-			assert.ok(error instanceof AccessControlError);
-			assert.match(error.message, /#sets-index-provenance/u);
-			return true;
+			// Then the save is refused naming the migration section, and no search runs
+			await assert.rejects(attempt, (error) => {
+				assert.ok(error instanceof AccessControlError);
+				assert.match(error.message, /#sets-index-provenance/u);
+				return true;
+			});
+			assert.equal(engine.searches.length, 0);
+			assert.equal(engine.indexes.length, 0);
 		});
-		assert.equal(engine.searches.length, 0);
-		assert.equal(engine.indexes.length, 0);
-	});
+	}
 
-	test('saves a set exactly as before when no provenance option is given: no provenance mapping check, no extra search and no field', async () => {
+	test('saves a set exactly as before when no provenance option is given: no provenance mapping check, no extra search and no provenance or semantics field', async () => {
 		// Given a sets index mapping no provenance, and no option
 		const engine = provenanceEngine({ documents: [donor('DO_1', 'A', 'controlled')], mapping: {} });
 
 		// When the set is saved
 		const saved = await saveWith({ engine, provenance: undefined });
 
-		// Then the save proceeds on an index mapping no provenance: its one mapping read is the attribution check every save makes, only the id search runs, and no provenance is written or answered
+		// Then the save proceeds on an index mapping no provenance: its one mapping read is the attribution check every save makes, only the id search runs, and no provenance or semantics is written or answered
 		assert.equal(engine.mappingReads.length, 1);
 		assert.equal(engine.searches.length, 1);
 		assert.equal(engine.searches[0].size, 1000);
 		assert.equal('provenance' in engine.indexes[0].body, false);
+		assert.equal('provenanceSemantics' in engine.indexes[0].body, false);
 		assert.equal('provenance' in saved, false);
+		assert.equal('provenanceSemantics' in saved, false);
 	});
 });
 
@@ -498,6 +544,12 @@ suite('saveSet reads the provenance option as a function, on each save', () => {
 				categories: [{ filter: PROVENANCE.categories[0].filter, name: 'global:controlled' }],
 			}),
 		],
+		['an option with no testSemantics', () => WITHOUT_TEST_SEMANTICS],
+		[
+			'an option whose testSemantics is not a string',
+			() => ({ ...PROVENANCE, testSemantics: ['secret-semantics-q9'] }),
+		],
+		['an option with an empty testSemantics', () => ({ ...PROVENANCE, testSemantics: '' })],
 	];
 
 	for (const [description, provenance] of malformedOptions) {
@@ -518,6 +570,32 @@ suite('saveSet reads the provenance option as a function, on each save', () => {
 		});
 	}
 
+	for (const [description, option] of [
+		['no testSemantics', WITHOUT_TEST_SEMANTICS],
+		['a testSemantics that is not a string', { ...PROVENANCE, testSemantics: ['secret-semantics-q9'] }],
+		['an empty testSemantics', { ...PROVENANCE, testSemantics: '' }],
+	]) {
+		test(`refuses an option with ${description} as a TypeError naming its testSemantics, and quotes no value of it`, async () => {
+			// Given a provenance function answering an option whose testSemantics is not a non-empty string
+			const engine = provenanceEngine({
+				documents: [donor('DO_1', 'A', 'controlled')],
+				mapping: PROVENANCE_MAPPING,
+			});
+
+			// When the set is saved
+			const { error, lines } = await linesLoggedBy(() => saveWith({ engine, provenance: () => option }));
+
+			// Then the save is refused as a malformed option naming its testSemantics, and neither the error nor the log line holds the value given
+			assert.ok(error instanceof TypeError);
+			assert.match(error.message, /its testSemantics is not a non-empty string/u);
+			assert.equal(engine.indexes.length, 0);
+			assert.equal(lines.length, 1);
+			for (const text of [error.message, lines[0]]) {
+				assert.equal(text.includes('secret-semantics-q9'), false, text);
+			}
+		});
+	}
+
 	test('saves with no provenance field when the provenance function returns undefined, and runs no provenance search', async () => {
 		// Given a provenance function returning nothing for the save
 		const engine = provenanceEngine({ documents: [donor('DO_1', 'A', 'controlled')], mapping: PROVENANCE_MAPPING });
@@ -525,9 +603,10 @@ suite('saveSet reads the provenance option as a function, on each save', () => {
 		// When the set is saved
 		const saved = await saveWith({ engine, provenance: () => undefined });
 
-		// Then the set is stored with no provenance field, and no provenance search ran
+		// Then the set is stored with no provenance or semantics field, and no provenance search ran
 		assert.equal(provenanceSearchesOf(engine.searches).length, 0);
 		assert.equal('provenance' in engine.indexes[0].body, false);
+		assert.equal('provenanceSemantics' in engine.indexes[0].body, false);
 		assert.equal('provenance' in saved, false);
 	});
 
@@ -538,10 +617,11 @@ suite('saveSet reads the provenance option as a function, on each save', () => {
 		// When the set is saved
 		const saved = await saveWith({ engine, provenance: () => undefined });
 
-		// Then the save is not refused for the mapping, the set is stored with no provenance field, and no provenance search ran
+		// Then the save is not refused for the mapping, the set is stored with no provenance or semantics field, and no provenance search ran
 		assert.equal(provenanceSearchesOf(engine.searches).length, 0);
 		assert.equal(engine.indexes.length, 1);
 		assert.equal('provenance' in engine.indexes[0].body, false);
+		assert.equal('provenanceSemantics' in engine.indexes[0].body, false);
 		assert.equal('provenance' in saved, false);
 	});
 });

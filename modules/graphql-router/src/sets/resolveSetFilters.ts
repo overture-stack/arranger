@@ -2,7 +2,7 @@ import normalizeFilters from '#middleware/buildQuery/normalizeFilters.js';
 import { ALL_OP, IN_OP, NOT_IN_OP, REGEX, SET_ID, SOME_NOT_IN_OP } from '#middleware/constants.js';
 import type { SearchClient } from '#searchClient/types.js';
 
-import { PROVENANCE_FIELD } from './setProvenance.js';
+import { PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD } from './setProvenance.js';
 import { mayUseSetById, requesterOf, type GetRequesterFn, type SetsScope } from './setsAccess.js';
 
 /** A stored set document, as the sets index holds it. */
@@ -24,8 +24,8 @@ const isNotFound = (error: unknown): boolean =>
 	isRecord(error) && isRecord(error.meta) && error.meta.statusCode === 404;
 
 /**
- * The stored document of a saved set, read by its id, without its provenance, or undefined where the sets index holds
- * no set under it.
+ * The stored document of a saved set, read by its id, without its provenance or their semantics, or undefined where
+ * the sets index holds no set under it.
  *
  * @param details the search client, the catalogue's sets index, and the set's id.
  * @throws whatever the engine rejects the get with, other than its not-found answer.
@@ -40,7 +40,11 @@ export const fetchSet = async ({
 	setsIndex: string;
 }): Promise<SetDocument | undefined> => {
 	try {
-		const { body } = await esClient.get({ _source_excludes: [PROVENANCE_FIELD], index: setsIndex, id: setId });
+		const { body } = await esClient.get({
+			_source_excludes: [PROVENANCE_FIELD, PROVENANCE_SEMANTICS_FIELD],
+			index: setsIndex,
+			id: setId,
+		});
 
 		return body.found === false ? undefined : body._source;
 	} catch (cause) {
