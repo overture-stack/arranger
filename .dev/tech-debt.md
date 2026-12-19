@@ -1988,6 +1988,15 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Fix:** Point each app's imports of those four type paths at the package root, which needs no change to the package. For the portal's remaining imports, find why it needs each and decide whether it belongs in the package's public surface. Where it does, export it from the package root with TSDoc; where the portal is reaching into internals it should not use, say what it should use instead. Then add an `exports` field listing only the public entry points, with a migration section for apps still importing by path.
 **Standalone:** yes
 
+### `APIFetcherFn` ties every custom fetcher, and every portal's bundle, to axios
+
+**File:** `modules/components/src/DataContext/types.ts` (`APIFetcherFn`), `modules/graphql-router/src/utils/ajax.ts`
+**Severity:** low
+**Kind:** API surface
+**Issue:** The components' public `APIFetcherFn` returns `Promise<AxiosResponse<unknown>>`, so every consumer's `customFetcher` must return an axios-shaped response, and every portal bundles axios. Removing axios from the components is therefore a breaking change. graphql-router's `utils/ajax.ts` returns axios responses too: nothing in the repo calls it, but it is public through the `./utils` export and the root `utils` namespace.
+**Fix:** Add a fetcher contract shaped like `fetch`, and deprecate the axios-shaped one with a warning linking to its migration section; give `ajax` the same deprecation and migration section. Keep `gqlHealthCheck` in graphql-router's `src/network/health.ts`, unused today, for Kubernetes probes, and give its request a timeout when it is wired up, since it sets none. The GraphQL router's other axios calls and the integration tests' need no change.
+**Standalone:** yes
+
 ## modules/types
 
 ### No unit tests for `networkAggregationConfigUtils`, and its two exports turned out to be unused, not just untested
