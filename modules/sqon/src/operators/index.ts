@@ -22,10 +22,11 @@ import {
 import type { SqonAcceptedOp, SqonCanonicalOp, SqonFieldOperatorDetail, SqonOpAlias } from './types.js';
 
 const SQON_CANONICAL_OPS_SET = new Set<string>([...SQON_COMBINATION_OPS, ...SQON_FIELD_OPS]);
+const SQON_OP_ALIASES_SET = new Set<string>(Object.keys(SQON_OP_ALIASES));
 
 export const isSqonCanonicalOp = (op: string): op is SqonCanonicalOp => SQON_CANONICAL_OPS_SET.has(op);
 
-export const isSqonOpAlias = (op: string): op is SqonOpAlias => op in SQON_OP_ALIASES;
+export const isSqonOpAlias = (op: string): op is SqonOpAlias => SQON_OP_ALIASES_SET.has(op);
 
 export const normalizeSqonOp = (op: SqonAcceptedOp): SqonCanonicalOp => {
 	return isSqonOpAlias(op) ? SQON_OP_ALIASES[op] : op;
@@ -40,8 +41,10 @@ const OPERATOR_DESCRIPTIONS: Record<(typeof SQON_FIELD_OPS)[number], string> = {
 	in: 'Field matches any of these values.',
 	lt: 'Field is less than this value.',
 	lte: 'Field is less than or equal to this value.',
-	'not-in': "Field does not match any of these values. On a nested field, at least one nested item's value is outside the list.",
-	'some-not-in': "Field does not match any of these values. On a nested field, no nested item's value is in the list.",
+	'not-in':
+		"Field does not match any of these values. On a nested field, at least one nested item's value is outside the list.",
+	'some-not-in':
+		"Field does not match any of these values. On a nested field, no nested item's value is in the list.",
 	wildcard: 'One or more fields contain this substring pattern.',
 };
 

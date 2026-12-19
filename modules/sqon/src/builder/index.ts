@@ -273,12 +273,12 @@ const createBuilder = (sqon: SqonNode): SqonBuilderHandle => {
 		const matchesArgsPartially = (node: SqonNode): boolean =>
 			isFieldFilter(node) && node.content.fieldName === fieldName && (op === undefined || node.op === op);
 
-		const stripValues = (node: SqonFieldFilter): SqonNode => {
+		const stripValues = (node: SqonFieldFilter, values: readonly SqonScalar[]): SqonNode => {
 			if (!ARRAY_VALUE_OPS.has(node.op) || !Array.isArray(node.content.value)) {
 				return node;
 			}
 
-			const remaining = (node.content.value as SqonScalar[]).filter((v) => !valuesToRemove!.includes(v));
+			const remaining = (node.content.value as SqonScalar[]).filter((v) => !values.includes(v));
 			return { ...node, content: { ...node.content, value: remaining } } as unknown as SqonNode;
 		};
 
@@ -289,7 +289,7 @@ const createBuilder = (sqon: SqonNode): SqonBuilderHandle => {
 			}
 
 			if (valuesToRemove !== undefined && ARRAY_VALUE_OPS.has(_sqon.op) && matchesArgsPartially(_sqon)) {
-				return createBuilder(stripValues(_sqon));
+				return createBuilder(stripValues(_sqon, valuesToRemove));
 			}
 
 			return createBuilder(_sqon);
@@ -309,7 +309,7 @@ const createBuilder = (sqon: SqonNode): SqonBuilderHandle => {
 		// For array-value ops with partial matches: strip specific values
 		const updated = filtered.map((child): SqonNode => {
 			if (isFieldFilter(child) && ARRAY_VALUE_OPS.has(child.op) && matchesArgsPartially(child)) {
-				return stripValues(child);
+				return stripValues(child, valuesToRemove);
 			}
 
 			return child;
