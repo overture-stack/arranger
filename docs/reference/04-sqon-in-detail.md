@@ -119,6 +119,8 @@ Whether a document matches a group depends on how many of the nodes in the group
 - `or`: at least one
 - `not`: none of them, so a document that matches any one of them is excluded (with a `pivot`, only when one nested object meets all of them; see [Pivot](#pivot))
 
+Code that describes a SQON to people, such as the SQONViewer or a query summary written for a person to confirm, words each group and leaf as [Describing a SQON in words](https://github.com/overture-stack/arranger/blob/main/modules/sqon/README.md#describing-a-sqon-in-words) sets out, so a reader meets one vocabulary everywhere.
+
 ### An empty group is match-all
 
 This page uses two terms for the two extremes a filter can reach:

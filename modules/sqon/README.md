@@ -169,6 +169,38 @@ Each of these words has one meaning throughout this package's API and documentat
 | reading       | The checked, complete list of visits returned by `readSqon`                                                                                         | a walk in progress, which a consumer never sees                                                               |
 | root conjunct | Each child of the root, when the root is an `and` without a pivot; otherwise the root itself. Each one must hold on its own for a document to match | a member of a deeper `and`, or of a pivoted root `and`, which is one root conjunct whole                      |
 
+### Describing a SQON in words
+
+Code that shows a SQON to people, such as Arranger's `SQONViewer` or a summary of a query written for a person to confirm, words each node the same way, so a reader meets one vocabulary wherever a SQON is described. Read the SQON with `readSqon` first, so an alias is worded as the operator it stands for.
+
+A leaf is its field's name followed by these words:
+
+| Operator                                                                              | One value                | Several values           |
+| ------------------------------------------------------------------------------------- | ------------------------ | ------------------------ |
+| `in`, and its aliases `=`, `==` and `===`                                             | is F                     | is one of ( F, M )       |
+| `all`                                                                                 | has x                    | has all of ( x, y )      |
+| `not-in`, its aliases `!=` and `!==`, or `some-not-in`, on a field that is not nested | is not F                 | is none of ( F, M )      |
+| `not-in` or `some-not-in`, on a nested field, or where unsure                         | the operator, as written | the operator, as written |
+| Any other operator, such as `gte`, `between` or `wildcard`                            | the operator, as written | the operator, as written |
+
+On a nested field, `not-in` and `some-not-in` test different things, which "is none of" would blur, so they keep their own names there. Where the describing code cannot tell whether a field is nested, it keeps them as written too.
+
+A group is worded by what it requires:
+
+| Group                                                                          | Words                                                     |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `and`                                                                          | A and B                                                   |
+| `or`                                                                           | A or B, within brackets when it sits inside a group       |
+| `not` holding several nodes                                                    | none of ( A, B )                                          |
+| `not` with a pivot, holding several nodes                                      | not all of ( A, B )                                       |
+| `not` whose only node is an `and`                                              | not all of ( that group's nodes )                         |
+| `not` whose only node is an `or`                                               | none of ( that group's nodes )                            |
+| `not` whose only node is a leaf, or another `not`                              | not ( A )                                                 |
+| Any group with a pivot, after its words, but a `not` worded "none of" or "not" | on the same _pivot_ item, as in "on the same donors item" |
+| A `not` worded "none of" or "not", with a pivot, or over a group with one      | on any _pivot_ item, since no single item is shared       |
+
+A `not` without a pivot excludes a document matching any one of its nodes, so "none of" says what it requires. A `not` with a pivot excludes a document only when one nested item meets all of its nodes, so it reads "not all of", and its pivot says which item. A `not` worded "none of" excludes a document where any one item meets one of its nodes, so it names the pivot as "on any" item. See [Empty groups](#empty-groups) for what an empty group means.
+
 ### Building filters
 
 ```ts

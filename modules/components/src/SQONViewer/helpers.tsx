@@ -1,6 +1,7 @@
 import isPropValid from '@emotion/is-prop-valid';
 import { css } from '@emotion/react';
 import styled from '@emotion/styled';
+import type { SqonNode } from '@overture-stack/sqon';
 import cx from 'classnames';
 import { format } from 'date-fns';
 import { merge, truncate, xor } from 'lodash-es';
@@ -16,12 +17,12 @@ import { emptyObj } from '#utils/noops.js';
 import internalTranslateSQONValue from '#utils/translateSQONValue.js';
 
 import type {
-	GroupSQONInterface,
 	GroupValueSQONType,
 	SQONViewerThemeProps,
 	UseDataBubblesProps,
 	ValueSQONInterface,
 } from './types.js';
+import { isFlatField as isFlatFieldInMapping } from './utils.js';
 
 export interface BubbleProps extends ButtonProps {
 	onClick?: () => void;
@@ -120,7 +121,12 @@ export const useDataBubbles = ({
 		[extendedMapping],
 	);
 
-	const Clear = ({ nextSQON }: { nextSQON: GroupSQONInterface | null }) => (
+	const isFlatField = useCallback(
+		(wantedFieldName?: string) => isFlatFieldInMapping(extendedMapping, wantedFieldName),
+		[extendedMapping],
+	);
+
+	const Clear = ({ nextSQON }: { nextSQON: SqonNode | null }) => (
 		<Bubble
 			className="sqon-clear"
 			css={css`
@@ -177,7 +183,7 @@ export const useDataBubbles = ({
 		...valueProps
 	}: {
 		fieldName: string;
-		nextSQON: GroupSQONInterface;
+		nextSQON: SqonNode | null;
 		value: any;
 	} & ThemeCommon.CustomCSS) => {
 		const displayValue = translateSQONValue(
@@ -213,6 +219,7 @@ export const useDataBubbles = ({
 		Clear,
 		FieldNameCrumb,
 		isExpanded,
+		isFlatField,
 		LessOrMore,
 		lessOrMoreClickHandler,
 		ValueCrumb,
