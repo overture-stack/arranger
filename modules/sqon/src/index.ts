@@ -3,6 +3,19 @@ export { asCombination } from './builder/asCombination.js';
 export { addFilterClause, type ScalarFilter, type TextFilter } from './builder/filter.js';
 export { normalizeSqonNode } from './builder/normalize.js';
 export { checkMatchingArrays, checkMatchingFilter, emptySqon, isFieldFilter, isGroupNode } from './builder/utils.js';
+export { describeSqon, describeSqonAsText, SQON_DESCRIPTION_WORDS } from './describer/index.js';
+export type {
+	SqonDescribedPivot,
+	SqonDescription,
+	SqonDescriptionOptions,
+	SqonDescriptionTextOptions,
+	SqonDescriptionWords,
+	SqonGroupDescription,
+	SqonGroupWords,
+	SqonLeafDescription,
+	SqonLeafPhrase,
+	SqonPivotScope,
+} from './describer/index.js';
 export { getSqonJsonSchema, getVersionedSqonJsonSchema } from './jsonSchema/index.js';
 export type { JsonSchemaObject, SqonJsonSchema, VersionedSqonJsonSchema } from './jsonSchema/index.js';
 export {

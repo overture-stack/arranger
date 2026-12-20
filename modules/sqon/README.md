@@ -171,11 +171,11 @@ Each of these words has one meaning throughout this package's API and documentat
 
 ### Describing a SQON in words
 
-Code that shows a SQON to people, such as Arranger's `SQONViewer` or a summary of a query written for a person to confirm, words each node the same way, so a reader meets one vocabulary wherever a SQON is described. Read the SQON with `readSqon` first, so an alias is worded as the operator it stands for.
+Code that shows a SQON to people, such as Arranger's `SQONViewer` or a summary of a query written for a person to confirm, words each node the same way, so a reader meets one vocabulary wherever a SQON is described. `describeSqon` applies the rules below and returns the description as data, and `describeSqonAsText` gives it as one line of text: see [Describing a SQON in code](#describing-a-sqon-in-code). Both take a reading from `readSqon`, so an alias is worded as the operator it stands for.
 
 A leaf is its field's name followed by these words:
 
-| Operator                                                                              | One value                | Several values           |
+| Operator                                                                              | One value                | Several values, or none  |
 | ------------------------------------------------------------------------------------- | ------------------------ | ------------------------ |
 | `in`, and its aliases `=`, `==` and `===`                                             | is F                     | is one of ( F, M )       |
 | `all`                                                                                 | has x                    | has all of ( x, y )      |
@@ -183,23 +183,72 @@ A leaf is its field's name followed by these words:
 | `not-in` or `some-not-in`, on a nested field, or where unsure                         | the operator, as written | the operator, as written |
 | Any other operator, such as `gte`, `between` or `wildcard`                            | the operator, as written | the operator, as written |
 
-On a nested field, `not-in` and `some-not-in` test different things, which "is none of" would blur, so they keep their own names there. Where the describing code cannot tell whether a field is nested, it keeps them as written too.
+Values other than a single one read within brackets, an empty list included: an `in` with no values reads "is one of ( )", and matches nothing, as the words say. On a nested field, `not-in` and `some-not-in` test different things, which "is none of" would blur, so they keep their own names there. Where the describing code cannot tell whether a field is nested, it keeps them as written too.
+
+A leaf's own pivot changes what it means only on an `all` of several values on a field within the pivot's path, which one nested item then has to hold together, so it reads "donors.tags has all of ( x, y ) on the same donors item". Without the pivot, each value may sit on a different item. No other leaf's own pivot changes what it means, so none is named.
 
 A group is worded by what it requires:
 
 | Group                                                                          | Words                                                     |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `and`                                                                          | A and B                                                   |
+| `and`                                                                          | A and B, within brackets when it sits inside a group      |
 | `or`                                                                           | A or B, within brackets when it sits inside a group       |
 | `not` holding several nodes                                                    | none of ( A, B )                                          |
 | `not` with a pivot, holding several nodes                                      | not all of ( A, B )                                       |
-| `not` whose only node is an `and`                                              | not all of ( that group's nodes )                         |
-| `not` whose only node is an `or`                                               | none of ( that group's nodes )                            |
-| `not` whose only node is a leaf, or another `not`                              | not ( A )                                                 |
+| `not` whose only node is an `and` holding nodes                                | not all of ( that group's nodes )                         |
+| `not` whose only node is an `or` holding nodes                                 | none of ( that group's nodes )                            |
+| `not` whose only node is a leaf, another `not`, or an empty group              | not ( A )                                                 |
 | Any group with a pivot, after its words, but a `not` worded "none of" or "not" | on the same _pivot_ item, as in "on the same donors item" |
 | A `not` worded "none of" or "not", with a pivot, or over a group with one      | on any _pivot_ item, since no single item is shared       |
 
-A `not` without a pivot excludes a document matching any one of its nodes, so "none of" says what it requires. A `not` with a pivot excludes a document only when one nested item meets all of its nodes, so it reads "not all of", and its pivot says which item. A `not` worded "none of" excludes a document where any one item meets one of its nodes, so it names the pivot as "on any" item. See [Empty groups](#empty-groups) for what an empty group means.
+A pivot counts only where it scopes a condition: where the group holds, at any depth, a condition on a field within the pivot's path, such as `donors.age` under `donors`. A pivot over no such condition has no effect, so the group is worded as though it had none; so is a pivot of `''` or `'.'`, which names no nested field.
+
+A `not` without a pivot excludes a document matching any one of its nodes, so "none of" says what it requires. A `not` with a pivot excludes a document only when one nested item meets all of its nodes, so it reads "not all of", and its pivot says which item. A `not` worded "none of" excludes a document where any one item meets one of its nodes, so it names the pivot as "on any" item. A `not` of an empty group reads "not ( ( ) )": the empty group matches every document, so the `not` matches none, where "none of ( )" would say the opposite. See [Empty groups](#empty-groups) for what an empty group means.
+
+#### Describing a SQON in code
+
+`describeSqon(reading, options)` returns the description as data, so every consumer words a SQON the same way and chooses only how it looks. `describeSqonAsText(reading, options)` gives the same description as one line of text.
+
+```ts
+import { describeSqon, describeSqonAsText, readSqon } from '@overture-stack/sqon';
+
+const reading = readSqon({
+	content: [
+		{ content: { fieldName: 'donors.status', value: ['alive'] }, op: 'in' },
+		{ content: { fieldName: 'donors.sex', value: ['F'] }, op: 'in' },
+	],
+	op: 'not',
+	pivot: 'donors',
+});
+
+describeSqonAsText(reading);
+// 'not all of ( donors.status is alive, donors.sex is F ) on the same donors item'
+
+describeSqon(reading);
+// {
+// 	bracketed: true,
+// 	children: [
+// 		{ fieldNames: ['donors.status'], index: 1, kind: 'leaf', phrase: 'is', pivots: [], values: ['alive'], writtenOp: 'in' },
+// 		{ fieldNames: ['donors.sex'], index: 2, kind: 'leaf', phrase: 'is', pivots: [], values: ['F'], writtenOp: 'in' },
+// 	],
+// 	index: 0,
+// 	kind: 'group',
+// 	pivots: [{ path: 'donors', scope: 'same' }],
+// 	words: 'notAllOf',
+// }
+```
+
+| Option                   | Used by | Default                                                                           |
+| ------------------------ | ------- | --------------------------------------------------------------------------------- |
+| `isFlatField(fieldName)` | both    | none: no field is known to be flat, so `not-in` and `some-not-in` read as written |
+| `fieldLabel(fieldName)`  | text    | the field name as written                                                         |
+| `formatValue(value)`     | text    | `String(value)`                                                                   |
+| `words`                  | text    | `SQON_DESCRIPTION_WORDS`, the English words; give any of them to replace them     |
+
+- A leaf's `phrase` is a key of `SQON_DESCRIPTION_WORDS`, or `asWritten`, which shows `writtenOp`. `values` is always a list, and `fieldNames` holds several names only for a `wildcard`. `pivots` holds the leaf's own pivot only where it changes what the leaf means. `index` is the leaf's visit index in the reading, so a consumer can reach its node, such as to remove one of its values.
+- A group's `words` is `and`, `or`, `noneOf`, `notAllOf` or `not`. For a `not` whose only node is an `and` or an `or` holding nodes, `children` holds that group's nodes and `index` is the `not`'s. `pivots` lists, in reading order, each pivot named after the brackets and its `scope`, `same` or `any`. `bracketed` is false only for a root `and` or `or` naming no pivot.
+- `SQON_DESCRIPTION_WORDS` holds the words for each phrase and group, and `onTheSameItem` and `onAnyItem` for a pivot, where `{path}` stands for the pivot's path, wherever a translation places it.
+- A SQON whose root is a group with no nodes requires nothing, and `describeSqonAsText` gives the empty string for it.
 
 ### Building filters
 

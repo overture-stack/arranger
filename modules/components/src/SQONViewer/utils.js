@@ -431,33 +431,4 @@ export const isFlatField = (extendedMapping, fieldName) => {
 	});
 };
 
-/**
- * What follows a condition's field name, chosen by the canonical operator, so that an alias is worded as the
- * operator it stands for: `in` (`=`, `==`, `===`), `all`, and `not-in` or `some-not-in` (`!=`, `!==`) on a flat
- * field are worded. Any other operator, including `not-in` or `some-not-in` where the field is not known to be
- * flat, shows in the form written.
- *
- * | canonical operator      | one value | several values       |
- * | ----------------------- | --------- | -------------------- |
- * | `in`                    | is        | is one of            |
- * | `all`                   | has       | has all of           |
- * | `not-in`, `some-not-in` | is not    | is none of           |
- *
- * @param {object} args
- * @param {boolean} args.hasMultipleValues
- * @param {boolean} args.isFlat whether the field is flat for certain, see `isFlatField`
- * @param {string} args.op the canonical operator, as a reading gives it
- * @param {string} args.writtenOp the operator as written in the SQON, shown when `op` has no wording
- * @returns {string}
- */
-export const conditionPhrase = ({ hasMultipleValues, isFlat, op, writtenOp }) => {
-	const phrases = {
-		all: ['has', 'has all of'],
-		in: ['is', 'is one of'],
-		...(isFlat && { 'not-in': ['is not', 'is none of'], 'some-not-in': ['is not', 'is none of'] }),
-	};
-
-	return phrases[op]?.[hasMultipleValues ? 1 : 0] ?? writtenOp;
-};
-
 export default makeSQON;

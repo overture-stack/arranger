@@ -127,6 +127,22 @@ Done when: `buildCatalogueIntrospection.ts` no longer contains its own operator-
 
 _Aligns with `sqon-builder` monorepo integration; if/when `sqon-builder` merges into `modules/sqon`, this work should be done first or alongside to avoid tripling the implementations._
 
+### Make a `not` holding several nodes mean one thing
+
+_Priority: low. Recorded for when a writer hits it; no design yet._
+
+A list under `not` changes meaning with a pivot: unpivoted, `not[A, B]` means none of them; pivoted, it means no single nested item meets all of them. Reading is covered, since `docs/reference/04-sqon-in-detail.md` states both and `describeSqon` words each as "none of" or "not all of ... on the same/any item". Writing is not: a person writing SQON JSON, or a model building one, has to know the list flips. The cost is highest where a filter applies with no reader in the loop, such as a deployment's own `getServerSideFilter`.
+
+Three proposals, each touching the compiler, Usher's SQON evaluator and the docs:
+
+- **A `not` holds exactly one node**, written `not[or[A, B]]` or `not[and[A, B]]`. Readers accept the old form with a deprecation warning and rewrite it, meaning kept: unpivoted to `not[or[...]]`, pivoted to `not[and[...]]` carrying the pivot.
+- **A list under `not` always means none of them**, pivoted too, and "not all" takes a nested `and`. A pivoted `not` holding several nodes changes meaning, so readers refuse or warn on that shape for a transition, naming `not[and[...]]` with the pivot for the old meaning.
+- **Explicit `not-any` and `not-all` group operators**, so the writer states the meaning.
+
+Usher already writes the first for itself: category conditions refuse a `not` holding several conditions and any pivot, the Bridge builds every `not` around one child, and its evaluator reads only a one-entry `not`. A single-node `not` without a pivot means the same under all three proposals, so none forecloses anything for Usher.
+
+Done when: one proposal is chosen with Usher and the OHCRN Platform, and the compiler, the reader, Usher's evaluator and the docs agree on it.
+
 ### Network aggregation as a separate concern
 
 _Priority: medium. Currently coupled to graphql-router, should be its own bounded layer._

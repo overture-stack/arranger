@@ -325,6 +325,15 @@ describe('SQONViewer', () => {
 			expect(text).toBe('Clear status between ( 5, 9 )');
 		});
 
+		it('shows a condition with no values as an empty list', () => {
+			// Given an `in` holding no values
+			// When it is shown
+			const text = shownText(inFilter('status', []), flat);
+
+			// Then its words are those for several values, over an empty list
+			expect(text).toBe('Clear status is one of ( )');
+		});
+
 		it('shows more than two values with the rest hidden behind the more button', () => {
 			// Given a condition of three values
 			// When it is shown
@@ -339,6 +348,11 @@ describe('SQONViewer', () => {
 		const alive = inFilter('donor.status', ['alive']);
 		const female = inFilter('donor.sex', ['F']);
 		const over90 = inFilter('donor.age', [90], '>=');
+		// Fields within the nested `donors`, and within `donors.specimens` under it, so a pivot on either scopes them
+		const donorsAlive = inFilter('donors.status', ['alive']);
+		const donorsFemale = inFilter('donors.sex', ['F']);
+		const lung = inFilter('donors.specimens.tissue', ['lung']);
+		const large = inFilter('donors.specimens.size', [90], '>=');
 
 		it('shows two or more conditions as "none of", separated by commas', () => {
 			// Given a `not` of three conditions, with no pivot
@@ -350,12 +364,21 @@ describe('SQONViewer', () => {
 		});
 
 		it('shows two or more conditions under a pivot as "not all of", naming the pivot', () => {
-			// Given a `not` of two conditions, with a pivot
+			// Given a `not` of two conditions on fields within its pivot's path
+			// When it is shown
+			const text = shownText({ op: 'not', pivot: 'donors', content: [donorsAlive, donorsFemale] });
+
+			// Then it is named for excluding a document only when one nested item meets all of them
+			expect(text).toBe('Clear not all of ( donors.status is alive, donors.sex is F ) on the same donors item');
+		});
+
+		it('names no pivot over conditions outside its path, and reads two or more as "none of"', () => {
+			// Given a `not` of two conditions on fields outside its pivot's path, which it therefore does not scope
 			// When it is shown
 			const text = shownText({ op: 'not', pivot: 'donors', content: [alive, female] });
 
-			// Then it is named for excluding a document only when one nested item meets all of them
-			expect(text).toBe('Clear not all of ( donor.status is alive, donor.sex is F ) on the same donors item');
+			// Then it reads as the unpivoted `not` it means, as the search engine reads it
+			expect(text).toBe('Clear none of ( donor.status is alive, donor.sex is F )');
 		});
 
 		it('shows a not beside other conditions as a condition of its own', () => {
@@ -388,29 +411,33 @@ describe('SQONViewer', () => {
 		});
 
 		it('names an unwrapped group by its own operator, and names the pivots of both', () => {
-			// Given an unpivoted `not` of one pivoted `and`, and a pivoted `not` of one pivoted `and`
-			const pivotedAnd = { op: 'not', content: [{ op: 'and', pivot: 'donors', content: [alive, female] }] };
+			// Given an unpivoted `not` of one pivoted `and`, and a pivoted `not` of one pivoted `and`, each over
+			// fields within every pivot's path
+			const pivotedAnd = {
+				op: 'not',
+				content: [{ op: 'and', pivot: 'donors', content: [donorsAlive, donorsFemale] }],
+			};
 			const bothPivoted = {
 				op: 'not',
 				pivot: 'donors',
-				content: [{ op: 'and', pivot: 'donors.specimens', content: [alive, female] }],
+				content: [{ op: 'and', pivot: 'donors.specimens', content: [lung, large] }],
 			};
 
 			// When they are shown
 			// Then each is "not all of", and every pivot is named as the same item
 			expect(shownText(pivotedAnd)).toBe(
-				'Clear not all of ( donor.status is alive, donor.sex is F ) on the same donors item',
+				'Clear not all of ( donors.status is alive, donors.sex is F ) on the same donors item',
 			);
 			expect(shownText(bothPivoted)).toBe(
-				'Clear not all of ( donor.status is alive, donor.sex is F ) on the same donors.specimens item on the same donors item',
+				'Clear not all of ( donors.specimens.tissue is lung, donors.specimens.size >= 90 ) on the same donors.specimens item on the same donors item',
 			);
 		});
 
 		describe('under a pivot, naming which nested items it excludes on', () => {
 			// Given a document with two donors: a deceased one aged 50, and a living one aged 92. Each of the
 			// two conditions below is met by one of the donors, and no donor meets both.
-			const deceased = inFilter('donor.status', ['deceased']);
-			const over90 = inFilter('donor.age', [90], '>=');
+			const deceased = inFilter('donors.status', ['deceased']);
+			const over90 = inFilter('donors.age', [90], '>=');
 
 			it('names "any" item for "none of", which excludes the document as one donor meets one condition', () => {
 				// Given a pivoted `not` of two conditions beside the pivoted `not` of an `or` of the same two
@@ -418,7 +445,7 @@ describe('SQONViewer', () => {
 				// Then "none of" names any item, as the deceased 50-year-old alone excludes the document
 				expect(
 					shownText({ op: 'not', pivot: 'donors', content: [{ op: 'or', content: [deceased, over90] }] }),
-				).toBe('Clear none of ( donor.status is deceased, donor.age >= 90 ) on any donors item');
+				).toBe('Clear none of ( donors.status is deceased, donors.age >= 90 ) on any donors item');
 			});
 
 			it('names the "same" item for "not all of", which keeps the document as no donor meets both', () => {
@@ -428,7 +455,7 @@ describe('SQONViewer', () => {
 
 				// Then "not all of" names the same item, as only a donor both deceased and 90 or over excludes the document
 				expect(text).toBe(
-					'Clear not all of ( donor.status is deceased, donor.age >= 90 ) on the same donors item',
+					'Clear not all of ( donors.status is deceased, donors.age >= 90 ) on the same donors item',
 				);
 			});
 
@@ -438,7 +465,7 @@ describe('SQONViewer', () => {
 				const text = shownText({ op: 'not', pivot: 'donors', content: [deceased] });
 
 				// Then it names any item, as any deceased donor excludes the document
-				expect(text).toBe('Clear not ( donor.status is deceased ) on any donors item');
+				expect(text).toBe('Clear not ( donors.status is deceased ) on any donors item');
 			});
 
 			it('names "any" item for a pivoted not over one not', () => {
@@ -449,7 +476,7 @@ describe('SQONViewer', () => {
 				const text = shownText(sqon);
 
 				// Then the outer `not` names any item
-				expect(text).toBe('Clear not ( not ( donor.status is deceased ) ) on any donors item');
+				expect(text).toBe('Clear not ( not ( donors.status is deceased ) ) on any donors item');
 			});
 
 			it('names "any" item for an unpivoted none of whose unwrapped or carries the pivot', () => {
@@ -460,7 +487,7 @@ describe('SQONViewer', () => {
 				const text = shownText(sqon);
 
 				// Then the pivot reads "any", as the `not` excludes a document where any one item meets any one condition
-				expect(text).toBe('Clear none of ( donor.status is deceased, donor.age >= 90 ) on any donors item');
+				expect(text).toBe('Clear none of ( donors.status is deceased, donors.age >= 90 ) on any donors item');
 			});
 
 			it('names "any" item when the not and its unwrapped or are both pivoted', () => {
@@ -468,7 +495,7 @@ describe('SQONViewer', () => {
 				const sqon = {
 					op: 'not',
 					pivot: 'donors',
-					content: [{ op: 'or', pivot: 'donors.specimens', content: [deceased, over90] }],
+					content: [{ op: 'or', pivot: 'donors.specimens', content: [lung, large] }],
 				};
 
 				// When it is shown
@@ -476,7 +503,7 @@ describe('SQONViewer', () => {
 
 				// Then both pivots read "any"
 				expect(text).toBe(
-					'Clear none of ( donor.status is deceased, donor.age >= 90 ) on any donors.specimens item on any donors item',
+					'Clear none of ( donors.specimens.tissue is lung, donors.specimens.size >= 90 ) on any donors.specimens item on any donors item',
 				);
 			});
 
@@ -485,10 +512,10 @@ describe('SQONViewer', () => {
 				// When they are shown
 				// Then each names the same item
 				expect(shownText({ op: 'and', pivot: 'donors', content: [deceased, over90] })).toBe(
-					'Clear ( donor.status is deceased and donor.age >= 90 ) on the same donors item',
+					'Clear ( donors.status is deceased and donors.age >= 90 ) on the same donors item',
 				);
 				expect(shownText({ op: 'or', pivot: 'donors', content: [deceased, over90] })).toBe(
-					'Clear ( donor.status is deceased or donor.age >= 90 ) on the same donors item',
+					'Clear ( donors.status is deceased or donors.age >= 90 ) on the same donors item',
 				);
 			});
 		});
@@ -529,14 +556,15 @@ describe('SQONViewer', () => {
 			// When it is shown
 			const text = shownText({ op: 'not', content: [{ op: 'or', content: [] }] });
 
-			// Then the brackets hold nothing, and no pivot is named for them
-			expect(text).toBe('Clear none of ( )');
+			// Then the empty group keeps its own brackets within the `not`'s, as "none of ( )" would say every document
+			expect(text).toBe('Clear not ( ( ) )');
 		});
 	});
 
 	describe('a pivoted group', () => {
-		const alive = inFilter('donor.status', ['alive']);
-		const female = inFilter('donor.sex', ['F']);
+		const alive = inFilter('donors.status', ['alive']);
+		const female = inFilter('donors.sex', ['F']);
+		const outsideFemale = inFilter('donor.sex', ['F']);
 
 		it('ends a pivoted and with the pivot it holds for, in brackets even at the root', () => {
 			// Given a root `and` with a pivot
@@ -544,7 +572,7 @@ describe('SQONViewer', () => {
 			const text = shownText({ op: 'and', pivot: 'donors', content: [alive, female] });
 
 			// Then it shows in brackets, followed by its pivot
-			expect(text).toBe('Clear ( donor.status is alive and donor.sex is F ) on the same donors item');
+			expect(text).toBe('Clear ( donors.status is alive and donors.sex is F ) on the same donors item');
 		});
 
 		it('ends a nested pivoted or with its pivot, before the operator that follows it', () => {
@@ -559,13 +587,13 @@ describe('SQONViewer', () => {
 
 			// Then the pivot comes after the closing bracket
 			expect(text).toBe(
-				'Clear ( donor.status is alive or donor.sex is F ) on the same donors item and donor.age >= 90',
+				'Clear ( donors.status is alive or donors.sex is F ) on the same donors item and donor.age >= 90',
 			);
 		});
 
 		it('names no pivot for an empty group, which matches everything whatever its pivot', () => {
 			// Given a pivoted group holding nothing, beside a condition
-			const sqon = { op: 'and', content: [female, { op: 'or', pivot: 'donors', content: [] }] };
+			const sqon = { op: 'and', content: [outsideFemale, { op: 'or', pivot: 'donors', content: [] }] };
 
 			// When it is shown
 			const text = shownText(sqon);
@@ -575,12 +603,31 @@ describe('SQONViewer', () => {
 		});
 
 		it('names the pivot as written', () => {
-			// Given a pivot that is a path
+			// Given a pivot that is a path, over fields within it
 			// When it is shown
-			const text = shownText({ op: 'or', pivot: 'donors.specimens', content: [alive, female] });
+			const text = shownText({
+				op: 'or',
+				pivot: 'donors.specimens',
+				content: [inFilter('donors.specimens.tissue', ['lung']), inFilter('donors.specimens.size', [90], '>=')],
+			});
 
 			// Then the path shows whole
-			expect(text).toBe('Clear ( donor.status is alive or donor.sex is F ) on the same donors.specimens item');
+			expect(text).toBe(
+				'Clear ( donors.specimens.tissue is lung or donors.specimens.size >= 90 ) on the same donors.specimens item',
+			);
+		});
+
+		it('shows a pivoted all of several values as held by the same item', () => {
+			// Given an `all` of two values, pivoted on the path of its field
+			// When it is shown
+			const text = shownText({
+				op: 'all',
+				pivot: 'donors',
+				content: { fieldName: 'donors.tags', value: ['x', 'y'] },
+			});
+
+			// Then the pivot follows the values, since one donor has to hold both
+			expect(text).toBe('Clear donors.tags has all of ( x, y ) on the same donors item');
 		});
 	});
 

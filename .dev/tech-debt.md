@@ -7,6 +7,15 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 
 ## modules/sqon
 
+### `reduceSqon` must not merge `not-in` filters on one nested field under `and`
+
+**File:** `modules/sqon/src/builder/reduce.ts` (same-field merge)
+**Severity:** medium; high before a server-side filter built with `SqonBuilder` holds same-field `not-in` filters on a nested field
+**Kind:** correctness and access control
+**Issue:** On a nested field, `not-in` means at least one item's value lies outside the list, so `and[not-in donors.sex ['F'], not-in donors.sex ['M']]` and `not-in donors.sex ['F', 'M']` mean different things: a record with one donor of each sex matches the first and not the second. The reducer keeps same-field `not-in` filters under `and` as separate clauses, and its property tests cover documents with several items per nested path.
+**Fix:** Keep same-field `not-in` filters under `and` as separate clauses, since the reducer cannot tell a flat field from a nested one (`some-not-in` still merges soundly, since no item holding a value from either list is the same as no item holding one from their union), and give the reducer's property tests documents with several items per nested path, using the shared model in `src/testing/peripherals/`.
+**Standalone:** yes
+
 ### `removeFilter` given more values than a filter holds leaves it empty instead of removing it
 
 **File:** `modules/sqon/src/builder/index.ts` (`removeFilter`)
@@ -1053,10 +1062,10 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 ### A pivot on a nested path inside another nested path must hold its conditions on one item in hits
 
 **File:** `modules/graphql-router/src/middleware/buildQuery/` (the nested-path merge in the compiler)
-**Severity:** high before any server-side filter pivots on a nested path inside another
+**Severity:** high before any server-side filter carries a pivot
 **Kind:** access control and correctness
-**Issue:** A pivoted group's conditions hold on one item of the pivot's own path, at any depth, on every read path, the server-side filter included, and hits and facets agree on it. Facets already apply it on each item; the compiler's nested-path merge applies it on the pivot's own path, where a pivot names a nested path inside another one.
-**Fix:** Merge a pivoted group's conditions into one nested query on the pivot's own path, at any depth, and pin it with hits and facet counts on a record whose specimens meet the conditions separately.
+**Issue:** A pivoted group's conditions hold on one item of the pivot's own path, at any depth, on every read path, the server-side filter included, and hits, facets and `describeSqon`'s words agree on it. That covers a pivot naming a nested path inside another one, a condition on the pivot's path inside an unpivoted child group, and an unpivoted `all` inside a pivoted group. Facets and `describeSqon` already apply it; the compiler's nested-path merge must apply it too.
+**Fix:** Merge a pivoted group's conditions into one nested query on the pivot's own path, at any depth and through unpivoted child groups, holding an unpivoted `all` inside it to the group's item, and pin each case with hits and facet counts on a record whose items meet the conditions separately.
 **Standalone:** yes
 
 ### A field aggregation's own filter must compile with the catalogue's nested fields
@@ -1402,7 +1411,7 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **File:** `integration-tests/server/test/awkwardFieldNames.js` (the helper to extend); `modules/graphql-router/src/middleware/buildAggregations/index.js` and `mapping/resolveHits.js` (what the gaps cover)
 **Severity:** low. Every path listed below receives the raw Elasticsearch name by construction, since the translation happens once where the field name is resolved rather than per aggregation type. These are unproven rather than suspected, and the fix they would guard is already verified for flat leaves and object paths.
 **Kind:** missing test coverage
-**Issue:** Three holes, all in the same helper. ES `nested`-type fields are untested: a plain object was used deliberately so that a failure could not be confused with the separate `should`/`must` defect in `injectNestedFiltersToAggs`, which means nested aggregations and `:nested_filtered` never see an awkward name. The `nestingPrefix` branch of `resolveHits` requests the whole `_source` envelope and so was never affected, but whether `hitsToEdges` maps an awkward name back correctly under a prefix is unverified. And only `buckets` carries a value-level assertion: `stats`, `histogram`, `cardinality`, and `top_hits` all receive the same resolved field name without anything checking their output.
+**Issue:** Three holes, all in the same helper. ES `nested`-type fields are untested, since the helper uses a plain object, so nested aggregations and their level filters never see an awkward name. The `nestingPrefix` branch of `resolveHits` requests the whole `_source` envelope and so was never affected, but whether `hitsToEdges` maps an awkward name back correctly under a prefix is unverified. And only `buckets` carries a value-level assertion: `stats`, `histogram`, `cardinality`, and `top_hits` all receive the same resolved field name without anything checking their output.
 **Fix:** Add a nested-type field with a hyphen in both its path and its leaf to `model_centric_1` and `model_centric_2`, and assert its hits value and bucket counts. Add a prefixed-catalogue case for the `nestingPrefix` branch. Assert one numeric aggregation (`stats` is enough, since all four read the same field name) over an awkward leaf. The nested case is the one worth doing first, being the only one whose code path differs rather than merely being unasserted.
 **Standalone:** yes.
 

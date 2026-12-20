@@ -7,27 +7,19 @@ import { SqonBuilder } from '#builder/index.js';
 import { reduceSqon } from '#builder/reduce.js';
 import { isGroupNode } from '#builder/utils.js';
 import type { SqonNode } from '#schema/index.js';
+import { evaluate } from '#testing/peripherals/modelledSearchEngine.js';
+import type { ModelledDocument, ModelledFieldValues } from '#testing/peripherals/modelledSearchEngine.js';
 
 /**
- * Modeled subset: `in`, `not-in`, `gt`, `gte`, `lt`, `lte`, `between`, `all`, `some-not-in`, the
- * `and`/`or`/`not` combinators, and `pivot` on every node. A combinator may be empty, under any kind
- * of parent, and an empty one means every document.
+ * Generated SQONs hold `in`, `not-in`, `gt`, `gte`, `lt`, `lte`, `between`, `all` and `some-not-in`, under
+ * `and`, `or` and `not`, with `pivot` on every node. A combinator may be empty, under any kind of parent. They are
+ * matched by the modelled search engine in `#testing/peripherals/modelledSearchEngine.js`.
  *
- * `all`/`some-not-in` use a dedicated multi-valued field pool (`m`/`n`), evaluated as `buildQuery`
- * actually compiles them, not as their names alone suggest: `all` requires every listed value
- * present in the field's array; `some-not-in` requires no array item to hold any listed value,
- * matching the real `wrapMustNot`/`wrapNested` composition, where the negation wraps the whole
- * nested-exists check rather than the inner term, giving "no item matches", not "some item doesn't".
- *
- * `pivot` is generated on every node, but only a *leaf's own* pivot affects `evaluate()`, selecting
- * a named document scope instead of the root one. That's deliberately narrower than real nested-
- * document correlation (which of several sub-documents satisfies every pivoted condition
- * together); it targets what `reduceSqon` is actually responsible for at the leaf level: same
- * field, same op, different pivot must never merge. A combination's own pivot isn't scored by
- * `evaluate()`, but idempotency still exercises it structurally, since a second reduction pass
- * silently dropping or changing it would already fail `assert.deepEqual`.
+ * `all`/`some-not-in` use a dedicated multi-valued field pool (`m`/`n`). A leaf's own pivot places its field in that
+ * pivot's scope, so same field, same op, different pivot must never merge. Each pivot has one item here, so a
+ * pivoted group's scoping is scored, while correlation across several items of one path is left to the suites
+ * that generate documents holding several.
  */
-type FieldValues = { a: string | number; b: string | number; m: string[]; n: string[] };
 
 type ModeledLeaf =
 	| { op: 'in' | 'not-in'; content: { fieldName: string; value: string[] }; pivot?: string }
@@ -37,7 +29,6 @@ type ModeledLeaf =
 
 type ModeledCombination = { op: 'and' | 'or' | 'not'; content: ModeledNode[]; pivot?: string };
 type ModeledNode = ModeledLeaf | ModeledCombination;
-type ModeledDocument = FieldValues & { pivotScopes: Record<string, FieldValues> };
 
 const FIELDS = ['a', 'b'];
 const MULTI_FIELDS = ['m', 'n'];
@@ -101,66 +92,20 @@ const sqonTree = sqonTreeOf(0);
 /** Trees holding no empty group, the shape every caller that never adds one passes the builder. */
 const sqonTreeWithoutEmptyGroups = sqonTreeOf(1);
 
-const fieldValues: fastCheck.Arbitrary<FieldValues> = fastCheck.record({
+const fieldValues: fastCheck.Arbitrary<ModelledFieldValues> = fastCheck.record({
 	a: fastCheck.oneof(scalarValue, rangeValue),
 	b: fastCheck.oneof(scalarValue, rangeValue),
 	m: fastCheck.array(scalarValue, { maxLength: 3 }),
 	n: fastCheck.array(scalarValue, { maxLength: 3 }),
 });
 
-/** Root field values plus one independent value set per pivot; every tree in a run shares the same document set. */
-const document: fastCheck.Arbitrary<ModeledDocument> = fastCheck
+/** Root field values plus one item per pivot; every tree in a run shares the same document set. */
+const document: fastCheck.Arbitrary<ModelledDocument> = fastCheck
 	.tuple(fieldValues, fieldValues, fieldValues)
-	.map(([root, p1, p2]) => ({ ...root, pivotScopes: { p1, p2 } }));
-
-const isCombination = (node: ModeledNode): node is ModeledCombination =>
-	node.op === 'and' || node.op === 'or' || node.op === 'not';
-
-const isMembershipLeaf = (node: ModeledLeaf): node is Extract<ModeledLeaf, { op: 'in' | 'not-in' }> =>
-	node.op === 'in' || node.op === 'not-in';
-
-const isBetweenLeaf = (node: ModeledLeaf): node is Extract<ModeledLeaf, { op: 'between' }> => node.op === 'between';
-
-const isMultiValueLeaf = (node: ModeledLeaf): node is Extract<ModeledLeaf, { op: 'all' | 'some-not-in' }> =>
-	node.op === 'all' || node.op === 'some-not-in';
-
-/** Evaluates the modeled subset directly, independent of reduceSqon's own logic. */
-const evaluate = (node: ModeledNode, doc: ModeledDocument): boolean => {
-	if (isCombination(node)) {
-		// An empty group means every document, whatever its op and pivot.
-		if (node.content.length === 0) {
-			return true;
-		}
-		if (node.op === 'and') return node.content.every((child) => evaluate(child, doc));
-		if (node.op === 'or') return node.content.some((child) => evaluate(child, doc));
-		return node.content.every((child) => !evaluate(child, doc)); // not
-	}
-
-	const scope = node.pivot !== undefined ? doc.pivotScopes[node.pivot]! : doc;
-
-	if (isMultiValueLeaf(node)) {
-		const items = scope[node.content.fieldName as 'm' | 'n'];
-		if (node.op === 'all') return node.content.value.every((v) => items.includes(v));
-		return items.every((item) => !node.content.value.includes(item)); // some-not-in: no item matches
-	}
-
-	const fieldValue = scope[node.content.fieldName as 'a' | 'b'];
-	if (isMembershipLeaf(node)) {
-		const included = node.content.value.includes(fieldValue as string);
-		return node.op === 'in' ? included : !included;
-	}
-
-	if (isBetweenLeaf(node)) {
-		const [min, max] = node.content.value;
-		return (fieldValue as number) >= min && (fieldValue as number) <= max;
-	}
-
-	const bound = node.content.value;
-	if (node.op === 'gt') return (fieldValue as number) > bound;
-	if (node.op === 'gte') return (fieldValue as number) >= bound;
-	if (node.op === 'lt') return (fieldValue as number) < bound;
-	return (fieldValue as number) <= bound; // lte
-};
+	.map(([root, p1, p2]) => ({
+		nested: { p1: [{ nested: {}, values: p1 }], p2: [{ nested: {}, values: p2 }] },
+		values: root,
+	}));
 
 /**
  * Two same-field range bounds, modelled the way the search engine compares them: `level` is a
