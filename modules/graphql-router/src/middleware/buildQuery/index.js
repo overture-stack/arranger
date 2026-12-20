@@ -257,14 +257,16 @@ function getGroupFilter({
 	const esFilters = content.map((filter) =>
 		opSwitch({ enableSets, filter, legacyDateFieldNames, nestedFieldNames, setsIndex }),
 	);
-	// A pivot holds the conditions on its path to one nested item, whichever child comes first.
+	// A pivot holds the conditions on its path to one nested item, whichever child comes first. Under a not, a
+	// condition on any other nested path is tested on the document as a whole, so it is negated on its own.
 	if (esFilters.some((esFilter) => isNested(esFilter) && esFilter.nested.path === pivot)) {
-		const flattned = esFilters.reduce(
+		const mergesWithSiblings = (esFilter) => op === AND_OP || (op === NOT_OP && readPath(esFilter) === pivot);
+		const flattened = esFilters.reduce(
 			(bools, esFilter) =>
-				op === AND_OP || op === NOT_OP ? collapseNestedFilters({ esFilter, bools }) : [...bools, esFilter],
+				mergesWithSiblings(esFilter) ? collapseNestedFilters({ esFilter, bools }) : [...bools, esFilter],
 			[],
 		);
-		return applyBooleanWrapper(flattned);
+		return applyBooleanWrapper(flattened);
 	} else {
 		return applyBooleanWrapper(esFilters);
 	}

@@ -148,6 +148,37 @@ suite('filterAtLevel: what the client filter means for one item at a facet level
 		});
 	});
 
+	test('drops each condition on another nested path from a pivoted not on the level', () => {
+		// Given a pivoted not on the donors holding a donor condition and two conditions on the files, which it negates
+		// each on its own
+		const sqon = group(
+			'not',
+			[FEMALE, condition('in', 'files.file_type', ['bam']), condition('in', 'files.size', ['big'])],
+			'donors',
+		);
+
+		// When it is read at the donors level
+		// Then both file conditions drop out, unmet, and the donor condition stays
+		assert.deepEqual(atLevel(sqon, 'donors'), {
+			content: [{ content: [FEMALE], op: 'and', pivot: null }],
+			op: 'not',
+			pivot: null,
+		});
+	});
+
+	test('decides a pivoted not at document level for a facet on another nested path', () => {
+		// Given a pivoted not on the donors holding a donor condition and two conditions on the files
+		const sqon = group(
+			'not',
+			[FEMALE, condition('in', 'files.file_type', ['bam']), condition('in', 'files.size', ['big'])],
+			'donors',
+		);
+
+		// When it is read at the files level
+		// Then it is met for every file, since the search query applies it to the record
+		assert.equal(atLevel(sqon, 'files'), null);
+	});
+
 	test('keeps a group pivoted below the level whole, with its pivot', () => {
 		// Given two specimen conditions pivoted on the specimens
 		const sqon = group('and', [SOLID, BLOOD], 'donors.specimens');
