@@ -671,6 +671,39 @@ describe('SQONViewer', () => {
 		});
 	});
 
+	describe("a pivot's path", () => {
+		const donorsAlive = inFilter('donors.status', ['alive']);
+		const donorsFemale = inFilter('donors.sex', ['F']);
+
+		it('shows the display name the mapping gives the path, as it does for each field', () => {
+			// Given a mapping labelling the nested path and its field, and a pivoted `and` that can be met with no item
+			const mapping = [
+				{ displayName: 'Donors', fieldName: 'donors', type: 'nested' },
+				{ displayName: 'Donor Status', fieldName: 'donors.status', type: 'keyword' },
+			];
+			const sqon = { op: 'and', pivot: 'donors', content: [{ op: 'not', content: [donorsAlive] }] };
+
+			// When it is shown
+			const text = shownText(sqon, mapping);
+
+			// Then the pivot reads by the path's display name, in each place its words name the path
+			expect(text).toBe(
+				'Clear ( not ( Donor Status is alive ) ) on the same Donors item, or with no Donors item',
+			);
+		});
+
+		it('shows the path as written where the mapping gives it no display name', () => {
+			// Given a mapping that lists the nested path with no display name
+			const mapping = [{ fieldName: 'donors', type: 'nested' }];
+
+			// When a pivoted `not` over the path is shown
+			const text = shownText({ op: 'not', pivot: 'donors', content: [donorsAlive, donorsFemale] }, mapping);
+
+			// Then the pivot names the path itself
+			expect(text).toBe('Clear not all of ( donors.status is alive, donors.sex is F ) on the same donors item');
+		});
+	});
+
 	describe('a SQON with nothing to show', () => {
 		it('shows the empty message for no SQON', () => {
 			expect(shownText(null)).toBe(emptyMessage);

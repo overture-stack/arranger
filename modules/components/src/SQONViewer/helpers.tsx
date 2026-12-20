@@ -126,6 +126,12 @@ export const useDataBubbles = ({
 		[extendedMapping],
 	);
 
+	// A field's name or a pivot's path, as the catalogue's mapping labels it or else as written, so the two read alike
+	const fieldLabel = useCallback(
+		(fieldName: string) => findExtendedMappingForField(fieldName)?.displayName || fieldName,
+		[findExtendedMappingForField],
+	);
+
 	const Clear = ({ nextSQON }: { nextSQON: SqonNode | null }) => (
 		<Bubble
 			className="sqon-clear"
@@ -152,7 +158,7 @@ export const useDataBubbles = ({
 
 	const FieldNameCrumb = ({ fieldName, ...fieldProps }: { fieldName: string }) => (
 		<FieldName css={css``} theme={{ fontWeight: 'bold', ...themeSQONFieldNameProps }} {...{ fieldName, ...fieldProps }}>
-			{findExtendedMappingForField(fieldName)?.displayName || fieldName}
+			{fieldLabel(fieldName)}
 		</FieldName>
 	);
 
@@ -217,6 +223,7 @@ export const useDataBubbles = ({
 
 	return {
 		Clear,
+		fieldLabel,
 		FieldNameCrumb,
 		isExpanded,
 		isFlatField,

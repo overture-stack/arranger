@@ -16,16 +16,18 @@ const separator = ',';
 
 const withPath = (wording, path) => wording.split('{path}').join(path);
 
-// A pivot after its group or leaf, in the words `@overture-stack/sqon` gives every consumer. A pivot whose group can
-// also hold with no item ends with ", or with no <path> item", or ", nor …" after a `not`.
-const showPivots = (pivots, isNegated = false) =>
+// A pivot after its group or leaf, in the words `@overture-stack/sqon` gives every consumer, its path labelled as the
+// fields are. A pivot whose group can also hold with no item ends with ", or with no <path> item", or ", nor …" after
+// a `not`.
+const showPivots = (pivots, fieldLabel, isNegated = false) =>
 	pivots.map(({ metWithNoItem, path, scope }, position) => (
 		<span
 			className="sqon-pivot"
 			key={position}
 		>
-			{withPath(SQON_DESCRIPTION_WORDS[scope === 'same' ? 'onTheSameItem' : 'onAnyItem'], path)}
-			{metWithNoItem && withPath(SQON_DESCRIPTION_WORDS[isNegated ? 'norWithNoItem' : 'orWithNoItem'], path)}
+			{withPath(SQON_DESCRIPTION_WORDS[scope === 'same' ? 'onTheSameItem' : 'onAnyItem'], fieldLabel(path))}
+			{metWithNoItem &&
+				withPath(SQON_DESCRIPTION_WORDS[isNegated ? 'norWithNoItem' : 'orWithNoItem'], fieldLabel(path))}
 		</span>
 	));
 
@@ -67,7 +69,7 @@ const SQONViewer = ({
 	const { failure, reading } = useMemo(() => readViewableSqon(sqon), [sqon]);
 	const [root] = reading?.visits || [];
 	const isEmpty = !root || (root.kind === 'group' && root.childIndexes.length === 0);
-	const { Clear, FieldNameCrumb, isExpanded, isFlatField, LessOrMore, ValueCrumb } = useDataBubbles({
+	const { Clear, fieldLabel, FieldNameCrumb, isExpanded, isFlatField, LessOrMore, ValueCrumb } = useDataBubbles({
 		dateFormat,
 		onClear,
 		setSQON,
@@ -159,7 +161,7 @@ const SQONViewer = ({
 					</SQONValueGroup>
 				)}
 
-				{showPivots(leaf.pivots)}
+				{showPivots(leaf.pivots, fieldLabel)}
 
 				{showFollowing(followingOp)}
 			</SQONGroup>
@@ -208,7 +210,7 @@ const SQONViewer = ({
 					)
 				</SQONValueGroup>
 
-				{showPivots(pivots, !isInfix)}
+				{showPivots(pivots, fieldLabel, !isInfix)}
 
 				{showFollowing(followingOp)}
 			</SQONGroup>
