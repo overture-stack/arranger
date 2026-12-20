@@ -377,7 +377,7 @@ describe('SQONViewer', () => {
 			// When it is shown
 			const text = shownText({ op: 'not', pivot: 'donors', content: [alive, female] });
 
-			// Then it reads as the unpivoted `not` it means, as the search engine reads it
+			// Then it reads as an unpivoted `not`, as a pivot over no condition on its path means it
 			expect(text).toBe('Clear none of ( donor.status is alive, donor.sex is F )');
 		});
 
@@ -475,8 +475,10 @@ describe('SQONViewer', () => {
 				// When it is shown
 				const text = shownText(sqon);
 
-				// Then the outer `not` names any item
-				expect(text).toBe('Clear not ( not ( donors.status is deceased ) ) on any donors item');
+				// Then the outer `not` names any item, and also no item, as the inner `not` is met where there is none
+				expect(text).toBe(
+					'Clear not ( not ( donors.status is deceased ) ) on any donors item, nor with no donors item',
+				);
 			});
 
 			it('names "any" item for an unpivoted none of whose unwrapped or carries the pivot', () => {
@@ -551,6 +553,24 @@ describe('SQONViewer', () => {
 			expect(text).toBe('Clear none of ( donor.status is alive, ( donor.sex is F or donor.age >= 90 ) )');
 		});
 
+		it('shows an empty not as empty brackets, since an empty group matches every document', () => {
+			// Given an `and` of a condition and an empty `not`
+			// When it is shown
+			const text = shownText({ op: 'and', content: [female, { op: 'not', content: [] }] });
+
+			// Then the `not` shows as an empty group, with no words
+			expect(text).toBe('Clear donor.sex is F and ( )');
+		});
+
+		it('shows a pivoted not holding a condition outside its path as a not of each side', () => {
+			// Given a pivoted `not` of a condition within its path and one outside it
+			// When it is shown
+			const text = shownText({ op: 'not', pivot: 'donors', content: [donorsAlive, female] });
+
+			// Then the condition outside the path is negated on its own, as a pivot means it
+			expect(text).toBe('Clear not ( donors.status is alive ) on any donors item and not ( donor.sex is F )');
+		});
+
 		it('shows a not around an empty group as the empty group in its brackets', () => {
 			// Given a `not` of an empty `or`
 			// When it is shown
@@ -614,6 +634,26 @@ describe('SQONViewer', () => {
 			// Then the path shows whole
 			expect(text).toBe(
 				'Clear ( donors.specimens.tissue is lung or donors.specimens.size >= 90 ) on the same donors.specimens item',
+			);
+		});
+
+		it('shows a pivoted or holding a condition outside its path with its pivot on those within it', () => {
+			// Given a pivoted `or` of a condition within its path and one outside it
+			// When it is shown
+			const text = shownText({ op: 'or', pivot: 'donors', content: [alive, outsideFemale] });
+
+			// Then the condition outside the path holds on its own, as a pivot means it
+			expect(text).toBe('Clear ( donors.status is alive ) on the same donors item or donor.sex is F');
+		});
+
+		it('marks a pivot whose group can hold with no item', () => {
+			// Given a pivoted `and` over a `not` of a condition on the path
+			// When it is shown
+			const text = shownText({ op: 'and', pivot: 'donors', content: [{ op: 'not', content: [alive] }] });
+
+			// Then the pivot also names no item, as a condition on the path reads no values where there is none
+			expect(text).toBe(
+				'Clear ( not ( donors.status is alive ) ) on the same donors item, or with no donors item',
 			);
 		});
 

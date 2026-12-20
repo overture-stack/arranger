@@ -234,6 +234,11 @@ const visitAll = (root: unknown): readonly SqonVisit[] => {
 	);
 };
 
+// The brand is not enumerable, so a spread or other copy of a reading leaves it behind and `foldSqon` refuses the copy.
+// TypeScript cannot type a property added by `defineProperty`, so the result is asserted to carry it.
+const asReading = (visits: readonly SqonVisit[]): SqonReading =>
+	Object.freeze(Object.defineProperty({ visits }, readingBrand, { value: true })) as SqonReading;
+
 /**
  * Reads a SQON node by node, groups and leaves alike, and checks each against `SqonSchema`'s own
  * vocabulary: it accepts exactly what `SqonSchema` accepts, operator aliases included. Visits every node
@@ -242,13 +247,14 @@ const visitAll = (root: unknown): readonly SqonVisit[] => {
  * and never changes its input.
  *
  * @param sqon - Any value, typically an unvalidated SQON from a request.
- * @returns The frozen reading, each visit carrying its node by reference.
+ * @returns The frozen reading, each visit carrying its node by reference, so the reading no longer describes the
+ *   SQON once the SQON is changed.
  * @throws {SqonReadError} for anything refused by `SqonSchema`, naming the problem and where. Depth is checked
  *   before any node is read.
  */
 export const readSqon = (sqon: unknown): SqonReading => {
 	if (checkSqonDepth(sqon)) {
-		return Object.freeze({ [readingBrand]: true as const, visits: visitAll(sqon) });
+		return asReading(visitAll(sqon));
 	}
 
 	throw new SqonReadError(

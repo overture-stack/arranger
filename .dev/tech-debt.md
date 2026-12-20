@@ -25,6 +25,87 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 **Fix:** Remove a filter when the call takes away every value it held. A filter with no values before the call is a `matchNothing` deny. A call naming values never removes it, even with an empty list. Only `removeFilter(fieldName)` or `removeFilter(fieldName, op)` does. Test both the superset case and an untouched `matchNothing`.
 **Standalone:** yes
 
+### `reduceSqon` takes quadratic time on a wide group
+
+**File:** `modules/sqon/src/builder/reduce.ts` (the per-leaf `findIndex`, and the copy and dedupe on each merge)
+**Severity:** low
+**Kind:** performance
+**Issue:** Every `SqonBuilder.from` and every chained call reduces the whole SQON, and reducing a group of many same-field leaves takes time growing with the square of its width: an `or` of 40,000 single-value `in` leaves on one field takes about 25 s, where `readSqon` reads it in about 50 ms.
+**Fix:** Index the leaves being merged by operator, field and pivot, and deduplicate each merged value list once, so reduction runs in time close to linear in the number of nodes.
+**Standalone:** yes
+
+### TypeScript consumers building CommonJS must be able to import the package's types
+
+**File:** `modules/sqon/package.json` (`exports`), `tsup.config.ts`
+**Severity:** medium
+**Kind:** packaging
+**Issue:** The `exports` map lists `types` after `import` and `require`, and ships no `.d.cts`, so a TypeScript project compiling to CommonJS under `--module node16` cannot resolve the package's types.
+**Fix:** Emit `.d.cts` beside the CommonJS build and give each condition its own `types`, first, and check the result with a CommonJS and an ES module consumer in a test.
+**Standalone:** yes
+
+### `describeSqon` words ranges, `between` and `wildcard` only as written, and a leaf description carries no canonical operator
+
+**File:** `modules/sqon/src/describer/` (`constants.ts`, `describeSqonAsText.ts`)
+**Severity:** low
+**Kind:** design gap
+**Issue:** A range, `between` or `wildcard` leaf reads with its operator as written, so `age >= 5` and `age gte 5` read differently and neither can be translated through `words`. A consumer wanting the canonical operator has to read the SQON again.
+**Fix:** Add phrases for the range operators, `between` and `wildcard` to `SQON_DESCRIPTION_WORDS`, and a canonical `op` to the leaf description.
+**Standalone:** yes
+
+### `SqonBuilder.from` must report a refused SQON with the rule it broke, not as a Zod error
+
+**File:** `modules/sqon/src/builder/index.ts` (`from`)
+**Severity:** low
+**Kind:** error reporting
+**Issue:** `from()` validates with `SqonSchema` and throws its `ZodError`, a long `invalid_union` listing for one wrong node, where `readSqon` names the rule broken and where in one sentence safe to show. Zod is also the package's own dependency, so a consumer on another copy of Zod cannot test the error with `instanceof`.
+**Fix:** Validate in `from()` through `readSqon` and throw its `SqonReadError`, with a migration section for code catching `ZodError`.
+**Standalone:** yes
+
+### The package's exports and docs must match what it offers
+
+**File:** `modules/sqon/src/index.ts`, `modules/sqon/README.md`, `modules/sqon/docs/sqon-builder-absorption.md`
+**Severity:** low
+**Kind:** documentation and API surface
+**Issue:** `SqonFieldOperatorDetail` and `SqonFieldFilterTypeMap` appear in signatures and the README but are not exported; the absorption guide tells consumers to use `sqonFieldOperatorProperties`, `sqonCombinationProperties` and `sqonAliasProperties`, none exported from the root; `reduceSqon` is reachable only through the builder; and the README says `from()` validates and normalizes without saying it also reduces, and advises switching on `node.op` where a reading's `visit.op` is already canonical.
+**Fix:** Export what the docs and signatures name, or change the docs, and say what `from()` returns.
+**Standalone:** yes
+
+### The package's tests must cover the shapes its consumers send
+
+**File:** `modules/sqon/src/` tests (`jsonSchema/`, `reader/readSqon.property.test.ts`, `builder/`), `src/testing/peripherals/modelledSearchEngine.ts`
+**Severity:** medium
+**Kind:** missing test coverage
+**Issue:** No test compares the published JSON Schema against `SqonSchema` on generated input, and the JSON Schema states no depth limit though `SqonSchema` has one; the reader's generator never produces extra keys; `setFilter` and `removeFilter` have no property tests; and the shared document model compares values by type strictly where the engine coerces, and places an undotted field under its leaf's pivot, where the router does not.
+**Fix:** Add a JSON Schema against Zod differential property test and state the depth limit in the JSON Schema; give the reader's generator extra keys; add property tests for `setFilter` and `removeFilter` against the shared model; and align the model's value comparison and leaf-pivot scope with the router.
+**Standalone:** yes
+
+### The schema must refuse range values the builder refuses
+
+**File:** `modules/sqon/src/schema/index.ts`
+**Severity:** low
+**Kind:** correctness
+**Issue:** The schema accepts `gt` with an empty list, `gt` with a boolean and `between` with a boolean bound, all of which the builder refuses and none of which bounds a range.
+**Fix:** Refuse them in the schema, with an entry under the release-candidate breaking changes, since it narrows the published contract.
+**Standalone:** yes
+
+### Smaller robustness gaps in `modules/sqon`
+
+**File:** `modules/sqon/src/builder/reduce.ts`, `builder/utils.ts` (`isFieldFilter`), `builder/index.ts`, `schema/depth.ts`
+**Severity:** low
+**Kind:** correctness
+**Issue:** `reduceSqon` drops unknown keys on groups and on a merged-away leaf while keeping them on other leaves; `isFieldFilter` answers true for a `wildcard` carrying an extra `content.fieldName`; a builder's value shares objects with the caller and between handles, so mutating one changes another; and `checkSqonDepth` counts only own enumerable keys, so an in-process value with non-enumerable `content` or shared subtrees escapes the depth check, and `SqonSchema.safeParse` can then throw a `RangeError`, though it is documented never to throw. None of these is reachable from parsed JSON except the first two.
+**Fix:** Keep or drop unknown keys by one rule; check `wildcard` by its operator; copy values at the builder's boundaries; and bound in-process values by node count as well as depth.
+**Standalone:** yes
+
+### Dead tooling in `modules/sqon`
+
+**File:** `modules/sqon/tsconfig.release.json`, `package.json` (`ts-patch`, `typescript-transform-paths`), `eslint.config.js`, `scripts/generateVersion.mjs`
+**Severity:** low
+**Kind:** cleanup
+**Issue:** `tsconfig.release.json` is referenced by nothing and excludes a `__tests__` folder that no longer exists; `ts-patch` and `typescript-transform-paths` appear unused, since tsup resolves the `#` imports; `eslint.config.js` holds an empty block; and `generateVersion.mjs` still describes nodemon.
+**Fix:** Confirm each is unused by building and running every script without it, then delete it.
+**Standalone:** yes
+
 ### `reduceSqon` reads a `null` pivot as a pivot
 
 **File:** `modules/sqon/src/builder/reduce.ts` (unwrapping a one-member group; comparing pivots when merging and flattening)
@@ -65,15 +146,6 @@ context: `modules/sqon/README.md` carries a "No stable release yet" section (mar
 **Issue:** Zod emits `anyOf` for every union; `normalizeUnionKeywords` renames them all to `oneOf`, the keyword published by this schema since it shipped. `anyOf` means "at least one branch matches", `oneOf` means "exactly one", so they diverge as soon as two branches can match the same document. Verified 2026-09-01 that every union here is disjoint (leaves discriminate on `op`, value unions on JSON type), so the rename is behaviour-preserving today. It stops being so if an operator is added whose `op` overlaps another branch, or a branch is loosened: `oneOf` would then silently reject valid SQONs, and no test covers the property it depends on. Kept during the Zod 4 migration to avoid moving the published keyword twice in one release.
 **Fix:** Delete `normalizeUnionKeywords` and publish Zod's native `anyOf`, plus regenerated fixtures. `anyOf` cannot become wrong as the grammar grows, and reads better for the LLM consumers that are this schema's main audience, since Zod 4 does not flatten unions and the rename now nests `oneOf` inside `oneOf`. The cost is a one-time visible contract change.
 **Standalone:** yes, though it moves a published contract and so wants a changelog note and a deliberate release
-
-### `SqonBuilder.not([...])` inverts AND/OR semantics when merging same-field exclusion filters
-
-**File:** `modules/sqon/src/builder/reduce.ts:28,49` (`MERGE_VALUES_UNDER_AND_OPS`, `shouldReduceOp`)
-**Severity:** high
-**Kind:** bug (correctness)
-**Issue:** `shouldReduceOp` treats `and` and `not` identically (`combinationOp === 'and' || combinationOp === 'not'`) when deciding whether to merge same-field `not-in`/`some-not-in`/`all` filters into one. That's wrong under `not`: `{op:'not', content:[notIn(A), notIn(B)]}` means "excludes A AND excludes B" (double negation over an implicit AND), but merging the two children first produces `{op:'not', content:[notIn([A,B])]}`, which means "excludes A OR excludes B", a strictly broader, different result set. Confirmed directly against the built package: `SqonBuilder.not([SqonBuilder.notIn('tags',['A']).toValue(), SqonBuilder.notIn('tags',['B']).toValue()]).toValue()` returns `{"op":"not","content":[{"op":"not-in","content":{"fieldName":"tags","value":["A","B"]}}]}`, the merged (wrong) form. Verified algebraically that `all` has the same defect and `in` under `not` does not (the two are equivalent either way). Reachable through the public, documented `SqonBuilder.not(content)` API, not an internal-only path. The one existing test touching `.not([...])` with multiple items (`builder/index.test.ts:261-267`) uses `in` (the one case that happens to be correct) and only asserts `result.op === 'not'`, never checking `content`.
-**Fix:** Remove `'not'` from `shouldReduceOp`'s condition for `MERGE_VALUES_UNDER_AND_OPS`, so `not-in`/`some-not-in`/`all` only merge under `and` (matching how `or` already correctly keeps them separate). Add a test exercising `not-in`/`some-not-in`/`all` inside `.not([...])`, asserting on `content`, not just `op`.
-**Standalone:** yes; a small, isolated logic fix plus a regression test.
 
 ### `removeFilter` can leave a schema-invalid or semantically-empty filter instead of removing it, contradicting its own documented contract
 
@@ -1059,13 +1131,26 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Fix:** Split the hits at the root by the truth values of the outside conditions mixed into the level's groups. Build one `filter` aggregation per combination of those values, wrapping the nested one. In each, build the level filter by the witness union with those conditions fixed to the combination's values, then merge the buckets across combinations. Do so for up to about three such conditions, and keep the inclusive value above that. Cost: merging every kind of aggregation a facet builds. Stats, histogram, range and missing buckets merge directly; terms truncated by a client's `max`, cardinality and per-bucket top hits each need a merge rule of their own.
 **Standalone:** yes
 
-### A pivot on a nested path inside another nested path must hold its conditions on one item in hits
+### A pivoted group must compile as SQON's Pivot rule defines, in every shape
 
-**File:** `modules/graphql-router/src/middleware/buildQuery/` (the nested-path merge in the compiler)
+**File:** `modules/graphql-router/src/middleware/buildQuery/` (`getGroupFilter`, `collapseNestedFilters`), `modules/graphql-router/src/middleware/buildAggregations/facetFilters.ts`
 **Severity:** high before any server-side filter carries a pivot
 **Kind:** access control and correctness
-**Issue:** A pivoted group's conditions hold on one item of the pivot's own path, at any depth, on every read path, the server-side filter included, and hits, facets and `describeSqon`'s words agree on it. That covers a pivot naming a nested path inside another one, a condition on the pivot's path inside an unpivoted child group, and an unpivoted `all` inside a pivoted group. Facets and `describeSqon` already apply it; the compiler's nested-path merge must apply it too.
-**Fix:** Merge a pivoted group's conditions into one nested query on the pivot's own path, at any depth and through unpivoted child groups, holding an unpivoted `all` inside it to the group's item, and pin each case with hits and facet counts on a record whose items meet the conditions separately.
+**Issue:** A pivoted group is tested one item of its path at a time, as [Pivot](../docs/reference/04-sqon-in-detail.md#pivot) defines, on every read path, the server-side filter included, and hits, facets and `describeSqon`'s words agree on it. The compiler must produce these shapes, where `p` and `p.q` are nested paths and `r` is another:
+
+| Rule | SQON | Compiles to |
+| --- | --- | --- |
+| A pivot on a path inside another holds its conditions to one item of that inner path | `and(p.q)[p.q.a, p.q.b]` | `nested(p){ nested(p.q){ must[a, b] } }` |
+| A condition on the path inside an unpivoted child group counts toward the item under test | `and(p)[p.b, not[p.a]]` | `nested(p){ must[b, must_not[a]] }` |
+| A child group holding conditions on and off the path is tested per item | `and(p)[or[p.a, b], p.c]` | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]` |
+| The same under a `not` | `not(p)[p.a, or[p.b, c]]` | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
+| A group that can be met with no item is also met where the path holds none | `and(p)[not[p.a]]` | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]` |
+| An `all` on the path is held to the item under test | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }` |
+| Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]` | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }` |
+| Under a pivoted `and`, each condition on another nested path is tested on the document as a whole | `and(p)[p.a, r.x, r.y]` | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]` |
+
+`some-not-in` reads every item of its path and counts as off the path, so a pivot never changes how it compiles.
+**Fix:** In `getGroupFilter`, compile a pivoted group by the rule: split each child into its conditions on and off the path, and hold those on the path to one nested query on the pivot's path. Ship the first and the seventh rows together, so a SQON holding two `p.q` conditions to one `p.q` item keeps a way to say so. Pin each row in `pivotedGroups.test.js`. Move the shared model, `modules/sqon/src/testing/peripherals/modelledSearchEngine.ts`, into a private workspace package; add `fast-check` to the GraphQL router's development dependencies; place a property test of `normalizeFilters` beside it, checking that its rewrites keep meaning; and add a differential property test running `buildQuery`'s output through a modelled engine against the model. Add hits and facet counts to `integration-tests/server/test/pivotedNot.test.ts` on records whose items meet the conditions separately, and on a record with no items, and check `facetFilters.ts` against each row. Ship a migration section with it, since the compiled meaning of these shapes changes.
 **Standalone:** yes
 
 ### A field aggregation's own filter must compile with the catalogue's nested fields

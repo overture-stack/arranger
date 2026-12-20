@@ -4,6 +4,7 @@ import { suite, test } from 'node:test';
 import { SQON_OP_ALIASES } from '#operators/index.js';
 import type { SqonCanonicalOp, SqonOpAlias } from '#operators/index.js';
 import { readSqon } from '#reader/index.js';
+import type { SqonReading } from '#reader/index.js';
 import type { SqonScalar } from '#schema/index.js';
 
 import { describeSqon } from './describeSqon.js';
@@ -296,7 +297,7 @@ suite('describeSqon', () => {
 
 			// When they are described
 			// Then each is bracketed, followed by its pivot as the same item
-			const pivots: SqonDescribedPivot[] = [{ path: 'donors', scope: 'same' }];
+			const pivots: SqonDescribedPivot[] = [{ metWithNoItem: false, path: 'donors', scope: 'same' }];
 			assert.deepEqual(pivotedAnd, groupSaying(0, 'and', [aliveSaid(1), femaleSaid(2)], { pivots }));
 			assert.deepEqual(pivotedOr, groupSaying(0, 'or', [aliveSaid(1), femaleSaid(2)], { pivots }));
 		});
@@ -319,7 +320,7 @@ suite('describeSqon', () => {
 					'and',
 					[
 						groupSaying(1, 'or', [lungSaid(2), largeSaid(3)], {
-							pivots: [{ path: 'donors.specimens', scope: 'same' }],
+							pivots: [{ metWithNoItem: false, path: 'donors.specimens', scope: 'same' }],
 						}),
 						over90Said(4),
 					],
@@ -348,7 +349,7 @@ suite('describeSqon', () => {
 			assert.deepEqual(
 				description,
 				groupSaying(0, 'notAllOf', [aliveSaid(1), femaleSaid(2)], {
-					pivots: [{ path: 'donors', scope: 'same' }],
+					pivots: [{ metWithNoItem: false, path: 'donors', scope: 'same' }],
 				}),
 			);
 		});
@@ -447,7 +448,9 @@ suite('describeSqon', () => {
 				// Then any deceased donor excludes the document
 				assert.deepEqual(
 					description,
-					groupSaying(0, 'not', [deceasedSaid(1)], { pivots: [{ path: 'donors', scope: 'any' }] }),
+					groupSaying(0, 'not', [deceasedSaid(1)], {
+						pivots: [{ metWithNoItem: false, path: 'donors', scope: 'any' }],
+					}),
 				);
 			});
 
@@ -464,7 +467,7 @@ suite('describeSqon', () => {
 				assert.deepEqual(
 					description,
 					groupSaying(0, 'not', [groupSaying(1, 'not', [deceasedSaid(2)])], {
-						pivots: [{ path: 'donors', scope: 'any' }],
+						pivots: [{ metWithNoItem: true, path: 'donors', scope: 'any' }],
 					}),
 				);
 			});
@@ -482,7 +485,7 @@ suite('describeSqon', () => {
 				assert.deepEqual(
 					description,
 					groupSaying(0, 'notAllOf', [deceasedSaid(2), over90Said(3)], {
-						pivots: [{ path: 'donors', scope: 'same' }],
+						pivots: [{ metWithNoItem: false, path: 'donors', scope: 'same' }],
 					}),
 				);
 			});
@@ -500,7 +503,7 @@ suite('describeSqon', () => {
 				assert.deepEqual(
 					description,
 					groupSaying(0, 'noneOf', [deceasedSaid(2), over90Said(3)], {
-						pivots: [{ path: 'donors', scope: 'any' }],
+						pivots: [{ metWithNoItem: false, path: 'donors', scope: 'any' }],
 					}),
 				);
 			});
@@ -521,13 +524,13 @@ suite('describeSqon', () => {
 				assert.deepEqual(
 					ofAnd,
 					groupSaying(0, 'notAllOf', [deceasedSaid(2), over90Said(3)], {
-						pivots: [{ path: 'donors', scope: 'same' }],
+						pivots: [{ metWithNoItem: false, path: 'donors', scope: 'same' }],
 					}),
 				);
 				assert.deepEqual(
 					ofOr,
 					groupSaying(0, 'noneOf', [deceasedSaid(2), over90Said(3)], {
-						pivots: [{ path: 'donors', scope: 'any' }],
+						pivots: [{ metWithNoItem: false, path: 'donors', scope: 'any' }],
 					}),
 				);
 			});
@@ -551,8 +554,8 @@ suite('describeSqon', () => {
 					ofAnd,
 					groupSaying(0, 'notAllOf', [lungSaid(2), largeSaid(3)], {
 						pivots: [
-							{ path: 'donors.specimens', scope: 'same' },
-							{ path: 'donors', scope: 'same' },
+							{ metWithNoItem: false, path: 'donors.specimens', scope: 'same' },
+							{ metWithNoItem: false, path: 'donors', scope: 'same' },
 						],
 					}),
 				);
@@ -560,8 +563,8 @@ suite('describeSqon', () => {
 					ofOr,
 					groupSaying(0, 'noneOf', [lungSaid(2), largeSaid(3)], {
 						pivots: [
-							{ path: 'donors.specimens', scope: 'any' },
-							{ path: 'donors', scope: 'any' },
+							{ metWithNoItem: false, path: 'donors.specimens', scope: 'any' },
+							{ metWithNoItem: false, path: 'donors', scope: 'any' },
 						],
 					}),
 				);
@@ -617,16 +620,16 @@ suite('describeSqon', () => {
 			assert.deepEqual(
 				description,
 				groupSaying(0, 'and', [outsideSexSaid(1), groupSaying(2, 'or', [aliveSaid(3), outsideStatusSaid(4)])], {
-					pivots: [{ path: 'donors', scope: 'same' }],
+					pivots: [{ metWithNoItem: true, path: 'donors', scope: 'same' }],
 				}),
 			);
 		});
 
 		test('names a pivot over a wildcard searching a field within its path', () => {
-			// Given a pivoted or of a wildcard on a field within the pivot's path and one outside it
+			// Given a pivoted and of a wildcard on a field within the pivot's path and one outside it
 			const description = describe({
 				content: [wildcard(['donor.id', 'donors.name'], 'AB*'), outsideSex],
-				op: 'or',
+				op: 'and',
 				pivot: 'donors',
 			});
 
@@ -681,7 +684,7 @@ suite('describeSqon', () => {
 			assert.deepEqual(
 				unscopedNot,
 				groupSaying(0, 'notAllOf', [aliveSaid(2), femaleSaid(3)], {
-					pivots: [{ path: 'donors', scope: 'same' }],
+					pivots: [{ metWithNoItem: false, path: 'donors', scope: 'same' }],
 				}),
 			);
 		});
@@ -711,6 +714,552 @@ suite('describeSqon', () => {
 		});
 	});
 
+	suite('a pivoted not holding nodes outside its path', () => {
+		const inPath = (index: number, key: string, value: string): SqonLeafDescription =>
+			leafSaying(index, `p.${key}`, 'is', 'in', [value]);
+		const outsidePath = (index: number, fieldName: string, value: string): SqonLeafDescription =>
+			leafSaying(index, fieldName, 'is', 'in', [value]);
+
+		test('negates its conditions outside the path on their own, beside a not of those within it', () => {
+			// Given a pivoted not of a condition within its path and one outside it
+			// When it is described
+			const description = describe({
+				content: [condition('p.a', ['1']), condition('b', ['2'])],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// Then the condition outside the path is negated on its own, as a pivot means it: "not ( p.a is 1 ) on any
+			// p item and not ( b is 2 )", so no p item has a of 1, and b is not 2
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						groupSaying(0, 'not', [inPath(1, 'a', '1')], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'any' }],
+						}),
+						groupSaying(0, 'not', [outsidePath(2, 'b', '2')]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('words several on each side by the rules for a not, those within the path first', () => {
+			// Given a pivoted not whose conditions alternate between outside and within its path
+			const description = describe({
+				content: [
+					condition('c', ['3']),
+					condition('p.a', ['1']),
+					condition('d', ['4']),
+					condition('p.b', ['2']),
+				],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then those within read "not all of ... on the same p item", and those outside "none of", each in written
+			// order
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						groupSaying(0, 'notAllOf', [inPath(2, 'a', '1'), inPath(4, 'b', '2')], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+						}),
+						groupSaying(0, 'noneOf', [outsidePath(1, 'c', '3'), outsidePath(3, 'd', '4')]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('brackets the two nots where the pivoted not sits inside a group', () => {
+			// Given an or of a condition and a pivoted not holding nodes on both sides of its path
+			const description = describe({
+				content: [
+					condition('x', ['0']),
+					{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'not', pivot: 'p' },
+				],
+				op: 'or',
+			});
+
+			// When it is described
+			// Then the and of the two nots is bracketed, under the not's index
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'or',
+					[
+						outsidePath(1, 'x', '0'),
+						groupSaying(2, 'and', [
+							groupSaying(2, 'not', [inPath(3, 'a', '1')], {
+								pivots: [{ metWithNoItem: false, path: 'p', scope: 'any' }],
+							}),
+							groupSaying(2, 'not', [outsidePath(4, 'b', '2')]),
+						]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('counts a group holding a condition within the path as within it, and unwraps either side by the rules', () => {
+			// Given a pivoted not of an or holding a condition within the path, and of an and pivoted on another path
+			const description = describe({
+				content: [
+					{ content: [condition('p.a', ['1']), condition('c', ['3'])], op: 'or' },
+					{ content: [condition('q.x', ['5']), condition('q.y', ['6'])], op: 'and', pivot: 'q' },
+				],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the or is unwrapped under the p pivot as "none of", and the and under its own pivot as "not all of"
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						groupSaying(0, 'noneOf', [inPath(2, 'a', '1'), outsidePath(3, 'c', '3')], {
+							pivots: [{ metWithNoItem: true, path: 'p', scope: 'any' }],
+						}),
+						groupSaying(0, 'notAllOf', [outsidePath(5, 'q.x', '5'), outsidePath(6, 'q.y', '6')], {
+							pivots: [{ metWithNoItem: false, path: 'q', scope: 'same' }],
+						}),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('negates an empty group outside the path on its own, so the not matches no document', () => {
+			// Given a pivoted not of a condition within its path and an empty and
+			// When it is described
+			const description = describe({
+				content: [condition('p.a', ['1']), { content: [], op: 'and' }],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// Then the empty group is negated on its own, in its own brackets
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						groupSaying(0, 'not', [inPath(1, 'a', '1')], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'any' }],
+						}),
+						groupSaying(0, 'not', [groupSaying(2, 'and', [])]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+	});
+
+	suite('a pivoted or holding nodes outside its path', () => {
+		const inPath = (index: number, key: string, value: string): SqonLeafDescription =>
+			leafSaying(index, `p.${key}`, 'is', 'in', [value]);
+		const outsidePath = (index: number, fieldName: string, value: string): SqonLeafDescription =>
+			leafSaying(index, fieldName, 'is', 'in', [value]);
+
+		test('holds its conditions outside the path on their own, beside a pivoted or of those within it', () => {
+			// Given a pivoted or of a condition within its path and one outside it
+			// When it is described
+			const description = describe({
+				content: [condition('p.a', ['1']), condition('b', ['2'])],
+				op: 'or',
+				pivot: 'p',
+			});
+
+			// Then the condition outside the path is one more alternative, tested on the document as a whole, as a
+			// pivot means it: "( p.a is 1 ) on the same p item or b is 2", so b alone matches a document with no p item
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'or',
+					[
+						groupSaying(0, 'or', [inPath(1, 'a', '1')], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+						}),
+						outsidePath(2, 'b', '2'),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('gathers the conditions within the path first, each side in written order', () => {
+			// Given a pivoted or whose conditions alternate between outside and within its path
+			const description = describe({
+				content: [
+					condition('c', ['3']),
+					condition('p.a', ['1']),
+					condition('d', ['4']),
+					condition('p.b', ['2']),
+				],
+				op: 'or',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then those within read as one pivoted or, followed by the others
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'or',
+					[
+						groupSaying(0, 'or', [inPath(2, 'a', '1'), inPath(4, 'b', '2')], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+						}),
+						outsidePath(1, 'c', '3'),
+						outsidePath(3, 'd', '4'),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('brackets the or where it sits inside a group', () => {
+			// Given an and of a condition and a pivoted or holding nodes on both sides of its path
+			const description = describe({
+				content: [
+					condition('x', ['0']),
+					{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or', pivot: 'p' },
+				],
+				op: 'and',
+			});
+
+			// When it is described
+			// Then the or is bracketed, as the and needs
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						outsidePath(1, 'x', '0'),
+						groupSaying(2, 'or', [
+							groupSaying(2, 'or', [inPath(3, 'a', '1')], {
+								pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+							}),
+							outsidePath(4, 'b', '2'),
+						]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('names no pivot on a not that unwraps it, since the pivot covers only part of its nodes', () => {
+			// Given an unpivoted not of a pivoted or holding nodes on both sides of its path
+			// When it is described
+			const description = describe({
+				content: [{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or', pivot: 'p' }],
+				op: 'not',
+			});
+
+			// Then the not reads "none of" over the pivoted or and the condition outside it, and names no pivot itself
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'noneOf', [
+					groupSaying(1, 'or', [inPath(2, 'a', '1')], {
+						pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+					}),
+					outsidePath(3, 'b', '2'),
+				]),
+			);
+		});
+
+		test('leaves a pivoted and whole, as it needs one item whatever else holds', () => {
+			// Given a pivoted and of a condition within its path and one outside it
+			// When it is described
+			const description = describe({
+				content: [condition('p.a', ['1']), condition('b', ['2'])],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// Then it names its pivot over both, as a pivot means it: the condition outside the path must also hold,
+			// tested on the document as a whole
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'and', [inPath(1, 'a', '1'), outsidePath(2, 'b', '2')], {
+					pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+				}),
+			);
+		});
+	});
+
+	suite('a pivot whose group can hold with no item', () => {
+		const onPath = (index: number, key: string, value: string, op = 'in'): SqonLeafDescription =>
+			leafSaying(index, `p.${key}`, op === 'in' ? 'is' : 'asWritten', op, [value]);
+		const offPath = (index: number, fieldName: string, value: string): SqonLeafDescription =>
+			leafSaying(index, fieldName, 'is', 'in', [value]);
+		const pivotOn = (path: string, scope: 'any' | 'same', metWithNoItem: boolean): SqonDescribedPivot => ({
+			metWithNoItem,
+			path,
+			scope,
+		});
+
+		test('is marked where a condition off the path can meet the group alone', () => {
+			// Given a pivoted or over an or of a condition on the path and one off it
+			const description = describe({
+				content: [{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or' }],
+				op: 'or',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the pivot is marked, since a document with no p item can meet the group through b
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'or', [groupSaying(1, 'or', [onPath(2, 'a', '1'), offPath(3, 'b', '2')])], {
+					pivots: [pivotOn('p', 'same', true)],
+				}),
+			);
+		});
+
+		test('is marked where a negated condition on the path is met with no item', () => {
+			// Given a pivoted and over a not of a condition on the path
+			const description = describe({
+				content: [{ content: [condition('p.a', ['1'])], op: 'not' }],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the pivot is marked, since a condition on the path reads no values with no item
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'and', [groupSaying(1, 'not', [onPath(2, 'a', '1')])], {
+					pivots: [pivotOn('p', 'same', true)],
+				}),
+			);
+		});
+
+		test('marks the pivot of a not whose nodes on the path can all be met with no item', () => {
+			// Given a pivoted not over an or of a condition on the path and one off it
+			const description = describe({
+				content: [{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or' }],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then "none of" is marked, since it also excludes a document with no p item that meets b
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'noneOf', [onPath(2, 'a', '1'), offPath(3, 'b', '2')], {
+					pivots: [pivotOn('p', 'any', true)],
+				}),
+			);
+		});
+
+		test('is not marked where every way of meeting the group needs a condition on the path', () => {
+			// Given a pivoted and of a mixed or and a condition on the path, and a pivoted not of a condition on the
+			// path and a mixed or
+			const pivotedAnd = describe({
+				content: [
+					{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or' },
+					condition('p.c', ['3']),
+				],
+				op: 'and',
+				pivot: 'p',
+			});
+			const pivotedNot = describe({
+				content: [
+					condition('p.a', ['1']),
+					{ content: [condition('p.b', ['2']), condition('c', ['3'])], op: 'or' },
+				],
+				op: 'not',
+				pivot: 'p',
+			});
+
+			// When they are described
+			// Then neither pivot is marked, as p.c, and p.a, need an item
+			assert.deepEqual(
+				pivotedAnd,
+				groupSaying(
+					0,
+					'and',
+					[groupSaying(1, 'or', [onPath(2, 'a', '1'), offPath(3, 'b', '2')]), onPath(4, 'c', '3')],
+					{
+						pivots: [pivotOn('p', 'same', false)],
+					},
+				),
+			);
+			assert.deepEqual(
+				pivotedNot,
+				groupSaying(
+					0,
+					'notAllOf',
+					[onPath(1, 'a', '1'), groupSaying(2, 'or', [onPath(3, 'b', '2'), offPath(4, 'c', '3')])],
+					{
+						pivots: [pivotOn('p', 'same', false)],
+					},
+				),
+			);
+		});
+
+		test('marks an empty group among the conditions as met with no item', () => {
+			// Given a pivoted and over an or of a condition on the path and an empty and
+			const description = describe({
+				content: [{ content: [condition('p.a', ['1']), { content: [], op: 'and' }], op: 'or' }],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the pivot is marked, since the empty group is met with or without an item
+			assert.equal(description.kind === 'group' && description.pivots[0]?.metWithNoItem, true);
+		});
+
+		test('leaves the pivot unmarked where a not of an empty group is the only other way to meet it', () => {
+			// Given a pivoted and over an or of a condition on the path and a not of an empty and
+			const description = describe({
+				content: [
+					{
+						content: [condition('p.a', ['1']), { content: [{ content: [], op: 'and' }], op: 'not' }],
+						op: 'or',
+					},
+				],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the pivot is unmarked: an empty group is met, so a not of it never is, and p.a needs an item
+			assert.equal(description.kind === 'group' && description.pivots[0]?.metWithNoItem, false);
+		});
+
+		test('marks each pivot of nested pivoted groups by its own path', () => {
+			// Given a pivoted and on p of a condition on p and a pivoted or on p.q over an or of a condition on p.q and
+			// one on p
+			const description = describe({
+				content: [
+					condition('p.c', ['3']),
+					{
+						content: [{ content: [condition('p.q.a', ['1']), condition('p.b', ['2'])], op: 'or' }],
+						op: 'or',
+						pivot: 'p.q',
+					},
+				],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// When it is described
+			// Then the inner pivot is marked, as p.b can meet its group with no p.q item, and the outer is not, as p.c
+			// needs a p item
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						onPath(1, 'c', '3'),
+						groupSaying(
+							2,
+							'or',
+							[groupSaying(3, 'or', [leafSaying(4, 'p.q.a', 'is', 'in', ['1']), onPath(5, 'b', '2')])],
+							{
+								pivots: [pivotOn('p.q', 'same', true)],
+							},
+						),
+					],
+					{ pivots: [pivotOn('p', 'same', false)] },
+				),
+			);
+		});
+	});
+
+	suite('some-not-in under a pivot', () => {
+		const someNotIn = condition('p.a', ['1'], 'some-not-in');
+		const someNotInSaid = (index: number): SqonLeafDescription =>
+			leafSaying(index, 'p.a', 'asWritten', 'some-not-in', ['1']);
+
+		test('is no condition on the path, so a pivot over it alone is not named', () => {
+			// Given a pivoted and of one some-not-in on the path
+			// When it is described
+			const description = describe({ content: [someNotIn], op: 'and', pivot: 'p' });
+
+			// Then it reads as an unpivoted and, since no pivot narrows some-not-in
+			assert.deepEqual(description, groupSaying(0, 'and', [someNotInSaid(1)], { bracketed: false }));
+		});
+
+		test('stays within a pivoted and named over another condition on the path', () => {
+			// Given a pivoted and of a condition on the path and a some-not-in on the path
+			// When it is described
+			const description = describe({ content: [condition('p.b', ['2']), someNotIn], op: 'and', pivot: 'p' });
+
+			// Then the pivot is named over both, and not marked, as p.b needs an item
+			assert.deepEqual(
+				description,
+				groupSaying(0, 'and', [leafSaying(1, 'p.b', 'is', 'in', ['2']), someNotInSaid(2)], {
+					pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+				}),
+			);
+		});
+
+		test('is negated on its own under a pivoted not, as a node off the path', () => {
+			// Given a pivoted not of a condition on the path and a some-not-in on the path
+			// When it is described
+			const description = describe({ content: [condition('p.b', ['2']), someNotIn], op: 'not', pivot: 'p' });
+
+			// Then it reads as a not of the condition on the path and a not of the some-not-in
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'and',
+					[
+						groupSaying(0, 'not', [leafSaying(1, 'p.b', 'is', 'in', ['2'])], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'any' }],
+						}),
+						groupSaying(0, 'not', [someNotInSaid(2)]),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+
+		test('holds on its own under a pivoted or, as a node off the path', () => {
+			// Given a pivoted or of a condition on the path and a some-not-in on the path
+			// When it is described
+			const description = describe({ content: [condition('p.b', ['2']), someNotIn], op: 'or', pivot: 'p' });
+
+			// Then the some-not-in stands beside the pivoted or of the condition on the path
+			assert.deepEqual(
+				description,
+				groupSaying(
+					0,
+					'or',
+					[
+						groupSaying(0, 'or', [leafSaying(1, 'p.b', 'is', 'in', ['2'])], {
+							pivots: [{ metWithNoItem: false, path: 'p', scope: 'same' }],
+						}),
+						someNotInSaid(2),
+					],
+					{ bracketed: false },
+				),
+			);
+		});
+	});
+
 	suite("a leaf's own pivot", () => {
 		const pivotedLeaf = (fieldName: string, value: SqonScalar[], op: string, pivot: string): TestLeaf => ({
 			content: { fieldName, value },
@@ -728,7 +1277,14 @@ suite('describeSqon', () => {
 			// Then each names its pivot, since one item of that path has to hold both values
 			assert.deepEqual(
 				own,
-				leafSaying(0, 'donors.tags', 'hasAllOf', 'all', ['x', 'y'], [{ path: 'donors', scope: 'same' }]),
+				leafSaying(
+					0,
+					'donors.tags',
+					'hasAllOf',
+					'all',
+					['x', 'y'],
+					[{ metWithNoItem: false, path: 'donors', scope: 'same' }],
+				),
 			);
 			assert.deepEqual(
 				inner,
@@ -738,7 +1294,7 @@ suite('describeSqon', () => {
 					'hasAllOf',
 					'all',
 					['x', 'y'],
-					[{ path: 'donors.specimens', scope: 'same' }],
+					[{ metWithNoItem: false, path: 'donors.specimens', scope: 'same' }],
 				),
 			);
 			assert.deepEqual(
@@ -749,7 +1305,7 @@ suite('describeSqon', () => {
 					'hasAllOf',
 					'all',
 					['x', 'y'],
-					[{ path: 'donors', scope: 'same' }],
+					[{ metWithNoItem: false, path: 'donors', scope: 'same' }],
 				),
 			);
 		});
@@ -768,7 +1324,7 @@ suite('describeSqon', () => {
 			assert.deepEqual(outside, leafSaying(0, 'donor.tags', 'hasAllOf', 'all', ['x', 'y']));
 		});
 
-		const unreadPivots: [op: string, values: SqonScalar[], phrase: SqonLeafPhrase][] = [
+		const singleConditions: [op: string, values: SqonScalar[], phrase: SqonLeafPhrase][] = [
 			['in', ['x', 'y'], 'isOneOf'],
 			['not-in', ['x', 'y'], 'isNoneOf'],
 			['some-not-in', ['x', 'y'], 'isNoneOf'],
@@ -776,8 +1332,8 @@ suite('describeSqon', () => {
 			['between', [1, 2], 'asWritten'],
 		];
 
-		unreadPivots.forEach(([op, values, phrase]) => {
-			test(`names no pivot for ${op}, whose pivot the router leaves unread`, () => {
+		singleConditions.forEach(([op, values, phrase]) => {
+			test(`names no pivot for ${op}, whose one condition means the same tested one nested item at a time`, () => {
 				// Given a pivoted leaf on a field within the pivot's path
 				// When it is described, with every field flat
 				const description = describe(pivotedLeaf('donors.tags', values, op, 'donors'), {
@@ -856,6 +1412,54 @@ suite('describeSqon', () => {
 		});
 	});
 
+	suite('refuses anything but a reading, as a TypeError', () => {
+		const reading = readSqon({ content: [alive, { content: [female, over90], op: 'or' }], op: 'not' });
+		// The mark another copy of this package registers, over visits given by hand
+		const forged = (visits: readonly object[]): SqonReading =>
+			Object.defineProperty({ visits }, Symbol.for('@overture-stack/sqon/SqonReading'), {
+				value: true,
+			}) as SqonReading;
+
+		test('such as a copy of a reading, which leaves the mark of readSqon behind', () => {
+			// Given a copy of a reading made by spreading it
+			const copy = { ...reading };
+
+			// When it is described
+			// Then it is refused, while the reading itself is described
+			assert.throws(() => describeSqon(copy), TypeError);
+			assert.equal(describeSqon(reading).kind, 'group');
+		});
+
+		test('such as a forged reading whose groups loop, never a RangeError', () => {
+			// Given a forged reading whose or lists the not holding it
+			const looping = forged(
+				reading.visits.map((visit) => (visit.index === 2 ? { ...visit, childIndexes: [3, 0] } : visit)),
+			);
+
+			// When it is described
+			// Then it is refused as not a reading, before the loop is followed
+			assert.throws(
+				() => describeSqon(looping),
+				(error) => error instanceof TypeError,
+			);
+		});
+
+		test('such as a forged reading listing a visit twice, or one past the last', () => {
+			// Given forged readings whose not lists its first child twice, and whose or lists a visit past the last
+			const repeating = forged(
+				reading.visits.map((visit) => (visit.index === 0 ? { ...visit, childIndexes: [1, 1] } : visit)),
+			);
+			const pastTheLast = forged(
+				reading.visits.map((visit) => (visit.index === 2 ? { ...visit, childIndexes: [3, 9] } : visit)),
+			);
+
+			// When they are described
+			// Then each is refused
+			assert.throws(() => describeSqon(repeating), TypeError);
+			assert.throws(() => describeSqon(pastTheLast), TypeError);
+		});
+	});
+
 	suite('deep nesting', () => {
 		test('describes each level by its own rules, every leaf at its own index', () => {
 			// Given an or holding an and that holds an or, beside a pivoted not of a not of an and
@@ -912,7 +1516,7 @@ suite('describeSqon', () => {
 									leafSaying(11, 'p.f', 'asWritten', 'lt', [7]),
 								]),
 							],
-							{ pivots: [{ path: 'p', scope: 'any' }] },
+							{ pivots: [{ metWithNoItem: true, path: 'p', scope: 'any' }] },
 						),
 					],
 					{ bracketed: false },

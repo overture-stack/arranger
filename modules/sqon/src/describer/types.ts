@@ -21,10 +21,20 @@ export type SqonPivotScope = 'any' | 'same';
 
 /**
  * A pivot named after a group's conditions or a leaf's values: its path as written, and how it reads. A pivot is
- * named only where it changes what the SQON means: over a condition on a field within its path, never for `''` or
- * `'.'`, which name no nested field.
+ * named only where it changes what the SQON means: over a condition on a field within its path other than a
+ * `some-not-in`, which no pivot narrows, and never for `''` or `'.'`, which name no nested field. Its group is tested
+ * one item of its path at a time, and its conditions on the path must be met by that same item.
  */
-export type SqonDescribedPivot = Readonly<{ path: string; scope: SqonPivotScope }>;
+export type SqonDescribedPivot = Readonly<{
+	/**
+	 * True where the conditions this pivot is named over can be met where its path holds no item, which its words then
+	 * say: ", or with no <path> item", or ", nor with no <path> item" after a `not`. False where they need an item of
+	 * the path.
+	 */
+	metWithNoItem: boolean;
+	path: string;
+	scope: SqonPivotScope;
+}>;
 
 /** One leaf, as words: its field names, the phrase after them, and its values. */
 export type SqonLeafDescription = Readonly<{
@@ -45,7 +55,10 @@ export type SqonLeafDescription = Readonly<{
 	writtenOp: string;
 }>;
 
-/** One group, as words: what it requires of its children, and the pivots named after them. */
+/**
+ * One group, as words: what it requires of its children, and the pivots named after them. A group with no children
+ * matches every document, whatever its words, and reads "( )".
+ */
 export type SqonGroupDescription = Readonly<{
 	/** False only for a root `and` or `or` naming no pivot, whose conditions are the whole description. */
 	bracketed: boolean;
@@ -54,7 +67,11 @@ export type SqonGroupDescription = Readonly<{
 	 * `or` holding nodes, these are that group's nodes, so the brackets are not doubled.
 	 */
 	children: readonly SqonDescription[];
-	/** The group's visit index in the reading it was described from; for an unwrapped `not`, the `not`'s own. */
+	/**
+	 * The group's visit index in the reading it was described from; for an unwrapped `not`, the `not`'s own. A
+	 * pivoted `not` split into an `and` of two `not`s gives all three its own index, and a pivoted `or` split into an
+	 * `or` of its nodes within its path and the others gives both `or`s its own.
+	 */
 	index: number;
 	kind: 'group';
 	/**
@@ -70,10 +87,20 @@ export type SqonDescription = SqonGroupDescription | SqonLeafDescription;
 
 /**
  * The English words for every phrase and group that has words, keyed as `SqonLeafPhrase` and `SqonGroupWords` are,
- * and for a pivot of each scope, `onTheSameItem` and `onAnyItem`, where `{path}` stands for the pivot's path.
+ * and for a pivot of each scope, `onTheSameItem` and `onAnyItem`, where `{path}` stands for the pivot's path. A pivot
+ * marked `metWithNoItem` adds `orWithNoItem` after an `and` or an `or`, and `norWithNoItem` after a group worded "not",
+ * "none of" or "not all of".
  */
 export type SqonDescriptionWords = Readonly<
-	Record<Exclude<SqonLeafPhrase, 'asWritten'> | SqonGroupWords | 'onAnyItem' | 'onTheSameItem', string>
+	Record<
+		| Exclude<SqonLeafPhrase, 'asWritten'>
+		| SqonGroupWords
+		| 'norWithNoItem'
+		| 'onAnyItem'
+		| 'onTheSameItem'
+		| 'orWithNoItem',
+		string
+	>
 >;
 
 /**
@@ -83,9 +110,10 @@ export type SqonDescriptionWords = Readonly<
 export type SqonDescriptionOptions = Readonly<{ isFlatField?: (fieldName: string) => boolean }>;
 
 /**
- * Options for `describeSqonAsText`: those of `describeSqon`, and how the text shows a field's name, a value, and
- * the words. `words` replaces any of `SQON_DESCRIPTION_WORDS`, such as for a translation, which can place `{path}`
- * anywhere in a pivot's words.
+ * Options for `describeSqonAsText`: those of `describeSqon`, and how the text shows a field's name or pivot path, a
+ * value, and the words. By default a string value is quoted, JSON-style, and so is a name or path holding anything
+ * but letters, digits, `_`, `.` and `-`. `words` replaces any of `SQON_DESCRIPTION_WORDS`, such as for a translation,
+ * which can place `{path}` anywhere in a pivot's words; an entry that is not a string keeps the default.
  */
 export type SqonDescriptionTextOptions = SqonDescriptionOptions &
 	Readonly<{

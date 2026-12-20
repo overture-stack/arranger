@@ -14,14 +14,18 @@ import { isWildcardFilter, readViewableSqon, removeValueSQON } from './utils.js'
 
 const separator = ',';
 
-// A pivot after its group or leaf, in the words `@overture-stack/sqon` gives every consumer.
-const showPivots = (pivots) =>
-	pivots.map(({ path, scope }, position) => (
+const withPath = (wording, path) => wording.split('{path}').join(path);
+
+// A pivot after its group or leaf, in the words `@overture-stack/sqon` gives every consumer. A pivot whose group can
+// also hold with no item ends with ", or with no <path> item", or ", nor …" after a `not`.
+const showPivots = (pivots, isNegated = false) =>
+	pivots.map(({ metWithNoItem, path, scope }, position) => (
 		<span
 			className="sqon-pivot"
 			key={position}
 		>
-			{SQON_DESCRIPTION_WORDS[scope === 'same' ? 'onTheSameItem' : 'onAnyItem'].split('{path}').join(path)}
+			{withPath(SQON_DESCRIPTION_WORDS[scope === 'same' ? 'onTheSameItem' : 'onAnyItem'], path)}
+			{metWithNoItem && withPath(SQON_DESCRIPTION_WORDS[isNegated ? 'norWithNoItem' : 'orWithNoItem'], path)}
 		</span>
 	));
 
@@ -169,9 +173,12 @@ const SQONViewer = ({
 
 		const { bracketed, children, pivots, words } = shown;
 		const isInfix = words === 'and' || words === 'or';
+		// An empty group matches every document whatever its words, so it shows none
+		const showsWords = !isInfix && children.length > 0;
 		const joiningOp = isInfix ? SQON_DESCRIPTION_WORDS[words] : separator;
+		// The two nots a pivoted not splits into share its index, so their place tells them apart
 		const conditions = children.map((child, position) => (
-			<Fragment key={child.index}>
+			<Fragment key={`${child.index}:${position}`}>
 				{showDescription(reading, child, position < children.length - 1 ? joiningOp : null)}
 			</Fragment>
 		));
@@ -183,7 +190,7 @@ const SQONViewer = ({
 				css={sectionCSS}
 				{...themeSQONGroupProps}
 			>
-				{isInfix ? null : <Op {...themeSQONOpProps}>{SQON_DESCRIPTION_WORDS[words]}</Op>}
+				{showsWords ? <Op {...themeSQONOpProps}>{SQON_DESCRIPTION_WORDS[words]}</Op> : null}
 
 				<SQONValueGroup
 					className="sqon-group-start"
@@ -201,7 +208,7 @@ const SQONViewer = ({
 					)
 				</SQONValueGroup>
 
-				{showPivots(pivots)}
+				{showPivots(pivots, !isInfix)}
 
 				{showFollowing(followingOp)}
 			</SQONGroup>

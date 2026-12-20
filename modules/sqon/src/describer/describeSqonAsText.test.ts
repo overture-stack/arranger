@@ -31,7 +31,11 @@ const lung = condition('donors.specimens.tissue', ['lung']);
 const large = condition('donors.specimens.size', [90], '>=');
 
 suite('describeSqonAsText', () => {
-	suite("matches the SQONViewer's text for the same SQON", () => {
+	suite("matches the SQONViewer's text for the same SQON, values shown as its bubbles show them", () => {
+		// The viewer's bubbles show each value as it is, so these compare with String in place of the quoting default
+		const viewerTextOf = (sqon: TestNode, options: SqonDescriptionTextOptions = {}): string =>
+			textOf(sqon, { ...options, formatValue: String });
+
 		// Each SQON and the text the SQONViewer's own tests expect of it, after its Clear button
 		const shown: [name: string, sqon: TestNode, expected: string][] = [
 			['a single condition', condition('donor.sex', ['F']), 'donor.sex is F'],
@@ -155,7 +159,7 @@ suite('describeSqonAsText', () => {
 			[
 				'a pivoted not of a not',
 				{ content: [{ content: [deceased], op: 'not' }], op: 'not', pivot: 'donors' },
-				'not ( not ( donors.status is deceased ) ) on any donors item',
+				'not ( not ( donors.status is deceased ) ) on any donors item, nor with no donors item',
 			],
 			[
 				'a not of a pivoted or',
@@ -235,13 +239,39 @@ suite('describeSqonAsText', () => {
 				'donors.tags has all of ( x, y ) on the same donors item',
 			],
 			['a condition with no values', condition('status', []), 'status is one of ( )'],
+			[
+				'an empty not beside a condition',
+				{ content: [condition('a', ['1']), { content: [], op: 'not' }], op: 'and' },
+				'a is 1 and ( )',
+			],
+			[
+				'a pivoted not holding a condition outside its path',
+				{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'not', pivot: 'p' },
+				'not ( p.a is 1 ) on any p item and not ( b is 2 )',
+			],
+			[
+				'a pivoted or holding a condition outside its path',
+				{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or', pivot: 'p' },
+				'( p.a is 1 ) on the same p item or b is 2',
+			],
+			[
+				'a pivoted not holding a condition outside its path, inside an or',
+				{
+					content: [
+						condition('x', ['0']),
+						{ content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'not', pivot: 'p' },
+					],
+					op: 'or',
+				},
+				'x is 0 or ( not ( p.a is 1 ) on any p item and not ( b is 2 ) )',
+			],
 		];
 
 		shown.forEach(([name, sqon, expected]) => {
 			test(`for ${name}`, () => {
 				// Given a SQON from the SQONViewer's tests, which give no mapping
 				// When it is described as text
-				const text = textOf(sqon);
+				const text = viewerTextOf(sqon);
 
 				// Then the text is the viewer's
 				assert.equal(text, expected);
@@ -278,7 +308,7 @@ suite('describeSqonAsText', () => {
 			test(`for ${op} with ${values.length} value(s) on ${fieldName}`, () => {
 				// Given a condition on a field the caller says is flat, or is not
 				// When it is described as text
-				const text = textOf(condition(fieldName, values, op), { isFlatField });
+				const text = viewerTextOf(condition(fieldName, values, op), { isFlatField });
 
 				// Then the text is the viewer's for the same mapping
 				assert.equal(text, expected);
@@ -288,7 +318,7 @@ suite('describeSqonAsText', () => {
 		test('for not-in under an enclosing field the caller says is not nested', () => {
 			// Given a not-in on a field the caller says is flat
 			// When it is described as text
-			const text = textOf(condition('donor.status', ['F'], 'not-in'), { isFlatField });
+			const text = viewerTextOf(condition('donor.status', ['F'], 'not-in'), { isFlatField });
 
 			// Then it reads in words
 			assert.equal(text, 'donor.status is not F');
@@ -302,7 +332,7 @@ suite('describeSqonAsText', () => {
 			const text = textOf(condition('status', ['A', 'B', 'C']));
 
 			// Then every value is in the brackets
-			assert.equal(text, 'status is one of ( A, B, C )');
+			assert.equal(text, 'status is one of ( "A", "B", "C" )');
 		});
 
 		test('names every field of a wildcard, in brackets when there are several', () => {
@@ -312,8 +342,8 @@ suite('describeSqonAsText', () => {
 
 			// When they are described as text
 			// Then each names its fields, followed by the operator as written and the pattern
-			assert.equal(one, 'donor.id filter AB*');
-			assert.equal(two, '( donor.id, donor.name ) wildcard AB*');
+			assert.equal(one, 'donor.id filter "AB*"');
+			assert.equal(two, '( donor.id, donor.name ) wildcard "AB*"');
 		});
 
 		test('is empty for a root group with no nodes, which requires nothing', () => {
@@ -342,14 +372,119 @@ suite('describeSqonAsText', () => {
 		});
 	});
 
+	suite('a pivot whose group can hold with no item', () => {
+		const mixedOr = { content: [condition('p.a', ['1']), condition('b', ['2'])], op: 'or' as const };
+
+		test('reads ", or with no <path> item" after an and or an or', () => {
+			// Given a pivoted or over a mixed or, and a pivoted and over a not of a condition on the path
+			const pivotedOr = textOf({ content: [mixedOr], op: 'or', pivot: 'p' });
+			const pivotedAnd = textOf({
+				content: [{ content: [condition('p.a', ['1'])], op: 'not' }],
+				op: 'and',
+				pivot: 'p',
+			});
+
+			// When they are described as text
+			// Then each pivot is followed by its marker words
+			assert.equal(pivotedOr, '( ( p.a is "1" or b is "2" ) ) on the same p item, or with no p item');
+			assert.equal(pivotedAnd, '( not ( p.a is "1" ) ) on the same p item, or with no p item');
+		});
+
+		test('reads ", nor with no <path> item" after a not', () => {
+			// Given a pivoted not over a mixed or
+			// When it is described as text
+			const text = textOf({ content: [mixedOr], op: 'not', pivot: 'p' });
+
+			// Then the pivot is followed by the not's marker words
+			assert.equal(text, 'none of ( p.a is "1", b is "2" ) on any p item, nor with no p item');
+		});
+
+		test('places the path where the words given put it, labelled as a field name is', () => {
+			// Given a pivoted or over a mixed or on a path holding a space, and words putting the path first
+			const text = textOf(
+				{
+					content: [{ content: [condition('my p.a', ['1']), condition('b', ['2'])], op: 'or' }],
+					op: 'or',
+					pivot: 'my p',
+				},
+				{ words: { orWithNoItem: ' [{path}: or none]' } },
+			);
+
+			// When it is described as text
+			// Then the marker words carry the quoted path where they put it
+			assert.equal(text, '( ( "my p.a" is "1" or b is "2" ) ) on the same "my p" item ["my p": or none]');
+		});
+	});
+
 	suite('options', () => {
-		test('words a value with String by default', () => {
+		test('quotes a string value by default, and shows a number or a boolean as it is', () => {
 			// Given values that are a number, a boolean and a string
 			// When they are described as text
 			const text = textOf(condition('flag', [1, true, 'x']));
 
-			// Then each reads as String gives it
-			assert.equal(text, 'flag is one of ( 1, true, x )');
+			// Then the string alone is quoted
+			assert.equal(text, 'flag is one of ( 1, true, "x" )');
+		});
+
+		test('quotes a value holding words, so it cannot read as more conditions, and escapes its own quotes', () => {
+			// Given values written to look like the words around them, one holding a quote and a backslash
+			const disguised = textOf(condition('a', ['1 or b is 2']));
+			const quoting = textOf(condition('a', ['say "hi" \\ bye', 'x']));
+
+			// When they are described as text
+			// Then each is one quoted value, its quotes and backslash escaped
+			assert.equal(disguised, 'a is "1 or b is 2"');
+			assert.equal(quoting, 'a is one of ( "say \\"hi\\" \\\\ bye", "x" )');
+		});
+
+		test('escapes control and format characters within quotes, so none reorders or hides the text', () => {
+			// Given a value holding a right-to-left override, a zero-width space, the line and paragraph separators, a
+			// C1 control, DEL and a format character beyond the first plane, on a field and under a pivot holding an
+			// override too
+			const text = textOf({
+				content: [
+					condition('a\u202eb.c', ['x\u202ey', 'z\u200b', '\u2028\u2029\u0085\u007f', '\u{E0001}']),
+					condition('a\u202eb.d', ['tab\there']),
+				],
+				op: 'and',
+				pivot: 'a\u202eb',
+			});
+
+			// When it is described as text
+			// Then each shows as its escape, as JSON shows the controls it escapes itself
+			assert.equal(
+				text,
+				'( "a\\u202eb.c" is one of ( "x\\u202ey", "z\\u200b", "\\u2028\\u2029\\u0085\\u007f", "\\udb40\\udc01" ) and "a\\u202eb.d" is "tab\\there" ) on the same "a\\u202eb" item',
+			);
+		});
+
+		test('shows an empty string value as a quoted empty string, rather than nothing', () => {
+			// Given a condition on an empty string, alone and beside another value
+			const alone = textOf(condition('status', ['']));
+			const beside = textOf(condition('status', ['', 'x']));
+
+			// When they are described as text
+			// Then the empty string shows
+			assert.equal(alone, 'status is ""');
+			assert.equal(beside, 'status is one of ( "", "x" )');
+		});
+
+		test('quotes a field name or pivot path holding anything but letters, digits, _, . and -', () => {
+			// Given conditions on plain names and on names holding a space, a quote and a bracket, one under a pivot
+			const plain = textOf(condition('donor_2.sub-type.A9', [1]));
+			const spaced = textOf(condition('donor status', [1]));
+			const pivoted = textOf({ content: [condition('the items.name', ['a'])], op: 'not', pivot: 'the items' });
+			const bracketed = textOf({
+				content: { fieldNames: ['a', 'b ( c'], value: 'x*' },
+				op: 'wildcard',
+			});
+
+			// When they are described as text
+			// Then only the names holding something else are quoted
+			assert.equal(plain, 'donor_2.sub-type.A9 is 1');
+			assert.equal(spaced, '"donor status" is 1');
+			assert.equal(pivoted, 'not ( "the items.name" is "a" ) on any "the items" item');
+			assert.equal(bracketed, '( a, "b ( c" ) wildcard "x*"');
 		});
 
 		test('shows each field name and each value through the functions given', () => {
@@ -372,6 +507,23 @@ suite('describeSqonAsText', () => {
 			assert.equal(text, 'DONOR.SEX is one of ( <F>, <M> ) and ( DONOR.ID, DONOR.NAME ) wildcard <AB*>');
 		});
 
+		test("labels each pivot's path through the field label given", () => {
+			// Given a pivoted and and a pivoted all
+			const group = textOf(
+				{ content: [condition('donors.sex', [1]), condition('donors.age', [2])], op: 'and', pivot: 'donors' },
+				{ fieldLabel: (fieldName) => fieldName.toUpperCase() },
+			);
+			const leaf = textOf(
+				{ content: { fieldName: 'donors.tags', value: [1, 2] }, op: 'all', pivot: 'donors' },
+				{ fieldLabel: (fieldName) => fieldName.toUpperCase() },
+			);
+
+			// When they are described with a label
+			// Then each pivot's path is labelled as a field name is
+			assert.equal(group, '( DONORS.SEX is 1 and DONORS.AGE is 2 ) on the same DONORS item');
+			assert.equal(leaf, 'DONORS.TAGS has all of ( 1, 2 ) on the same DONORS item');
+		});
+
 		test('replaces the words given, and keeps the rest', () => {
 			// Given a SQON using several words, and French for two of them
 			const sqon: TestNode = {
@@ -383,7 +535,25 @@ suite('describeSqonAsText', () => {
 			const text = textOf(sqon, { words: { and: 'et', isOneOf: 'est un de' } });
 
 			// Then the two are replaced, and the others are the English ones
-			assert.equal(text, `sexe est un de ( F, M ) et ${SQON_DESCRIPTION_WORDS.not} ( statut is vivant )`);
+			assert.equal(text, `sexe est un de ( "F", "M" ) et ${SQON_DESCRIPTION_WORDS.not} ( statut is "vivant" )`);
+		});
+
+		test('keeps the default for a word given as undefined, or as anything but a string', () => {
+			// Given words given as undefined, and as null by a caller unchecked by types
+			const sqon: TestNode = {
+				content: [condition('p.a', [1, 2]), condition('p.b', [3])],
+				op: 'not',
+				pivot: 'p',
+			};
+			const words = { isOneOf: undefined, notAllOf: null, onTheSameItem: undefined } as unknown as Partial<
+				Record<string, string>
+			>;
+
+			// When it is described with them
+			const text = textOf(sqon, { words });
+
+			// Then each falls back to its default, never "undefined" or "null", and nothing throws
+			assert.equal(text, 'not all of ( p.a is one of ( 1, 2 ), p.b is 3 ) on the same p item');
 		});
 
 		test('words every phrase and group with SQON_DESCRIPTION_WORDS by default', () => {
@@ -413,17 +583,17 @@ suite('describeSqonAsText', () => {
 			assert.equal(
 				text,
 				[
-					`a ${words.is} 1`,
-					`b ${words.isOneOf} ( 1, 2 )`,
-					`c ${words.has} x`,
-					`d ${words.hasAllOf} ( x, y )`,
-					`e ${words.isNot} 1`,
-					`f ${words.isNoneOf} ( 1, 2 )`,
-					`( g ${words.is} 1 ${words.or} h ${words.is} 1 )`,
-					`${words.noneOf} ( i ${words.is} 1, j ${words.is} 1 )`,
-					`${words.notAllOf} ( p.k ${words.is} 1, p.l ${words.is} 1 ) ${words.onTheSameItem.replace('{path}', 'p')}`,
-					`${words.not} ( p.m ${words.is} 1 ) ${words.onAnyItem.replace('{path}', 'p')}`,
-					`p.n ${words.hasAllOf} ( x, y ) ${words.onTheSameItem.replace('{path}', 'p')}`,
+					`a ${words.is} "1"`,
+					`b ${words.isOneOf} ( "1", "2" )`,
+					`c ${words.has} "x"`,
+					`d ${words.hasAllOf} ( "x", "y" )`,
+					`e ${words.isNot} "1"`,
+					`f ${words.isNoneOf} ( "1", "2" )`,
+					`( g ${words.is} "1" ${words.or} h ${words.is} "1" )`,
+					`${words.noneOf} ( i ${words.is} "1", j ${words.is} "1" )`,
+					`${words.notAllOf} ( p.k ${words.is} "1", p.l ${words.is} "1" ) ${words.onTheSameItem.replace('{path}', 'p')}`,
+					`${words.not} ( p.m ${words.is} "1" ) ${words.onAnyItem.replace('{path}', 'p')}`,
+					`p.n ${words.hasAllOf} ( "x", "y" ) ${words.onTheSameItem.replace('{path}', 'p')}`,
 				].join(` ${words.and} `),
 			);
 		});
@@ -443,8 +613,8 @@ suite('describeSqonAsText', () => {
 
 			// When they are described as text
 			// Then the path stands wherever the words place it, as often as they place it
-			assert.equal(anyItem, 'not ( donors.sex is F ) [donors: any]');
-			assert.equal(sameItem, 'not all of ( donors.sex is F, donors.age is 5 ) [donors: same, donors]');
+			assert.equal(anyItem, 'not ( donors.sex is "F" ) [donors: any]');
+			assert.equal(sameItem, 'not all of ( donors.sex is "F", donors.age is 5 ) [donors: same, donors]');
 		});
 
 		test('reads not-in as written without isFlatField', () => {
@@ -453,7 +623,7 @@ suite('describeSqonAsText', () => {
 			const text = textOf(condition('status', ['F'], 'not-in'));
 
 			// Then it reads as written
-			assert.equal(text, 'status not-in F');
+			assert.equal(text, 'status not-in "F"');
 		});
 	});
 

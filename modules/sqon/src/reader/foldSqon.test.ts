@@ -5,6 +5,7 @@ import { isFieldFilter } from '#builder/utils.js';
 
 import { foldSqon } from './foldSqon.js';
 import { readSqon } from './readSqon.js';
+import type { SqonReading } from './types.js';
 
 const leaf = (fieldName: string) => ({ content: { fieldName, value: ['a'] }, op: 'in' });
 
@@ -20,6 +21,20 @@ const deepFreeze = <Value>(value: Value): Value => {
 		return Object.freeze(value);
 	}
 	return value;
+};
+
+// A reading made outside readSqon: the brand another copy of this package registers, over visits given by hand
+const forged = (visits: readonly unknown[]): SqonReading =>
+	Object.defineProperty({ visits }, Symbol.for('@overture-stack/sqon/SqonReading'), { value: true }) as SqonReading;
+
+// The visits of a reading, with the child indexes of the visit at one position replaced
+const withChildIndexes = (visits: readonly object[], position: number, childIndexes: number[]): object[] =>
+	visits.map((visit, at) => (at === position ? { ...visit, childIndexes } : visit));
+
+// Counts every visit folded
+const countAll = {
+	group: (_visit: unknown, children: readonly number[]) => children.reduce((sum, count) => sum + count, 1),
+	leaf: () => 1,
 };
 
 suite('foldSqon', () => {
@@ -138,5 +153,89 @@ suite('foldSqon', () => {
 
 		// Then it is refused
 		assert.throws(fold, TypeError);
+	});
+
+	test('refuses a copy of a reading, which leaves the mark of readSqon behind', () => {
+		// Given a reading, and a copy of it made by spreading it
+		const reading = readSqon(sample());
+		const copy = { ...reading };
+
+		// When the copy is folded
+		// Then it is refused, while the reading itself folds
+		assert.throws(() => foldSqon(copy, countAll), TypeError);
+		assert.equal(foldSqon(reading, countAll), 6);
+	});
+
+	test('folds a reading marked by another copy of this package, which registers the same mark', () => {
+		// Given the visits of a reading, marked as another build of the package marks a reading
+		const { visits } = readSqon(sample());
+
+		// When it is folded
+		// Then every visit is folded
+		assert.equal(foldSqon(forged(visits), countAll), 6);
+	});
+
+	suite('refuses a reading whose visits do not form one tree, as a TypeError', () => {
+		// The visits of not[A, or[B, C], and[]]: 0 not, 1 A, 2 or, 3 B, 4 C, 5 and
+		const { visits } = readSqon(sample());
+
+		const forgeries: [description: string, visits: unknown[]][] = [
+			['a group listing itself', withChildIndexes(visits, 2, [2])],
+			['a group listing its own group', withChildIndexes(visits, 2, [3, 0])],
+			['a group listing a visit before it', withChildIndexes(visits, 2, [1])],
+			['a child index past the last visit', withChildIndexes(visits, 2, [3, 6])],
+			['a child index that is not a whole number', withChildIndexes(visits, 2, [3, 3.5])],
+			['a group listing a child twice', withChildIndexes(visits, 2, [3, 3])],
+			['two groups sharing a child', withChildIndexes(visits, 5, [4])],
+			['a visit no group holds', withChildIndexes(visits, 2, [3])],
+			['a leaf holding children', withChildIndexes(withChildIndexes(visits, 2, [3]), 3, [4])],
+			[
+				'a visit at another index than its own',
+				visits.map((visit, at) => (at === 1 ? { ...visit, index: 4 } : visit)),
+			],
+			['a visit that is not an object', visits.map((visit, at) => (at === 4 ? null : visit))],
+			['no visits', []],
+		];
+
+		forgeries.forEach(([description, forgedVisits]) => {
+			test(`such as ${description}`, () => {
+				// Given a forged reading
+				const reading = forged(forgedVisits);
+
+				// When it is folded
+				// Then it is refused as not a reading, before anything is folded
+				let folded = 0;
+				assert.throws(
+					() =>
+						foldSqon(reading, {
+							group: () => {
+								folded += 1;
+							},
+							leaf: () => {
+								folded += 1;
+							},
+						}),
+					TypeError,
+				);
+				assert.equal(folded, 0);
+			});
+		});
+
+		test('such as a chain of groups nested deeper than any SQON readSqon accepts, never a RangeError', () => {
+			// Given a forged reading of a hundred thousand groups, each holding the next
+			const depth = 100_000;
+			const chain = Array.from({ length: depth + 1 }, (_unused, index) =>
+				index < depth
+					? { ...visits[0], childIndexes: [index + 1], index }
+					: { ...visits[1], childIndexes: [], index },
+			);
+
+			// When it is folded
+			// Then it is refused as not a reading, rather than overflowing the stack
+			assert.throws(
+				() => foldSqon(forged(chain), countAll),
+				(error) => error instanceof TypeError,
+			);
+		});
 	});
 });

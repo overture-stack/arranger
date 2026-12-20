@@ -118,7 +118,7 @@ suite('describeSqon (property-based)', () => {
 		);
 	});
 
-	test('describes every leaf of the reading exactly once, in written order, under its own index', () => {
+	test('describes every leaf of the reading exactly once, under its own index', () => {
 		fastCheck.assert(
 			fastCheck.property(sqonTree, descriptionOptions, (sqon, options) => {
 				// Given any SQON, read
@@ -129,8 +129,29 @@ suite('describeSqon (property-based)', () => {
 
 				// Then its leaves are the reading's leaves, one for one, none missing and none invented
 				assert.deepEqual(
-					leaves.map(({ index }) => index),
+					leaves.map(({ index }) => index).sort((first, second) => first - second),
 					leafIndexesOf(reading),
+				);
+			}),
+			{ numRuns: 2000 },
+		);
+	});
+
+	test("keeps each group's children in written order", () => {
+		fastCheck.assert(
+			fastCheck.property(sqonTree, descriptionOptions, (sqon, options) => {
+				// Given any SQON, read
+				const reading = readSqon(sqon);
+
+				// When it is described
+				const groups = groupsOf(describeSqon(reading, options));
+
+				// Then within every group, each child comes no earlier in the reading than the one before it; the two
+				// halves of a split pivoted not share its index
+				groups.forEach(({ children }) =>
+					children.forEach((child, position) =>
+						assert.ok(position === 0 || (children[position - 1]?.index ?? Infinity) <= child.index),
+					),
 				);
 			}),
 			{ numRuns: 2000 },
@@ -162,7 +183,7 @@ suite('describeSqon (property-based)', () => {
 		);
 	});
 
-	test("describes each group under a group visit's index, at most once, the root's first", () => {
+	test("describes each group under a group visit's index, the root's first", () => {
 		fastCheck.assert(
 			fastCheck.property(sqonTree, descriptionOptions, (sqon, options) => {
 				// Given any SQON, read
@@ -172,10 +193,17 @@ suite('describeSqon (property-based)', () => {
 				const description = describeSqon(reading, options);
 				const groupIndexes = groupsOf(description).map(({ index }) => index);
 
-				// Then the root is index 0, and every group is a distinct group visit of the reading
+				// Then the root is index 0, and every group is a group visit of the reading, described once, or three
+				// times for a pivoted not split into an and of two nots, or twice for a pivoted or split in two
 				assert.equal(description.index, 0);
-				assert.equal(new Set(groupIndexes).size, groupIndexes.length);
-				groupIndexes.forEach((index) => assert.equal(reading.visits[index]?.kind, 'group'));
+				groupIndexes.forEach((index) => {
+					const visit = reading.visits[index];
+					const timesDescribed = groupIndexes.filter((other) => other === index).length;
+					assert.equal(visit?.kind, 'group');
+					const splitTimes = visit?.kind === 'group' && visit.op === 'not' ? 3 : 2;
+					const isSplit = visit?.kind === 'group' && visit.pivot !== null && visit.op !== 'and';
+					assert.ok(timesDescribed === 1 || (isSplit && timesDescribed === splitTimes));
+				});
 			}),
 			{ numRuns: 2000 },
 		);
@@ -188,13 +216,13 @@ suite('describeSqon (property-based)', () => {
 				const reading = readSqon(sqon);
 
 				// When it is described
-				const groups = groupsOf(describeSqon(reading, options));
+				const description = describeSqon(reading, options);
 
 				// Then only a root and or or naming no pivot is left unbracketed, and an empty group names no pivot
-				groups.forEach(({ bracketed, children, index, pivots }) => {
-					const visit = reading.visits[index];
+				groupsOf(description).forEach((group) => {
+					const { bracketed, children, pivots, words } = group;
 					const isBareRoot =
-						index === 0 && visit?.kind === 'group' && visit.op !== 'not' && pivots.length === 0;
+						group === description && (words === 'and' || words === 'or') && pivots.length === 0;
 					assert.equal(bracketed, !isBareRoot);
 					assert.ok(children.length > 0 || pivots.length === 0);
 				});

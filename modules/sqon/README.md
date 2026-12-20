@@ -111,9 +111,8 @@ group's node is a `SqonCombination`, and a leaf's node is a `SqonLeaf` and its `
   a field can tell which are negated and which hold only within a pivoted group.
 - **Empty groups as written.** An empty `and`, `or` or `not` is one visit with no children, wherever it sits.
   The reader never drops, flattens or rewrites one; see [Empty groups](#empty-groups) for what one means.
-- **Read-only.** `readSqon` never changes its input, and the reading, each visit and each list in a visit are
-  frozen. It reads raw and normalized SQONs alike, and normalizes neither.
-- **Bounded.** A SQON nesting deeper than `SQON_MAX_DEPTH` JSON levels is refused before any node is read.
+- **Read-only, and by reference.** `readSqon` never changes its input, and the reading, each visit and each list in a visit are frozen. Each visit holds its node by reference, not a copy, so a reading holds only while its SQON is unchanged: change the SQON, and read it again. It reads raw and normalized SQONs alike, and normalizes neither.
+- **Depth-limited.** A SQON nesting deeper than `SQON_MAX_DEPTH` JSON levels is refused before any node is read.
 
 A `SqonReadError` names the rule broken in `problem`, and where in `location`, a path of SQON's own keys and
 list indexes, such as `['content', 1, 'op']`. Its message says both and never repeats a value from the SQON, so it
@@ -129,8 +128,7 @@ can be shown to whoever sent the SQON.
 | `pivot`    | A `pivot` that is neither a string nor `null`                                                                                                                             |
 
 `foldSqon(reading, { group, leaf })` folds a reading bottom-up into a value of your own: each leaf
-once, and each group once with its children's results in written order. It refuses anything but a reading
-returned by `readSqon`, a copy of its visits included, with a `TypeError`.
+once, and each group once with its children's results in written order. It refuses with a `TypeError` anything without the mark `readSqon` sets, which a copy of a reading or of its visits lacks, and any reading whose visits do not form one tree: `childIndexes` that loop, repeat, point past the last visit or leave a visit out, or nesting deeper than any SQON `readSqon` accepts. The mark is registered through `Symbol.for`, so a reading from another copy of this package, such as its CommonJS build, folds.
 
 ```ts
 import { foldSqon, readSqon } from '@overture-stack/sqon';
@@ -161,13 +159,16 @@ const shape = foldSqon<string>(readSqon(sqon), {
 
 Each of these words has one meaning throughout this package's API and documentation.
 
-| Term          | Means                                                                                                                                               | Not to be confused with                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| group         | A `SqonCombination`: an `and`, `or` or `not` around a list of nodes, which may be empty                                                             |                                                                                                               |
-| leaf          | A `SqonLeaf`: one test on one or more fields, such as an `in` or a `wildcard`. Arranger's documentation calls it a filter clause                    | "filter", which the codebase also uses for a whole SQON; an Usher category's condition, which is a whole SQON |
-| negations     | How many of the groups enclosing a node are `not`                                                                                                   | a `not-in` or `some-not-in` leaf's own negation, which `negations` does not count                             |
-| reading       | The checked, complete list of visits returned by `readSqon`                                                                                         | a walk in progress, which a consumer never sees                                                               |
-| root conjunct | Each child of the root, when the root is an `and` without a pivot; otherwise the root itself. Each one must hold on its own for a document to match | a member of a deeper `and`, or of a pivoted root `and`, which is one root conjunct whole                      |
+| Term            | Means                                                                                                                                                                                                                   | Not to be confused with                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| group           | A `SqonCombination`: an `and`, `or` or `not` around a list of nodes, which may be empty                                                                                                                                 |                                                                                                                                                                                                 |
+| item under test | The one item of a pivot's path that a pivoted group is tested against at a time: its conditions on the path must be met by that same item. Where the path holds no item, the group is tested once with none             | a nested field's items as a whole, which a condition off the path, or a `some-not-in`, reads                                                                                                    |
+| leaf            | A `SqonLeaf`: one test on one or more fields, such as an `in` or a `wildcard`. Arranger's documentation calls it a filter clause                                                                                        | "filter", which the codebase also uses for a whole SQON; an Usher category's condition, which is a whole SQON                                                                                   |
+| negations       | How many of the groups enclosing a node are `not`                                                                                                                                                                       | a `not-in` or `some-not-in` leaf's own negation, which `negations` does not count                                                                                                               |
+| on the path     | Said of a condition under a pivoted group, other than a `some-not-in`, whose field lies within the pivot's path, such as `donors.age` under `donors`, at any depth under the group. Any other condition is off the path | held to one item of every path below the pivot's: a condition on a path inside it, such as `donors.samples.type` under `donors`, may be met by any `donors.samples` item of the item under test |
+| pivot           | A node's `pivot`: the path of a nested field, whose items a pivoted group is tested against one at a time, as [Pivot](../../docs/reference/04-sqon-in-detail.md#pivot) defines                                          | Solr's pivot faceting, which counts one field's values within each value of another                                                                                                             |
+| reading         | The checked, complete list of visits returned by `readSqon`                                                                                                                                                             | a walk in progress, which a consumer never sees                                                                                                                                                 |
+| root conjunct   | Each child of the root, when the root is an `and` without a pivot; otherwise the root itself. Each one must hold on its own for a document to match                                                                     | a member of a deeper `and`, or of a pivoted root `and`, which is one root conjunct whole                                                                                                        |
 
 ### Describing a SQON in words
 
@@ -185,25 +186,34 @@ A leaf is its field's name followed by these words:
 
 Values other than a single one read within brackets, an empty list included: an `in` with no values reads "is one of ( )", and matches nothing, as the words say. On a nested field, `not-in` and `some-not-in` test different things, which "is none of" would blur, so they keep their own names there. Where the describing code cannot tell whether a field is nested, it keeps them as written too.
 
-A leaf's own pivot changes what it means only on an `all` of several values on a field within the pivot's path, which one nested item then has to hold together, so it reads "donors.tags has all of ( x, y ) on the same donors item". Without the pivot, each value may sit on a different item. No other leaf's own pivot changes what it means, so none is named.
+A leaf's own pivot changes what it means only on an `all` of several values on a field within the pivot's path, which one item then has to hold together, so it reads "donors.tags has all of ( x, y ) on the same donors item". Without the pivot, each value may sit on a different item. No other leaf's own pivot changes what it means, so none is named.
 
 A group is worded by what it requires:
 
-| Group                                                                          | Words                                                     |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `and`                                                                          | A and B, within brackets when it sits inside a group      |
-| `or`                                                                           | A or B, within brackets when it sits inside a group       |
-| `not` holding several nodes                                                    | none of ( A, B )                                          |
-| `not` with a pivot, holding several nodes                                      | not all of ( A, B )                                       |
-| `not` whose only node is an `and` holding nodes                                | not all of ( that group's nodes )                         |
-| `not` whose only node is an `or` holding nodes                                 | none of ( that group's nodes )                            |
-| `not` whose only node is a leaf, another `not`, or an empty group              | not ( A )                                                 |
-| Any group with a pivot, after its words, but a `not` worded "none of" or "not" | on the same _pivot_ item, as in "on the same donors item" |
-| A `not` worded "none of" or "not", with a pivot, or over a group with one      | on any _pivot_ item, since no single item is shared       |
+| Group                                                                                            | Words                                                                                                                         |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `and`                                                                                            | A and B, within brackets when it sits inside a group                                                                          |
+| `or`                                                                                             | A or B, within brackets when it sits inside a group                                                                           |
+| `not` holding several nodes                                                                      | none of ( A, B )                                                                                                              |
+| `not` with a pivot, holding several nodes                                                        | not all of ( A, B )                                                                                                           |
+| `not` whose only node is an `and` holding nodes                                                  | not all of ( that group's nodes )                                                                                             |
+| `not` whose only node is an `or` holding nodes                                                   | none of ( that group's nodes )                                                                                                |
+| `not` whose only node is a leaf, another `not`, or an empty group                                | not ( A )                                                                                                                     |
+| Any group with a pivot, after its words, but a `not` worded "none of" or "not"                   | on the same _pivot_ item, as in "on the same donors item"                                                                     |
+| A `not` worded "none of" or "not", with a pivot, or over a group with one                        | on any _pivot_ item, since no single item is shared                                                                           |
+| A pivot whose conditions can also be met where its path holds no item, after an `and` or an `or` | ", or with no _pivot_ item", as in "( not ( donors.status is "deceased" ) ) on the same donors item, or with no donors item"  |
+| The same, after a `not`                                                                          | ", nor with no _pivot_ item", as in "not ( not ( donors.status is "deceased" ) ) on any donors item, nor with no donors item" |
+| `or` with a pivot, holding nodes both on and off its path                                        | an `or` of those on the path, with the pivot, and each of the others, as in "( A ) on the same _pivot_ item or B"             |
+| `not` with a pivot, holding nodes both on and off its path                                       | a `not` of those on the path, then "and" a `not` of the others, as in "not ( A ) on any _pivot_ item and not ( B )"           |
+| Any group with no nodes, a `not` included                                                        | ( )                                                                                                                           |
 
 A pivot counts only where it scopes a condition: where the group holds, at any depth, a condition on a field within the pivot's path, such as `donors.age` under `donors`. A pivot over no such condition has no effect, so the group is worded as though it had none; so is a pivot of `''` or `'.'`, which names no nested field.
 
-A `not` without a pivot excludes a document matching any one of its nodes, so "none of" says what it requires. A `not` with a pivot excludes a document only when one nested item meets all of its nodes, so it reads "not all of", and its pivot says which item. A `not` worded "none of" excludes a document where any one item meets one of its nodes, so it names the pivot as "on any" item. A `not` of an empty group reads "not ( ( ) )": the empty group matches every document, so the `not` matches none, where "none of ( )" would say the opposite. See [Empty groups](#empty-groups) for what an empty group means.
+A pivoted group is tested one item of its path at a time, and its conditions on the path, at any depth, must be met by that same item; its other nodes read the document as a whole, as they would without a pivot. `some-not-in` counts as off the path, since no pivot narrows it, so a pivot over no other condition on its path is not named. A pivoted `and` is worded whole, since its other nodes must hold whichever item is under test. A pivoted `or` holding nodes on and off its path is worded as an `or` of those on the path, with the pivot, and each of the others, since those others match a document with no item at all: "( donors.status is "alive" ) on the same donors item or study is "A"". A pivoted `not` holding nodes on and off its path is worded as two `not`s joined by "and": those on the path by the rules for a pivoted `not`, then the others as an unpivoted `not`, as in "not all of ( donors.status is "alive", donors.age gte 90 ) on the same donors item and none of ( study is "A", year gte 2020 )".
+
+Where the path holds no item, the group is tested once with none, and its conditions on the path are unmet. A pivot whose conditions can be met that way is marked: its words end with ", or with no <path> item", or ", nor with no <path> item" after a `not`. An unmarked pivot's conditions need an item of its path.
+
+A `not` without a pivot excludes a document matching any one of its nodes, so "none of" says what it requires. A `not` with a pivot excludes a document when one item meets all of its nodes on the pivot's path, so it reads "not all of", and its pivot says which item. A `not` worded "none of" excludes a document where any one item meets one of its nodes, so it names the pivot as "on any" item. A `not` of an empty group reads "not ( ( ) )": the empty group matches every document, so the `not` matches none, where "none of ( )" would say the opposite. An empty group of any kind, an empty `not` included, reads "( )", since it matches every document: `and[a = 1, not[]]` reads `a is "1" and ( )`. See [Empty groups](#empty-groups) for what an empty group means.
 
 #### Describing a SQON in code
 
@@ -222,7 +232,7 @@ const reading = readSqon({
 });
 
 describeSqonAsText(reading);
-// 'not all of ( donors.status is alive, donors.sex is F ) on the same donors item'
+// 'not all of ( donors.status is "alive", donors.sex is "F" ) on the same donors item'
 
 describeSqon(reading);
 // {
@@ -238,16 +248,18 @@ describeSqon(reading);
 // }
 ```
 
-| Option                   | Used by | Default                                                                           |
-| ------------------------ | ------- | --------------------------------------------------------------------------------- |
-| `isFlatField(fieldName)` | both    | none: no field is known to be flat, so `not-in` and `some-not-in` read as written |
-| `fieldLabel(fieldName)`  | text    | the field name as written                                                         |
-| `formatValue(value)`     | text    | `String(value)`                                                                   |
-| `words`                  | text    | `SQON_DESCRIPTION_WORDS`, the English words; give any of them to replace them     |
+| Option                   | Used by | Default                                                                                                                                                                                                       |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isFlatField(fieldName)` | both    | none: no field is known to be flat, so `not-in` and `some-not-in` read as written                                                                                                                             |
+| `fieldLabel(fieldName)`  | text    | the name as written, or as `JSON.stringify` gives it where it holds anything but letters, digits, `_`, `.` and `-`, with invisible and control characters escaped as `\uXXXX`; it shows each pivot's path too |
+| `formatValue(value)`     | text    | a string as `JSON.stringify` gives it, with invisible and control characters escaped as `\uXXXX`; a number or boolean as `String` gives it                                                                    |
+| `words`                  | text    | `SQON_DESCRIPTION_WORDS`, the English words; give any of them to replace them, and an entry given as `undefined` keeps the default                                                                            |
+
+`describeSqonAsText` quotes what could otherwise read as part of its words, so `{ op: 'in', content: { fieldName: 'name', value: ['1 or b is 2'] } }` reads `name is "1 or b is 2"`, one condition, and an empty string shows as `""`. The `SQONViewer` shows each value in a bubble of its own, unquoted.
 
 - A leaf's `phrase` is a key of `SQON_DESCRIPTION_WORDS`, or `asWritten`, which shows `writtenOp`. `values` is always a list, and `fieldNames` holds several names only for a `wildcard`. `pivots` holds the leaf's own pivot only where it changes what the leaf means. `index` is the leaf's visit index in the reading, so a consumer can reach its node, such as to remove one of its values.
-- A group's `words` is `and`, `or`, `noneOf`, `notAllOf` or `not`. For a `not` whose only node is an `and` or an `or` holding nodes, `children` holds that group's nodes and `index` is the `not`'s. `pivots` lists, in reading order, each pivot named after the brackets and its `scope`, `same` or `any`. `bracketed` is false only for a root `and` or `or` naming no pivot.
-- `SQON_DESCRIPTION_WORDS` holds the words for each phrase and group, and `onTheSameItem` and `onAnyItem` for a pivot, where `{path}` stands for the pivot's path, wherever a translation places it.
+- A group's `words` is `and`, `or`, `noneOf`, `notAllOf` or `not`. For a `not` whose only node is an `and` or an `or` holding nodes, `children` holds that group's nodes and `index` is the `not`'s. `pivots` lists, in reading order, each pivot named after the brackets and its `scope`, `same` or `any`. Each pivot also carries `metWithNoItem`: true where the conditions it is named over can be met where its path holds no item, which its words then say. `bracketed` is false only for a root `and` or `or` naming no pivot. A pivoted `or` holding nodes on and off its path is described as an `or` whose first child is a pivoted `or` of the nodes on the path, followed by the others; both `or`s carry its `index`. A pivoted `not` holding both is described as an `and` of two `not`s, the first of the nodes on the path, naming the pivot, the second of the others; all three carry the `not`'s `index`. A group with no children matches every document, whatever its `words`, and reads `( )`.
+- `SQON_DESCRIPTION_WORDS` holds the words for each phrase and group, and `onTheSameItem` and `onAnyItem` for a pivot, where `{path}` stands for the pivot's path, wherever a translation places it. `orWithNoItem` and `norWithNoItem` follow a pivot marked `metWithNoItem`, after an `and` or an `or` and after a `not` respectively, and take `{path}` as the other pivot words do.
 - A SQON whose root is a group with no nodes requires nothing, and `describeSqonAsText` gives the empty string for it.
 
 ### Building filters
