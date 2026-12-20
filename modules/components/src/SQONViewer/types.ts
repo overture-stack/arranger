@@ -1,3 +1,5 @@
+import type { SqonNode } from '@overture-stack/sqon';
+
 import type { ThemedButtonProps } from '#Button/types.js';
 import type { ThemeCommon } from '#ThemeContext/types/index.js';
 import type { GenericFn } from '#utils/noops.js';
@@ -24,13 +26,13 @@ export interface SQONViewerThemeProps {
 export interface UseDataBubblesProps {
 	dateFormat?: string;
 	onClear?: GenericFn;
-	setSQON?: (nextSQON: GroupSQONInterface | null) => void;
+	setSQON?: (nextSQON: SqonNode | null) => void;
 	translateSQONValue?: GenericFn;
 	valueCharacterLimit?: number | string;
 }
 export interface SQONViewerProps extends UseDataBubblesProps {
 	emptyMessage?: string;
-	sqon?: GroupSQONInterface | null;
+	sqon?: SqonNode | null;
 	theme?: SQONViewerThemeProps;
 }
 

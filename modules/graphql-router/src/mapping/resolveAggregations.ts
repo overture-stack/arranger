@@ -3,7 +3,9 @@ import { configOptionalProperties } from '@overture-stack/arranger-types/configs
 import { sanitizeGraphqlFlatName } from '@overture-stack/arranger-types/tools';
 import getFields from 'graphql-fields';
 
+import { AccessControlError } from '#accessControl/AccessControlError.js';
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
+import { serverSideFilterFor } from '#accessControl/networkServerSideFilter.js';
 import { buildAggregations, buildQuery, flattenAggregations } from '#middleware/index.js';
 import {
 	assertListedRootFields,
@@ -13,7 +15,8 @@ import {
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext, Resolver, Root } from '#types.js';
 
-import compileFilter, { applicableClientFilter } from './utils/compileFilter.js';
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
+import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
 export type Bucket = {
@@ -79,12 +82,8 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 	type: SchemaTypesDefinition;
 	getServerSideFilter: GetServerSideFilterFn<Context>;
 }) => {
-	const resolver: AggregationsResolver<Context> = async (
-		root,
-		{ filters, aggregations_filter_themselves, include_missing = true },
-		context,
-		graphqlResolveInfo,
-	) => {
+	const resolver: AggregationsResolver<Context> = async (root, args, context, graphqlResolveInfo) => {
+		const { filters, aggregations_filter_themselves, include_missing = true } = args;
 		const legacyDateFieldNames = type.legacyDateFieldNames;
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
@@ -93,9 +92,15 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 
 		const { esClient } = context;
 
-		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
+		// One value for every use below, so the search query, a facet's restated constraints and the engine's refusal
+		// handling all apply network search's filter where it is handed one.
+		const serverSideFilter = serverSideFilterFor({
+			args,
+			serverSideFilter: evaluateFilterCallback({ context, getServerSideFilter }),
+		});
 
 		// The client's own filter is checked before it is merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: filters, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({ nestingPrefix, sqon: filters, unlistedRootFieldNames });
 
 		const query = buildQuery({
@@ -114,27 +119,18 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			setsIndex: type.setsIndex,
 		});
 
-		/**
-		 * Each half compiled on its own, and kept apart from `query`, because aggregations wrapped in an
-		 * ES `global` aggregation ignore the search query and have their constraints rebuilt: the
-		 * caller's filter less the aggregated field's clauses, beside the access-control filter whole.
-		 * Once `compileFilter` has merged them, the rebuild could not tell one from the other.
-		 */
-		const clientSideQuery = buildQuery({
-			caller: 'resolveAggregations',
-			enableSets: type.enableSets,
-			legacyDateFieldNames,
-			nestedFieldNames,
-			nestingPrefix,
-			rootFieldNames,
-			unlistedRootFieldNames,
-			filters: applicableClientFilter({
-				clientSideFilter: filters,
-				disableClientFilters: context.disableClientFilters,
-			}),
-			setsIndex: type.setsIndex,
-		});
+		// The search query holds the access-control filter under `and`, so one compiled to nothing would count every
+		// document: it is refused rather than sent.
+		if (Object.keys(query ?? {}).length === 0) {
+			throw new AccessControlError(
+				'The aggregations search query must hold the access-control filter, but it compiled to no query.',
+			);
+		}
 
+		/**
+		 * The access-control filter compiled alone, kept apart from `query`, because a facet counted in an ES `global`
+		 * aggregation ignores the search query and restates it whole beside the client's filter less the facet's field.
+		 */
 		const serverSideQuery = buildQuery({
 			caller: 'resolveAggregations',
 			enableSets: type.enableSets,
@@ -154,7 +150,6 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 		 */
 		const graphqlFields = getFields(graphqlResolveInfo, {}, { processArguments: true });
 		const aggs = buildAggregations({
-			clientSideQuery,
 			disableClientFilters: context.disableClientFilters,
 			enableSets: type.enableSets,
 			serverSideQuery,
@@ -172,10 +167,7 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 			aggregationsFilterThemselves: aggregations_filter_themselves,
 		});
 
-		const body = {
-			...(Object.keys(query || {}).length && { query }),
-			aggs,
-		};
+		const body = { aggs, query };
 
 		const response = await catalogueSearch({
 			catalogue: type.label ?? type.name,

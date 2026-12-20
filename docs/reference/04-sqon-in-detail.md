@@ -117,7 +117,9 @@ Whether a document matches a group depends on how many of the nodes in the group
 
 - `and`: all of them
 - `or`: at least one
-- `not`: none of them, so a document that matches any one of them is excluded (with a `pivot`, only when one nested object meets all of them; see [Pivot](#pivot))
+- `not`: none of them, so a document that matches any one of them is excluded (with a `pivot`, the conditions on its path exclude a document only when one item meets them all; see [Pivot](#pivot))
+
+Code that describes a SQON to people, such as the SQONViewer or a query summary written for a person to confirm, words each group and leaf as [Describing a SQON in words](https://github.com/overture-stack/arranger/blob/main/modules/sqon/README.md#describing-a-sqon-in-words) sets out, so a reader meets one vocabulary everywhere.
 
 ### An empty group is match-all
 
@@ -128,7 +130,7 @@ This page uses two terms for the two extremes a filter can reach:
 
 Where a deployment applies access control, the server combines its own filter with every query, so a match-all query still returns only the documents the person may see.
 
-A group whose `content` is `[]`, whether `and`, `or` or `not`, is match-all wherever it appears, and a valid `pivot` on it has no effect. A pivot that names no nested field is refused wherever it sits, on an empty group as on any other node. A root empty `and` is the one canonical way for a query to say "no filter", and every Arranger read path accepts it, network search included. An access filter never takes this form: one that allows everything is a `not` around a `matchNothing` leaf, which is what the GraphQL router's `includeEverything` returns (see [Filters that restrict access](#filters-that-restrict-access)).
+A group whose `content` is `[]`, whether `and`, `or` or `not`, is match-all wherever it appears, and a valid `pivot` on it has no effect. A pivot that names no nested field is refused wherever it sits, an empty group included; `''` and `'.'` name no field and count as no pivot. A root empty `and` is the one canonical way for a query to say "no filter", and every Arranger read path accepts it, network search included. An access filter never takes this form: one that allows everything is a `not` around a `matchNothing` leaf, which is what the GraphQL router's `includeEverything` returns (see [Filters that restrict access](#filters-that-restrict-access)).
 
 
 ```json
@@ -169,7 +171,7 @@ Most leaf nodes use:
 - `fieldName`
 - `value`
 
-`fieldName` is the dotted path of the field tested by the clause, such as `donor.age`. The key must be `fieldName`: a clause that uses the key `field` instead names no field.
+`fieldName` is the dotted path of the field tested by the clause, such as `donor.age`. The key must be `fieldName`: a clause using the key `field` instead names no field, and is refused.
 
 The `wildcard` operator is the exception and instead uses `fieldNames` (plural): a document matches if any one of those fields matches the pattern.
 
@@ -288,13 +290,25 @@ For interoperability, the canonical operator names are always preferred when gen
 
 ## Pivot
 
-A SQON node may also include `pivot`: the path of a nested field that scopes the node. Conditions under it on fields within that path are tested against one nested object at a time:
+A SQON node may also include `pivot`: the path of a nested field. A pivoted group is tested one item of its path at a time, and its conditions on the path must be met by that same item, the item under test:
 
-- an `and` matches a document when one of its nested objects meets every condition;
-- an `or` matches when one of its nested objects meets any of them;
-- a `not` matches when none of its nested objects meets all of them, so it excludes a document only when a single nested object meets every condition. Without a pivot, a `not` excludes a document that matches any one of its conditions. A condition under a pivoted `not` on a field outside its path is negated on its own, as it would be without a pivot.
+- a condition other than a `some-not-in` is on the path when its field lies within the pivot's path, such as `items.color` under `items`, wherever it sits under the group, inside a nested `and`, `or` or `not` included. Any other condition is off the path, and reads the document as a whole, as it would without a pivot;
+- an `and` matches a document when, for one item under test, every node holds;
+- an `or` matches when, for one item under test, any node holds;
+- a `not` matches when no item meets all of its nodes holding a condition on the path, and none of its other nodes holds: each of those is negated on its own. Without a pivot, a `not` excludes a document that matches any one of its nodes.
 
-Without a pivot, conditions on a nested field may each be met by a different nested object. A pivot must name a nested field of the catalogue being queried.
+Where the path holds no item, the group is tested once with no item under test, and each condition on the path reads no values: `in`, `not-in`, `all`, the ranges and `between` are unmet. So a pivoted group requires an item of its path only where every way of meeting it needs a condition on the path to be met, such as an `in`: an access filter meant to require an item must hold such a condition.
+
+No pivot narrows `some-not-in`: it reads every item of its path, and counts as a condition off the path. To exclude a value from the item under test, put a `not` around an `in`.
+
+A pivot tests the items of its own path only. Conditions on a nested path inside it, such as `items.parts.size` under a pivot on `items`, must be met within the item under test, and each may be met by a different `items.parts` item unless a pivot names `items.parts`. A pivot on that inner path is tested one of its items at a time, among those of the outer item under test, or with none where that item holds none. A pivot naming a path already under test keeps its item. A pivot on a shallower path inside a deeper one, such as `items` inside `items.parts`, tests any `items` item, not only the one holding the `items.parts` item under test.
+
+| Filter | Matches a document when |
+| --- | --- |
+| `not(pivot items)[ in items.color ['red'] ]` | no item is red |
+| `and(pivot items)[ not[ in items.color ['red'] ] ]` | one item is not red, or the document holds no items |
+
+Without a pivot, conditions on a nested field may each be met by a different item. A pivot must name a nested field of the catalogue being queried.
 
 Consider a set of records shaped like this:
 
@@ -354,7 +368,7 @@ This can be read as:
 
 </details>
 
-That may accidentally match across different nested objects, providing green apples and red cherries.
+That may accidentally match across different items, providing green apples and red cherries.
 
 <details>
 <summary><b>With a pivot</b></summary>
@@ -384,17 +398,12 @@ That may accidentally match across different nested objects, providing green app
 
 </details>
 
-The `pivot` is used to anchor a filter to a nested path. This matters when Arranger translates SQON into Elasticsearch nested queries.
-
-This results in:
-
-- look within the `items` nested path, and
-- require the `apple` and `red` conditions to be true for the same nested item
+With the pivot, Arranger compiles the group into an Elasticsearch or OpenSearch nested query on the `items` path, and the `apple` and `red` conditions must be met by the same item.
 
 So the practical difference is:
 
-- **without pivot**: the conditions may be satisfied by different nested rows
-- **with pivot**: the conditions are scoped to the same nested row
+- **without pivot**: the conditions may be met by different items
+- **with pivot**: the conditions must be met by the same item
 
 In practice:
 
@@ -407,22 +416,21 @@ A pivot can still be rejected later at runtime if it does not match a valid nest
 
 ## Current Accepted Value Shapes
 
-The current Arranger SQON schema accepts:
+The SQON schema accepts these values, where a scalar is a string, a number or a boolean:
 
-- membership operators: scalar or array
-- range operators: scalar or array
-- `between`: scalar or array with at least 2 items
-- `filter`: string
+| Operator | `value` |
+| --- | --- |
+| `in`, `not-in`, `some-not-in` | A scalar, or a list of scalars, the empty list included |
+| `gt`, `gte`, `lt`, `lte` | A scalar, or a list of scalars |
+| `between` | A list of exactly two scalars, `[min, max]` |
+| `all` | A list of at least one scalar |
+| `wildcard`, `filter` | A string |
 
-That reflects current compatibility behavior, not necessarily the final ideal shape. In particular:
+`null` is refused as a value, alone or in a list. Every leaf but a wildcard names its field in a non-empty `fieldName`, and a wildcard lists at least one non-empty field name in `fieldNames`.
 
-- range operators currently tolerate arrays even though scalar values are usually clearer
-- `between` currently accepts arrays longer than 2, and downstream logic may reduce them to a min/max pair
+Arranger refuses a client's filter that the schema refuses, on every read path, as the client's mistake, naming the rule it broke and where. `null`, an absent filter and `{}` mean no filter, and are never refused, and where client filters are disabled, nothing is checked; an object with keys but no `op` is refused.
 
-Programmatic clients should prefer the clearer forms:
-
-- `gt`, `gte`, `lt`, `lte`: single scalar value
-- `between`: exactly 2 values
+Range operators accept a list for compatibility, though a single scalar is clearer: programmatic clients should send `gt`, `gte`, `lt` and `lte` one bound.
 
 ## Extra Keys
 

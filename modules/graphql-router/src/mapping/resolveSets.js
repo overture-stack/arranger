@@ -15,6 +15,7 @@ import {
 } from '#middleware/utils/nestingPrefix.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
 
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
 import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
@@ -96,6 +97,7 @@ export const saveSet =
 		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter });
 
 		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: sqon, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({
 			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
 			nestingPrefix,

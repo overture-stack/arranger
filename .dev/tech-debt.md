@@ -7,10 +7,95 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 
 ## modules/sqon
 
-### Relocate remaining `__tests__/` test files to co-located positions
+### `reduceSqon` takes quadratic time on a wide group
 
-standalone: yes
-context: `modules/sqon/src/__tests__/jsonSchema.test.ts` and `schema.test.ts` are the remaining files in a `__tests__/` directory after `operators.test.ts` was moved to `src/operators/index.test.ts`. Move `jsonSchema.test.ts` alongside its source and `schema.test.ts` alongside `src/schema/index.ts` (or equivalent source file) to follow the co-location convention. The `__tests__/` directory can then be removed.
+**File:** `modules/sqon/src/builder/reduce.ts` (the per-leaf `findIndex`, and the copy and dedupe on each merge)
+**Severity:** low
+**Kind:** performance
+**Issue:** Every `SqonBuilder.from` and every chained call reduces the whole SQON, and reducing a group of many same-field leaves takes time growing with the square of its width: an `or` of 40,000 single-value `in` leaves on one field takes about 25 s, where `readSqon` reads it in about 50 ms.
+**Fix:** Index the leaves being merged by operator, field and pivot, and deduplicate each merged value list once, so reduction runs in time close to linear in the number of nodes.
+**Standalone:** yes
+
+### TypeScript consumers building CommonJS must be able to import the package's types
+
+**File:** `modules/sqon/package.json` (`exports`), `tsup.config.ts`
+**Severity:** medium
+**Kind:** packaging
+**Issue:** The `exports` map lists `types` after `import` and `require`, and ships no `.d.cts`, so a TypeScript project compiling to CommonJS under `--module node16` cannot resolve the package's types.
+**Fix:** Emit `.d.cts` beside the CommonJS build and give each condition its own `types`, first, and check the result with a CommonJS and an ES module consumer in a test.
+**Standalone:** yes
+
+### `describeSqon` words ranges, `between` and `wildcard` only as written, and a leaf description carries no canonical operator
+
+**File:** `modules/sqon/src/describer/` (`constants.ts`, `describeSqonAsText.ts`)
+**Severity:** low
+**Kind:** design gap
+**Issue:** A range, `between` or `wildcard` leaf reads with its operator as written, so `age >= 5` and `age gte 5` read differently and neither can be translated through `words`. A consumer wanting the canonical operator has to read the SQON again.
+**Fix:** Add phrases for the range operators, `between` and `wildcard` to `SQON_DESCRIPTION_WORDS`, and a canonical `op` to the leaf description.
+**Standalone:** yes
+
+### `SqonBuilder.from` must report a refused SQON with the rule it broke, not as a Zod error
+
+**File:** `modules/sqon/src/builder/index.ts` (`from`)
+**Severity:** low
+**Kind:** error reporting
+**Issue:** `from()` validates with `SqonSchema` and throws its `ZodError`, a long `invalid_union` listing for one wrong node, where `readSqon` names the rule broken and where in one sentence safe to show. Zod is also the package's own dependency, so a consumer on another copy of Zod cannot test the error with `instanceof`.
+**Fix:** Validate in `from()` through `readSqon` and throw its `SqonReadError`, with a migration section for code catching `ZodError`.
+**Standalone:** yes
+
+### The package's exports and docs must match what it offers
+
+**File:** `modules/sqon/src/index.ts`, `modules/sqon/README.md`, `modules/sqon/docs/sqon-builder-absorption.md`
+**Severity:** low
+**Kind:** documentation and API surface
+**Issue:** `SqonFieldOperatorDetail` and `SqonFieldFilterTypeMap` appear in signatures and the README but are not exported; the absorption guide tells consumers to use `sqonFieldOperatorProperties`, `sqonCombinationProperties` and `sqonAliasProperties`, none exported from the root; `reduceSqon` is reachable only through the builder; and the README says `from()` validates and normalizes without saying it also reduces, and advises switching on `node.op` where a reading's `visit.op` is already canonical.
+**Fix:** Export what the docs and signatures name, or change the docs, and say what `from()` returns.
+**Standalone:** yes
+
+### The package's tests must cover the shapes its consumers send
+
+**File:** `modules/sqon/src/` tests (`jsonSchema/`, `reader/readSqon.property.test.ts`, `builder/`), `src/testing/peripherals/modelledSearchEngine.ts`
+**Severity:** medium
+**Kind:** missing test coverage
+**Issue:** No test compares the published JSON Schema against `SqonSchema` on generated input, and the JSON Schema states no depth limit though `SqonSchema` has one; the reader's generator never produces extra keys; `setFilter` and `removeFilter` have no property tests of meaning against the shared model; and the shared document model compares values by type strictly where the engine coerces, and places an undotted field under its leaf's pivot, where the router does not.
+**Fix:** Add a JSON Schema against Zod differential property test and state the depth limit in the JSON Schema; give the reader's generator extra keys; add property tests for `setFilter` and `removeFilter` against the shared model; and align the model's value comparison and leaf-pivot scope with the router.
+**Standalone:** yes
+
+### The schema must refuse range values the builder refuses
+
+**File:** `modules/sqon/src/schema/index.ts`
+**Severity:** low
+**Kind:** correctness
+**Issue:** The schema accepts `gt` with an empty list, `gt` with a boolean and `between` with a boolean bound, all of which the builder refuses and none of which bounds a range.
+**Fix:** Refuse them in the schema, with an entry under the release-candidate breaking changes, since it narrows the published contract.
+**Standalone:** yes
+
+### Smaller robustness gaps in `modules/sqon`
+
+**File:** `modules/sqon/src/builder/reduce.ts`, `builder/utils.ts` (`isFieldFilter`), `builder/index.ts`, `schema/depth.ts`
+**Severity:** low
+**Kind:** correctness
+**Issue:** `reduceSqon` drops unknown keys on groups and on a merged-away leaf while keeping them on other leaves; `isFieldFilter` answers true for a `wildcard` carrying an extra `content.fieldName`; a builder's value shares objects with the caller and between handles, so mutating one changes another; and `checkSqonDepth` counts only own enumerable keys, so an in-process value with non-enumerable `content` or shared subtrees escapes the depth check, and `SqonSchema.safeParse` can then throw a `RangeError`, though it is documented never to throw. None of these is reachable from parsed JSON except the first two.
+**Fix:** Keep or drop unknown keys by one rule; check `wildcard` by its operator; copy values at the builder's boundaries; and bound in-process values by node count as well as depth.
+**Standalone:** yes
+
+### Dead tooling in `modules/sqon`
+
+**File:** `modules/sqon/tsconfig.release.json`, `package.json` (`ts-patch`, `typescript-transform-paths`), `eslint.config.js`, `scripts/generateVersion.mjs`
+**Severity:** low
+**Kind:** cleanup
+**Issue:** `tsconfig.release.json` is referenced by nothing and excludes a `__tests__` folder that no longer exists; `ts-patch` and `typescript-transform-paths` appear unused, since tsup resolves the `#` imports; `eslint.config.js` holds an empty block; and `generateVersion.mjs` still describes nodemon.
+**Fix:** Confirm each is unused by building and running every script without it, then delete it.
+**Standalone:** yes
+
+### `reduceSqon` reads a `null` pivot as a pivot
+
+**File:** `modules/sqon/src/builder/reduce.ts` (unwrapping a one-member group; comparing pivots when merging and flattening)
+**Severity:** low
+**Kind:** consistency
+**Issue:** The schema, the GraphQL router's compiler, the reader and `setFilter` read `pivot: null` as no pivot, and the router's `normalizeFilters` sets it by default. `reduceSqon` unwraps a one-member group only when its `pivot` is `undefined`, and compares pivots with `===` when merging and flattening, so a group holding `pivot: null` keeps structure that the same group without the key loses. The meaning is unchanged; only the shape differs.
+**Fix:** Read `null` as no pivot there too, through the same helper `setFilter` uses, and pin the reduced shape in its tests.
+**Standalone:** yes
 
 ### Remove the "no stable release yet" warning once 1.0.0 ships
 
@@ -44,24 +129,6 @@ context: `modules/sqon/README.md` carries a "No stable release yet" section (mar
 **Fix:** Delete `normalizeUnionKeywords` and publish Zod's native `anyOf`, plus regenerated fixtures. `anyOf` cannot become wrong as the grammar grows, and reads better for the LLM consumers that are this schema's main audience, since Zod 4 does not flatten unions and the rename now nests `oneOf` inside `oneOf`. The cost is a one-time visible contract change.
 **Standalone:** yes, though it moves a published contract and so wants a changelog note and a deliberate release
 
-### `SqonBuilder.not([...])` inverts AND/OR semantics when merging same-field exclusion filters
-
-**File:** `modules/sqon/src/builder/reduce.ts:28,49` (`MERGE_VALUES_UNDER_AND_OPS`, `shouldReduceOp`)
-**Severity:** high
-**Kind:** bug (correctness)
-**Issue:** `shouldReduceOp` treats `and` and `not` identically (`combinationOp === 'and' || combinationOp === 'not'`) when deciding whether to merge same-field `not-in`/`some-not-in`/`all` filters into one. That's wrong under `not`: `{op:'not', content:[notIn(A), notIn(B)]}` means "excludes A AND excludes B" (double negation over an implicit AND), but merging the two children first produces `{op:'not', content:[notIn([A,B])]}`, which means "excludes A OR excludes B", a strictly broader, different result set. Confirmed directly against the built package: `SqonBuilder.not([SqonBuilder.notIn('tags',['A']).toValue(), SqonBuilder.notIn('tags',['B']).toValue()]).toValue()` returns `{"op":"not","content":[{"op":"not-in","content":{"fieldName":"tags","value":["A","B"]}}]}`, the merged (wrong) form. Verified algebraically that `all` has the same defect and `in` under `not` does not (the two are equivalent either way). Reachable through the public, documented `SqonBuilder.not(content)` API, not an internal-only path. The one existing test touching `.not([...])` with multiple items (`builder/index.test.ts:261-267`) uses `in` (the one case that happens to be correct) and only asserts `result.op === 'not'`, never checking `content`.
-**Fix:** Remove `'not'` from `shouldReduceOp`'s condition for `MERGE_VALUES_UNDER_AND_OPS`, so `not-in`/`some-not-in`/`all` only merge under `and` (matching how `or` already correctly keeps them separate). Add a test exercising `not-in`/`some-not-in`/`all` inside `.not([...])`, asserting on `content`, not just `op`.
-**Standalone:** yes; a small, isolated logic fix plus a regression test.
-
-### `removeFilter` can leave a schema-invalid or semantically-empty filter instead of removing it, contradicting its own documented contract
-
-**File:** `modules/sqon/src/builder/index.ts:210-217` (`stripValues`), consumed at lines 225-226 and 244-250
-**Severity:** medium
-**Kind:** bug
-**Issue:** `removeFilter`'s own doc comment (lines 106-108) states it "removes the filter entirely if no values remain." `stripValues` filters the value array but only detects "remove the whole filter" on an _exact_ full-set match (via `matchesArgs`); it never checks whether the filtered result is simply empty. Passing a superset of the filter's actual values, a realistic case (e.g. removing several known values, not all of which are present) leaves the filter in place with `value: []` instead of removing it. Confirmed: `SqonBuilder.from(SqonBuilder.all('tags',['a','b']).toValue()).removeFilter('tags','all',['a','b','c']).toValue()` returns `{"op":"all","content":{"fieldName":"tags","value":[]}}`, and `SqonSchema.safeParse(...)` on that result returns `success: false` (`AllFilterSchema`'s `value` requires `.min(1)`), i.e. the package's own schema rejects its own builder's output. For `in`/`not-in`/`some-not-in` the schema doesn't reject an empty array, but an empty-value filter is a landmine for whatever downstream query builder consumes it. No existing test in `removeFilter()`'s suite (`index.test.ts:461-491`) passes a superset value list.
-**Fix:** In `stripValues`, treat an empty filtered result as "remove this node entirely" and wire that signal through both call sites (the standalone-field branch and the group-content `.map()` branch) instead of returning an empty-valued node. Add a superset-removal regression test.
-**Standalone:** yes.
-
 ### `checkMatchingArrays`'s sort comparator is not a valid total order; breaks set-equality for mixed-type values
 
 **File:** `modules/sqon/src/builder/utils.ts:35-40`
@@ -80,13 +147,13 @@ context: `modules/sqon/README.md` carries a "No stable release yet" section (mar
 **Fix:** Type the literals (`as const`, or the package's builders), narrow the schema reads, and add a `typecheck` script (`tsc --noEmit`).
 **Standalone:** yes
 
-### A malformed client filter must be refused as the client's mistake on every read path
+### A range bound that is text on a numeric field must be refused as the client's mistake
 
-**File:** `modules/graphql-router/src/middleware/buildQuery/normalizeFilters.js`; `modules/sqon` (the schema)
+**File:** `modules/graphql-router/src/middleware/buildQuery/index.js` (`getRangeFilter`, `getBetweenFilter`)
 **Severity:** low
 **Kind:** error reporting
-**Issue:** A client filter must be refused when it is compiled, with the rule it broke, so that its sender is told the problem is theirs. Two shapes are not refused there: a clause whose `content` is a string, and a range whose bound is text on a numeric field. Both reach the search engine, which refuses them, so the sender is answered as if the server had failed. Every read path compiles through `buildQuery`, so all of them share this.
-**Fix:** `normalizeFilters` already refuses a node with no operator; refuse non-object content the same way. A bound's type needs the field's type, so that check belongs where the field types are known, in the compiler or in a SQON schema given the mapping.
+**Issue:** A client filter must be refused before it is compiled, with the rule it broke, so that its sender is told the problem is theirs. A range whose bound is text on a numeric field reaches the search engine, which refuses it, so the sender is answered as if the server had failed. Every read path compiles through `buildQuery`, so all of them share this.
+**Fix:** A bound's type needs the field's type, so the check belongs where the field types are known, in the compiler or in a SQON schema given the mapping. Text the engine reads as a number, such as `"40"`, and date math on a date field stay accepted.
 **Standalone:** yes
 
 ---
@@ -846,28 +913,6 @@ The exclusion list now also carries `**/*.fixture.ts`, added when `src/accessCon
 
 ## graphql-router
 
-### `buildQuery` never validates SQON against `SqonSchema`, so malformed clauses become silent nulls instead of errors
-
-**Files:** `modules/graphql-router/src/middleware/buildQuery/index.js` (whole module, no validation anywhere); `modules/sqon/src/schema/index.ts` (the unused contract); `modules/graphql-router/README.md:206` (a documented example the schema would reject)
-**Severity:** high, because the unvalidated input includes access-control filters. Not exploitable until a deployment configures `getServerSideFilter`, which the Usher work will.
-**Kind:** security (unenforced contract on the access-control path)
-**Issue:** `modules/sqon` publishes `SqonSchema`, whose leaf clauses require `fieldName: zod.string().min(1)`. So the schema already rejects a clause written with `field` instead of `fieldName`, and would reject several other malformed shapes.
-
-**It is never applied.** Confirmed by repo-wide grep: `modules/graphql-router/src/` imports `SqonBuilder` and the `SqonNode` _type_ in exactly one file (`network/utils/sqon.ts`) and calls `SqonSchema` or `safeParse` **nowhere**. The type import gives compile-time checking for SQON this package constructs itself, which is not the exposure: client SQON arrives as a GraphQL variable and a server-side filter arrives from a caller-supplied callback, both at runtime, where a type is nothing.
-
-`buildQuery` therefore accepts any object shape and emits whatever falls out. Verified by execution:
-
-```
-README example (field:)   -> {"bool":{"must":[null]}}
-correct     (fieldName:)  -> {"bool":{"must":[{"terms":{"acl":["user-1"],"boost":0}}]}}
-```
-
-Two tracked entries are specific symptoms of this general gap rather than independent bugs: `removeFilter` producing output its own package's schema rejects (`modules/sqon` section), and a root-level leaf SQON being valid per `SqonSchema` yet crashing the aggregations path (`buildAggregations` entry below). Both would surface as clean validation failures at the boundary instead of as a null clause or a `TypeError` deeper in.
-
-Worth noting the schema uses `.passthrough()` at every level, which is consistent with it being intended as a publishing artifact for external consumers rather than an enforced internal contract. That reading may be deliberate, so the design question belongs to `modules/sqon`'s owner and has been put to them: is `SqonSchema` the enforced contract at the `graphql-router` boundary, or documentation for consumers?
-**Fix:** Validate at the composition boundary rather than at each call site, which is the same seam argument as the filter-composition entries. `compileFilter` is the natural place, since both the client and server filters pass through it. Reject rather than coerce: a malformed access-control filter must fail closed, and a null clause is the opposite. If `SqonSchema` is to stay `.passthrough()`, add a stricter internal variant for this boundary rather than loosening the boundary to match the schema. Fix `README.md:206` in the same change, since it is the source that teaches the wrong key.
-**Standalone:** yes, though it should land with or after the empty-filter fail-closed work, since both are about the seam refusing degenerate input.
-
 ### `not-in` and `some-not-in` are identical on flat fields, and on nested fields each behaves like the other's name
 
 **File:** `modules/graphql-router/src/middleware/buildQuery/index.js:75-88` (`getTermFilter`), `:57-73` (`getRegexFilter`), both applying `wrapMustNot` outside `wrapFilter` for `SOME_NOT_IN_OP` while `wrapFilter` applies it inside for `NOT_IN_OP`
@@ -1050,23 +1095,44 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Fix:** Clamp rather than default: `Math.min(callerValue ?? MAX_AGGREGATION_SIZE, MAX_AGGREGATION_SIZE)`, and give `top_hits(size:)` its own ceiling. Either rename the constant to say it is a default or make it behave as the maximum it is named for; the current pairing is the trap. This is the same shape as `allowCustomMaxRows` letting a client value replace a server cap rather than be bounded by it, so both are worth doing in one pass.
 **Standalone:** yes.
 
-### `buildAggregations` crashes when the SQON root is a leaf filter clause
+### A nested facet must count an outside condition by its truth in each record, not by its inclusive value
 
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js:88`
-**Severity:** medium (valid SQON rejected with an opaque error; hits and aggregations paths behave inconsistently)
-**Kind:** bug
-**Issue:** `(normalizedSqon?.content || []).filter(...)` assumes the SQON root is a combination node whose `content` is an array. A root-level leaf filter clause (e.g. `{ "op": "gt", "content": { "fieldName": "age", "value": 40 } }`) is valid per `SqonSchema` and is accepted by the hits query path, but in the aggregations path `content` is an object, so the query fails with the GraphQL error `((intermediate value) || []).filter is not a function`. Discovered via the MCP `execute_query` tool, which forwards SQONs verbatim: an LLM-supplied root-leaf SQON works for `queryType: "hits"` and errors for `"aggregations"`/`"both"`.
-**Fix:** Normalize a root-level leaf by wrapping it in `{ op: 'and', content: [leaf] }` before (or inside) `buildAggregations`, matching the hits path's tolerance. The MCP query builder could defensively wrap root leaves too, but the canonical fix belongs in Arranger.
-**Downstream workaround to delete when this is fixed (2026-08-10):** `build_sqon` now works around it. `normalizeRoot` in `apps/mcp-server/src/mcp/buildSqonTool.ts` wraps a root leaf in an `and` group on output, because `reduceSqon` unwraps single-item groups and a one-clause build would otherwise emit a bare leaf that works for `queryType: "hits"` and fails for `"aggregations"` and `"both"`. It carries a `TODO` pointing here. Delete it once `buildAggregations` handles a leaf root, and drop the corresponding assertions in `buildSqonTool.test.ts`. Until then, note that every SQON `build_sqon` emits is `and`-wrapped even for a single condition, which is why its `summary` and a hand-written equivalent SQON differ in shape while meaning the same thing.
-**Standalone:** yes; small fix in `buildAggregations` plus a unit test for a root-leaf SQON. Removing the mcp-server workaround is a separate, optional follow-up: it stays correct either way.
+**File:** `modules/graphql-router/src/middleware/buildAggregations/facetFilters.ts` (`filterAtLevel`), `index.js`
+**Severity:** low
+**Kind:** correctness
+**Issue:** A condition outside a nested facet's level cannot be tested inside the level's nested context, so `filterAtLevel` gives it its inclusive value for its polarity: met where it is not negated, unmet where it is. No item of a matching record is dropped, but under an `or` mixing a level condition with an outside one, every item of each matching record counts. Under `and[or[in(donors.sex, ['female']), in(name, ['f2'])]]`, the donors facet also counts D3 and D5, which meet neither branch: their records matched through a female donor beside them.
+**Fix:** Split the hits at the root by the truth values of the outside conditions mixed into the level's groups. Build one `filter` aggregation per combination of those values, wrapping the nested one. In each, build the level filter by the witness union with those conditions fixed to the combination's values, then merge the buckets across combinations. Do so for up to about three such conditions, and keep the inclusive value above that. Cost: merging every kind of aggregation a facet builds. Stats, histogram, range and missing buckets merge directly; terms truncated by a client's `max`, cardinality and per-bucket top hits each need a merge rule of their own.
+**Standalone:** yes
+
+### A pivoted group must compile as SQON's Pivot rule defines, in every shape
+
+**File:** `modules/graphql-router/src/middleware/buildQuery/` (`getGroupFilter`, `collapseNestedFilters`), `modules/graphql-router/src/middleware/buildAggregations/facetFilters.ts`
+**Severity:** high before any server-side filter carries a pivot
+**Kind:** access control and correctness
+**Issue:** A pivoted group is tested one item of its path at a time, as [Pivot](../docs/reference/04-sqon-in-detail.md#pivot) defines, on every read path, the server-side filter included, and hits, facets and `describeSqon`'s words agree on it. The compiler must produce these shapes, where `p` and `p.q` are nested paths and `r` is another:
+
+| Rule | SQON | Compiles to |
+| --- | --- | --- |
+| A pivot on a path inside another holds its conditions to one item of that inner path | `and(p.q)[p.q.a, p.q.b]` | `nested(p){ nested(p.q){ must[a, b] } }` |
+| A condition on the path inside an unpivoted child group counts toward the item under test | `and(p)[p.b, not[p.a]]` | `nested(p){ must[b, must_not[a]] }` |
+| A child group holding conditions on and off the path is tested per item | `and(p)[or[p.a, b], p.c]` | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]` |
+| The same under a `not` | `not(p)[p.a, or[p.b, c]]` | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
+| A group that can be met with no item is also met where the path holds none | `and(p)[not[p.a]]` | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]` |
+| An `all` on the path is held to the item under test | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }` |
+| Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]` | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }` |
+| Under a pivoted `and`, each condition on another nested path is tested on the document as a whole | `and(p)[p.a, r.x, r.y]` | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]` |
+
+`some-not-in` reads every item of its path and counts as off the path, so a pivot never changes how it compiles.
+**Fix:** In `getGroupFilter`, compile a pivoted group by the rule: split each child into its conditions on and off the path, and hold those on the path to one nested query on the pivot's path. Ship the first and the seventh rows together, so a SQON holding two `p.q` conditions to one `p.q` item keeps a way to say so. Pin each row in `pivotedGroups.test.js`. Move the shared model, `modules/sqon/src/testing/peripherals/modelledSearchEngine.ts`, into a private workspace package; add `fast-check` to the GraphQL router's development dependencies; place a property test of `normalizeFilters` beside it, checking that its rewrites keep meaning; and add a differential property test running `buildQuery`'s output through a modelled engine against the model. Add hits and facet counts to `integration-tests/server/test/pivotedNot.test.ts` on records whose items meet the conditions separately, and on a record with no items, and check `facetFilters.ts` against each row. Ship a migration section with it, since the compiled meaning of these shapes changes.
+**Standalone:** yes
 
 ### A field aggregation's own filter must compile with the catalogue's nested fields
 
 **File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (the `term_filters` aggregation)
 **Severity:** low
 **Kind:** bug
-**Issue:** A field aggregation's own filter argument is compiled with `opSwitch({ nestedFields: [] })`, a key not read by `opSwitch`, so `nestedFieldNames` arrives undefined. A filter there carrying a pivot that names a field therefore fails with a `TypeError` instead of compiling or being refused with the pivot rule.
-**Fix:** Pass the key `nestedFieldNames`, as the aggregation path's other `opSwitch` calls do, and add a test with a pivoted filter on that argument.
+**Issue:** A field aggregation's own filter (a bucket's `filter_by_term`) compiles with no nested field paths (`nestedFieldNames: []`), so a condition on a nested field matches nothing there, and a pivot naming one is refused.
+**Fix:** Pass the catalogue's nested field names, as the aggregation path's other `opSwitch` calls do, and add tests with a condition on a nested field and a pivoted filter on that argument.
 **Standalone:** yes
 
 ### `GraphQLEndpointOptions` escape hatch
@@ -1218,14 +1284,14 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Issue:** Cardinality accumulation in `resolveAggregation` (summing `agg.cardinality` across nodes, with `undefined` passthrough) has no tests, nor did the pre-existing accumulation logic for `buckets` and `bucket_count`. Cases to cover: cardinality sums correctly across multiple nodes; a node with `cardinality: undefined` does not contribute to the sum; an empty aggregations list produces `cardinality: 0`.
 **Standalone:** yes; unit tests only, no application changes
 
-### No unit tests for `convertToSqon` or other `network/utils/` functions
+### No unit tests for `network/utils/` functions
 
-**Files:** `modules/graphql-router/src/network/utils/sqon.ts`, `modules/graphql-router/src/network/utils/gql.ts`, `modules/graphql-router/src/network/utils/promise.ts`
-**Severity:** medium
+**Files:** `modules/graphql-router/src/network/utils/gql.ts`, `modules/graphql-router/src/network/utils/promise.ts`
+**Severity:** low
 **Kind:** missing test coverage
-**Issue:** `convertToSqon` is a pure function at a user-input boundary: it parses an unknown value and returns `Result<SqonNode, { INVALID_SQON: string }>`. Every incoming SQON passes through it, making it security-relevant, yet it has zero test coverage. The other two utils files (`gql.ts`, `promise.ts`) are also untested.
-**Fix:** Unit tests for `convertToSqon` covering: valid SQON returns `success(SqonNode)`; invalid SQON (wrong shape, missing `op`) returns failure with `INVALID_SQON`; null/undefined input returns failure; JSON string input is accepted. Add tests for `gql.ts` and `promise.ts` once their exported surface is confirmed non-trivial.
-**Standalone:** yes; pure functions, no mocking required
+**Issue:** `gql.ts` and `promise.ts` have no tests.
+**Fix:** Add tests for them once their exported surface is confirmed non-trivial.
+**Standalone:** yes
 
 ### No unit tests for network resolvers
 
@@ -1338,66 +1404,6 @@ Three things remain open, and the first is the one that makes the others hard to
 **Fix:** Confirm with the team whether this was intentionally kept for a future revival; if not, delete `src/admin/**` entirely (it implements the design being replaced, not anything to build on) and remove the now-unnecessary `graphql-tools` dependency. If somehow revived, note it has no access control of its own today.
 **Standalone:** yes, the deletion is self-contained; if kept, fixing `tsconfig.release.json`'s `exclude` array (add `"src/admin/**"`) is the minimum interim mitigation to stop it shipping in `dist/`.
 
-### A nested facet's filter must keep the operators around each clause
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/getNestedSqonFilters.js`, `injectNestedFiltersToAggs.js` (`<path>:filtered`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** A nested facet's filter at its level must mean what the client filter means there, so each clause on a nested field must keep the `not`, `and` or `or` around it. Under `not[in(donors.specimens.tissue, ['Solid'])]` the specimen facets must count the matching records' specimens, rather than narrow them to Solid ones and come back empty.
-**Fix:** Build each nested path's filter as the client filter's subtree for that path, keeping its combinations, instead of collecting leaves into one `should`. Cover it with real-engine cells for `not`, `and` and `or` around specimen-level clauses.
-**Standalone:** yes
-
-### A nested facet's term filters must follow the client filter's structure
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`, `termFilters`), feeding `createFieldAggregation.js` (`:nested_filtered`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** A nested facet's term filters must narrow it as the client filter means. They must reach a clause inside a group, and follow the root's operator: under a root `or` of `in(donors.donor_id, ['D1'])` and `in(donors.gender, ['F'])`, the donors facet must not require one donor to be both.
-**Fix:** Derive the term filters from the client filter's tree rather than from the root's direct children joined with `must`, likely sharing the subtree builder needed by the entry above.
-**Standalone:** yes
-
-### Several clauses on one nested level must narrow a facet only as far as the filter means
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (`:nested_filtered`, `bool.must`); `injectNestedFiltersToAggs.js` (`<path>:filtered`, `bool.should`)
-**Severity:** medium
-**Kind:** correctness
-**Issue:** Without a pivot, two clauses on the same nested level may each be met by a different item, so a facet on that level must not require one item to meet both. At one level of nesting both mechanisms fire on the same clauses, the injector's `should` wrapping the term filters' `must`. So under `and[in(donors.donor_id, ['D1']), in(donors.gender, ['F'])]`, a record whose D1 donor and female donor are different items matches, but adds no donor to the donors facet.
-**Fix:** Decide what a facet on that level counts for several unpivoted clauses, then let one mechanism own it and delete the other. Cover it with a fixture holding two clauses on one level, which no current fixture has.
-**Standalone:** no; it settles together with the two entries above, which decide what each mechanism applies.
-
-### A facet's term-filter selection must compare its nested paths, not a joined list of them
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/index.js` (`contentsFiltered`)
-**Severity:** low
-**Kind:** correctness
-**Issue:** `c.content?.fieldName?.startsWith(nestedPaths)` passes an _array_ to `startsWith`, which joins it with commas, so the selection depends on depth. Confirmed by execution:
-
-| nesting depth  | coerces to                              | effect                                                                                                              |
-| -------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 0 (flat field) | `''`                                    | always true, but `isNested` is falsy so `termFilters` is computed and never used. Harmless.                         |
-| 1              | `'participants'`                        | correct, **by coincidence**: a single-element array stringifies to exactly its element                              |
-| 2+             | `'participants,participants.diagnoses'` | never matches a real field name, so `termFilters` is always empty and the `:nested_filtered` wrapper is never built |
-
-It also has no dot boundary, so a singly nested facet on `donors` selects a clause on `donorsX.y`. At depth 2+ only `injectNestedFiltersToAggs` applies clauses at that level, through `<path>:filtered`, within the limits of the first entry above.
-
-**Why the obvious fix is not safe, confirmed empirically rather than argued.** Replacing the expression with `nestedPaths.some((path) => fieldName?.startsWith(path))` was applied and tested: the `buildAggregations` suite went from 10/10 to 7/10, failing exactly tests 6, 7, and 8, the three depth-2 sibling-filter cases. Dumping the real output shows why: both wrappers now fire, nested one inside the other, applying the same field filter twice. That alone would be merely redundant, but the two mechanisms do not use the same boolean semantics:
-
-- `injectNestedFiltersToAggs` builds `bool.should` (OR across sibling filters)
-- `createFieldAggregation`'s `:nested_filtered` builds `bool.must` (AND across sibling filters)
-
-With exactly one sibling filter those are equivalent, which is why the naive fix looks harmless on the existing fixtures. With two or more sibling filters they are not, so "fixing" the coercion silently changes query semantics from OR to AND-on-top-of-OR for multi-filter depth-2 aggregations. That is a behavioural change to filtered aggregation counts, not a typo repair.
-**Fix:** Select by the facet's innermost nested path with a dot boundary, once the entry above has decided which mechanism owns filtering at that level; selecting at depth 2+ before then applies the same clauses twice with different operators. The minimal fix for a facet's deeper clauses, compiling each term filter with the nested paths below the facet's innermost path, leaves this selection alone on purpose.
-**Standalone:** no; it waits on the entry above.
-
-### A bucket's `filter_by_term` must name fields under the catalogue's nesting prefix
-
-**File:** `modules/graphql-router/src/middleware/buildAggregations/createFieldAggregation.js` (`createTermAggregation`, `term_filters`)
-**Severity:** low
-**Kind:** correctness
-**Issue:** A bucket's `filter_by_term` filter is compiled as the client sent it, with no `nestingPrefix` applied, while the query and every other facet filter are compiled under the prefix. On a catalogue with a `nestingPrefix`, its clauses name fields the index does not hold, so a bucket's `term_filters` count reads every clause against a missing field. Established from the code rather than from a deployed instance.
-**Fix:** Apply `applyNestingPrefixToSqon` to the `filter_by_term` filter before compiling it, as `buildAggregations` does for the client filter, and cover it with a facet under a prefix.
-**Standalone:** yes
-
 ### `saveSet` performs no structured logging on a sensitive, persistent write
 
 **File:** `modules/graphql-router/src/mapping/resolveSets.js:66-119`
@@ -1463,7 +1469,7 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **File:** `integration-tests/server/test/awkwardFieldNames.js` (the helper to extend); `modules/graphql-router/src/middleware/buildAggregations/index.js` and `mapping/resolveHits.js` (what the gaps cover)
 **Severity:** low. Every path listed below receives the raw Elasticsearch name by construction, since the translation happens once where the field name is resolved rather than per aggregation type. These are unproven rather than suspected, and the fix they would guard is already verified for flat leaves and object paths.
 **Kind:** missing test coverage
-**Issue:** Three holes, all in the same helper. ES `nested`-type fields are untested: a plain object was used deliberately so that a failure could not be confused with the separate `should`/`must` defect in `injectNestedFiltersToAggs`, which means nested aggregations and `:nested_filtered` never see an awkward name. The `nestingPrefix` branch of `resolveHits` requests the whole `_source` envelope and so was never affected, but whether `hitsToEdges` maps an awkward name back correctly under a prefix is unverified. And only `buckets` carries a value-level assertion: `stats`, `histogram`, `cardinality`, and `top_hits` all receive the same resolved field name without anything checking their output.
+**Issue:** Three holes, all in the same helper. ES `nested`-type fields are untested, since the helper uses a plain object, so nested aggregations and their level filters never see an awkward name. The `nestingPrefix` branch of `resolveHits` requests the whole `_source` envelope and so was never affected, but whether `hitsToEdges` maps an awkward name back correctly under a prefix is unverified. And only `buckets` carries a value-level assertion: `stats`, `histogram`, `cardinality`, and `top_hits` all receive the same resolved field name without anything checking their output.
 **Fix:** Add a nested-type field with a hyphen in both its path and its leaf to `model_centric_1` and `model_centric_2`, and assert its hits value and bucket counts. Add a prefixed-catalogue case for the `nestingPrefix` branch. Assert one numeric aggregation (`stats` is enough, since all four read the same field name) over an awkward leaf. The nested case is the one worth doing first, being the only one whose code path differs rather than merely being unasserted.
 **Standalone:** yes.
 
@@ -1859,27 +1865,6 @@ In the aggregate `graphql-router` run (`skipped 0`, `todo 0`) there is no signal
 **Fix:** Fold charts publishing into the standard `release` branch publish loop, which already iterates over `modules/*` and publishes packages with version changes. Remove the `release-charts` branch and the TEMP stage.
 **Standalone:** yes; small, self-contained pipeline cleanup
 
-### SQONViewer requires the top-level SqonNode to always be a combination; crashes on a bare leaf
-
-**File:** `modules/components/src/SQONViewer/index.jsx:39` (`const sqonContent = sqon?.content || [];`, then `.map()`); several more unguarded `.content`-as-array call sites in `SQONViewer/utils.js` (merge/toggle/wildcard-filter helpers, `findFilter`, `getSQONValue`, roughly lines 21-183)
-**Severity:** medium-high (confirmed real crash, not theoretical)
-**Kind:** bug / missing defensive check
-**Issue:** `index.jsx`'s render loop assumes `sqon.content` is always an array, with no `Array.isArray` guard. A single-filter `SqonNode` built via `@overture-stack/sqon`'s `SqonBuilder` (e.g. `SqonBuilder.and([oneFilter]).toValue()`) collapses to the bare leaf itself (`reduceSqon`'s documented single-item unwrap), so `content` becomes `{fieldName, value}`, an object, not an array. `.map()` on that throws `sqonContent.map is not a function`. Confirmed hit in production-adjacent code: [OHCRN/platform#1964](https://github.com/OHCRN/platform/pull/1964), migrating `researcher-ui`'s SQON helpers onto `@overture-stack/sqon`. The workaround there was to avoid `SqonBuilder` and hand-wrap in a plain `{op: 'and', content: [newFilter]}` literal for that one call site, correct, but it pushes the burden onto every caller to know about this instead of the viewer handling a valid `SqonNode` shape gracefully.
-
-The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:304`) already checks `Array.isArray(sqon.content)` before assuming array shape, falling back to a bare-fieldName check when it isn't. The other call sites listed above don't have this guard and would need the same treatment for the fix to be consistent across the whole viewer, not just the top-level render loop.
-
-**Fix:** Audit `index.jsx`'s render loop and the `utils.js` call sites above, applying `removeSQON`'s existing defensive pattern (or equivalent) to each: treat a bare leaf as an implicit one-item list rather than assuming a combination. This is a genuine, if mechanical, audit across multiple functions, not a one-line change. Once done, `@overture-stack/sqon` consumers no longer need to pre-wrap a lone filter just to satisfy the viewer. In the meantime, `asCombination(node)` (already added to `@overture-stack/sqon`) is the documented escape hatch for callers who need a guaranteed-combination shape before this lands.
-**Standalone:** the `index.jsx` render-loop fix alone is small and testable on its own; the full `utils.js` audit is a bigger lift. Tests are required in the same change either way, per the rendering-coverage entry below: this is exactly the kind of rendering-path gap that already shipped one real regression unnoticed (see that entry for the history).
-
-### No rendering-level unit test coverage in `modules/components`; SQONViewer is the natural starting point
-
-**Files:** `modules/components/src/` (all rendering components); confirmed via survey (updated 2026-08-17; the file count below is now stale relative to an earlier version of this entry, which listed 5): `SQONViewer/utils.test.js`, `SQONViewer/__tests__/utils.test.js`, `TextFilter/__tests__/TextFilter.test.js`, `utils/__tests__/splitString.test.js`, `utils/uri/__tests__/uri.test.js`, `DataContext/arrangerConfigParsing.test.ts`, `QuickSearch/QuickSearchQuery.test.js`, `ThemeContext/utils.test.ts`, `aggregations/Aggregations.test.jsx`, `aggregations/AggsQuery.test.jsx` (10 files total)
-**Severity:** medium (regressions in rendering logic ship silently)
-**Kind:** missing test coverage
-**Issue:** Across the whole `modules/components` package, only ten test files exist, and none exercise actual component rendering; every one of the five newer files calls a component/function directly and asserts on its return value (a plain object, or a React element's `.props`) rather than rendering to a DOM, none use `@testing-library/react`/`jsdom`. No component that renders JSX has real DOM-level test coverage. A real instance already shipped from this exact gap: a bubble-rendering regression (multi-value filters collapsing into one joined bubble instead of one bubble per value) went unnoticed for over a year, since `index.jsx`'s rendering logic had zero coverage of any kind. Its value-construction logic is a pure, unit-tested function (`getValueSQONValues` in `SQONViewer/utils.js`), which guards that regression without any rendering coverage. `@testing-library/react` is not installed in this package, and the Jest config (`testEnvironment: 'node'`) has no DOM, so closing this gap needs both added first, not only the tests written. Separately, `SQONViewer/__tests__/utils.test.js` (old-style, non-co-located) contains a no-op assertion (`it('should return the query if no base sqon', () => { expect(false).toBe(false); })`) that passes regardless of the code under test; existing coverage is thinner than the file count suggests. `SQONViewer/utils.test.js` (co-located) and `SQONViewer/__tests__/utils.test.js` (old-style) both exist side by side and test different functions, not duplicates, but the latter should be relocated per the [co-location convention](#inconsistent-unit-test-file-placement).
-**Fix:** Add a `jsdom` test environment and `@testing-library/react` (version-checked before adding, per dependency-version convention) as the actual prerequisite, then pilot real rendering assertions on `SQONViewer/index.jsx` (the bare-leaf-crash entry above is a good second candidate once this lands). Fix the no-op test in `__tests__/utils.test.js` while relocating it to co-located `utils.test.js` alongside the other `addInSQON`/`toggleSQON`/`mergeQuery` tests it actually covers (careful: this would collide with the existing co-located `utils.test.js`, which tests `isWildcardFilter`/`getValueSQONValues` from the same `utils.js`; merge into one file rather than overwriting). Once the pattern is established, extend to other high-traffic rendering components (Table, Aggs family) opportunistically as they're touched.
-**Standalone:** yes; the test-infra addition is the actual first step and is standalone; broader extension to other components is opportunistic, not a blocking prerequisite
-
 ### Columns button disabled when no columns are shown by default
 
 **File:** `modules/components/src/`; column selector / table component
@@ -2098,7 +2083,7 @@ The pattern to fix it already exists in this same file: `removeSQON` (`utils.js:
 **Severity:** medium
 **Kind:** missing test coverage
 **Issue:** The suite runs in Jest's node environment against the babel build in `dist/`. A per-file `@jest-environment jsdom` docblock does not survive that build, since babel writes `"use strict"` ahead of it, and switching the whole suite to jsdom breaks the suites that render with `react-dom/server` or need `TextEncoder`. So no test mounts a component, runs its effects or unmounts it. The theme registry's per-instance keys and its removal on unmount are pinned only at the registry level: nothing renders two instances of one themed component with different `theme` props, one of them a function, and checks that they settle, or checks that an instance's theme leaves the provider when it unmounts.
-**Fix:** run DOM tests as a second Jest project with `testEnvironment: 'jsdom'` and its own `testMatch`, such as `*.dom.test.*`, keeping the node project for the rest, with `jest-environment-jsdom` at Jest's own major. Then add those two rendering tests.
+**Fix:** run DOM tests as a second Jest project with `testEnvironment: 'jsdom'` and its own `testMatch`, such as `*.dom.test.*`, keeping the node project for the rest, with `jest-environment-jsdom` at Jest's own major. Then add those two rendering tests. A SQONViewer value bubble's click is a second candidate: its tests render markup only.
 **Standalone:** yes
 
 ## modules/types

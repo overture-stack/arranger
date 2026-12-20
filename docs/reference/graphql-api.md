@@ -99,7 +99,7 @@ query Facets($sqon: JSON) {
 
 Each field returns a `bucket_count` (the number of distinct values) and `buckets`, where each bucket's `key` is a value and `doc_count` its document count. See [Concepts → Facets, buckets, and aggregations](../concepts.md#facets-buckets-and-aggregations).
 
-**`aggregations` arguments:** `filters` (a SQON), `include_missing` (also count documents missing the field), and `aggregations_filter_themselves` (whether a field's own facet selection constrains its buckets; set `false` for multi-select facet UIs).
+**`aggregations` arguments:** `filters` (a SQON), `include_missing` (also count documents missing the field), and `aggregations_filter_themselves` (whether a field's own facet selection constrains its buckets; set `false` for multi-select facet UIs, which lifts only the top-level parts of the filter that name the field alone).
 
 :::note Field names: dots become double underscores
 GraphQL field names cannot contain dots, so a mapping field such as `data.primary_site` is exposed in the schema as `data__primary_site`. SQON `fieldName` values keep the dotted form (`data.primary_site`); GraphQL **selections** and aggregation names use the `__` form. The [Introspection API](./05-introspection.md) returns the dotted mapping names.

@@ -1121,26 +1121,9 @@ filterable. So: what does a permission actually grant access to today (a study, 
 submission batch, a data category), and does the corresponding value exist on **every** indexed
 document, under what field name?
 
-**Nesting depth is a separate question from presence, and it has a hard threshold.** Phrased so it
-is answerable without knowing anything about Arranger's internals, the answer is one of three:
+**Nesting depth decides where a condition matches, never whether the access filter applies.** At any depth, the access filter applies whole, at record level, on every read path, and facets rewrite only the client's filter, so a record outside a principal's access contributes no item to any bucket. Depth still shapes the mapping: a category condition on a nested field matches a record when some item meets it.
 
-| Depth of the authorization field | Consequence |
-|---|---|
-| **0**, top level on the document | Fine. The defective nested-filter code is never reached. |
-| **1**, inside one nested object | Works, but by coincidence: a single-element path array stringifies to exactly its element. Correct today, fragile. |
-| **2 or deeper** | `createFieldAggregation`'s `:nested_filtered` is dead here (array-to-string coercion), so filtering falls to `injectNestedFiltersToAggs`, which builds `bool.should`. With more than one sibling filter that is **OR where AND was intended**, which for an authorization predicate is an over-disclosure. |
-
-**This is not hypothetical, and the repo's own fixtures show both shapes.** Access-control-shaped
-fields appear at depth 0 in `integration-tests/` mappings (`acl` as a keyword, `controlled_access`
-and `access_denied` as booleans), which is the safe case. But the same file-centric fixture also
-carries `participants.study.data_access_authority` at depth 1, a study-scoped access field living
-inside a nested object, and its nesting runs to depth 3
-(`participants.family.family_compositions.family_members.diagnoses`). So an Overture-shaped index
-can readily place the authorization unit within the defect's reach.
-
-If the iMS answer is depth 2 or deeper, the nested-filter reconciliation stops being a
-Phase 0 correctness item and becomes a hard blocker on the Usher adapter, and that changes the sequencing
-rather than just adding a task.
+The repo's fixtures carry access-shaped fields at depth 0 (`acl` as a keyword, `controlled_access` and `access_denied` as booleans) and a study-scoped one at depth 1 (`participants.study.data_access_authority`), with nesting running to depth 3, so the mapping question stays worth asking of every Overture-shaped index.
 
 **2. What does a service currently do with an EGO token to decide whether a user can see data?**
 The end-to-end chain rather than the token format: who authenticates the user, who issues the

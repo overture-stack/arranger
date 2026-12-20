@@ -116,5 +116,9 @@ Key differences:
   specific operator, means checking `node.op` against the exported `sqonFieldOperatorProperties`
   constants directly; there's no schema-level type for e.g. "range-like ops only".
 - Leaf and combination nodes carry an optional `pivot` field (an ES/OpenSearch nested-path scoping
-  concept). It has no meaning outside an ES/OS query context; a consumer targeting a different data
-  store (e.g. building raw SQL from a SQON) can ignore it.
+  concept). It changes what the conditions under it mean, so a consumer targeting a different data
+  store (e.g. building raw SQL from a SQON) that cannot honour it must refuse a SQON carrying one
+  rather than ignore it.
+- A pivot given to a chained `.and(content, pivot)` or `.or(content, pivot)` scopes `content` only,
+  beside the conditions the builder already holds. To hold several conditions to one nested item,
+  pass them together in one call.

@@ -236,8 +236,10 @@ function addAgeFilter(existing: SqonNode, minAge: number): SqonNode {
 
 ### Removing and replacing filters
 
+`removeFilter`, `removeExactFilter` and `setFilter` act only on the conditions at the root: the members of a root `and` without a pivot, or a root that is a single filter. A root `or`, `not` or pivoted group is left whole; to change a filter inside one, rebuild that group.
+
 ```typescript
-// Remove all filters on a field
+// Remove every filter on a field from the root's conditions
 const withoutAge = SqonBuilder.from(sqon).removeFilter('age').toValue();
 
 // Remove only the 'in' filter on a specific field
@@ -301,7 +303,8 @@ The function discriminates between `ScalarFilter` (one field, any non-text opera
 - **Flattening same-op combinations.** Adding an `and` clause to an existing `and` SQON extends the same `and`, rather than nesting a new `and` inside it.
 - **Merging duplicate field filters.** If two filters target the same field with the same operator under the same combination, they may be reduced to one. Whether they are depends on the combination, because the same merge is correct under one operator and wrong under another. **Nothing is ever merged under `not`**, for any operator.
   - `in`: merged under `or` only: `in: ['A']` OR `in: ['B']` is identical to `in: ['A', 'B']`. Under `and` the two filters are kept separate, because the search engine evaluates them as an intersection (a document must satisfy both) and unioning their values would widen the result instead of narrowing it
-  - `not-in`, `some-not-in`, `all`: merged under `and` only: under `or`, these operators have independent semantics and are kept as separate nodes
+  - `some-not-in`, and `all` without a pivot: merged under `and` only: under `or`, these operators have independent semantics and are kept as separate nodes
+  - `not-in`, and `all` with a pivot: never merged: on a nested field, each such filter may be met by a different nested item, and the reducer cannot tell a nested field from a flat one
   - `gt`, `gte`, `lt`, `lte`: the tighter bound wins under `and`; the looser bound wins under `or`. This applies when both bounds are numbers, both are `YYYY-MM-DD` dates, or the two are identical. Any other pair, such as quoted numbers, date math, other date formats or datetimes, is kept as two separate nodes, because how a string bound sorts depends on the field's mapping, and applying both gives the same result. Merging only saves a clause: a bound in any date format is accepted, and reaches the search engine unchanged
   - `between`: always kept as separate nodes
 
@@ -349,3 +352,5 @@ Use `not-in` directly for value exclusion. Reserve `not { ... }` for negating op
 ## Going deeper
 
 The [SQONs in Detail](./04-sqon-in-detail.md) reference covers everything not needed for everyday use: operator aliases, the `pivot` property for nested field queries, accepted value shapes and their edge cases, and the rules for what Arranger currently tolerates in passthrough extra keys.
+
+To read a SQON in code, one node at a time, with each node's place in the tree and every operator alias in its canonical form, use `readSqon` from `@overture-stack/sqon`: see [Reading a SQON node by node](https://github.com/overture-stack/arranger/blob/main/modules/sqon/README.md#reading-a-sqon-node-by-node) in its README.

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { SqonReadError } from '@overture-stack/sqon';
+
+import { schemaRefusalOf } from '#sqonSchemaRefusals.fixture.js';
+
 import compileFilter from './compileFilter.js';
 
 const serverSideFilter = { op: 'in', content: { fieldName: 'study', value: ['allowed'] } };
@@ -36,6 +40,10 @@ const refusalFor = (unusableFilter) => {
 
 	return assert.fail(`compileFilter accepted ${JSON.stringify(unusableFilter)}`);
 };
+
+/** Whether `refusal` states the rule SQON's schema refuses `filter` by, with the schema's refusal as its cause. */
+const statesSchemaRule = (refusal, filter) =>
+	refusal.cause instanceof SqonReadError && refusal.message.includes(schemaRefusalOf(filter).message);
 
 /** The two refusals whose message advises what to do instead: an absent filter, and an empty combination. */
 const advisingRefusals = () => [refusalFor(undefined), refusalFor({ content: [], op: 'and' })];
@@ -294,6 +302,31 @@ suite('compileFilter refusing an empty combination anywhere in the server-side f
 	});
 });
 
+suite('compileFilter applying a client filter by the rule the client-filter check follows', () => {
+	test('applies no client filter for null, an absent filter or {}', () => {
+		// Given the values a client sends for no filter
+		for (const noFilter of [undefined, null, {}, Object.create(null)]) {
+			// When each is composed with the server-side filter
+			const compiled = compileFilter({ clientSideFilter: noFilter, serverSideFilter });
+
+			// Then the server-side filter applies alone
+			assert.deepEqual(compiled, { content: [serverSideFilter], op: 'and' });
+		}
+	});
+
+	test('keeps every other client value as given, so none the check passes is dropped', () => {
+		// Given values the client-filter check reads rather than treating as no filter
+		for (const value of [clientSideFilter, { content: [clientSideFilter] }, [], '', 0, false]) {
+			// When each is composed with the server-side filter
+			const compiled = compileFilter({ clientSideFilter: value, serverSideFilter });
+
+			// Then it is composed beside the server-side filter, as the same value
+			assert.equal(compiled.content.length, 2, JSON.stringify(value));
+			assert.equal(compiled.content[0], value);
+		}
+	});
+});
+
 suite('compileFilter composing without a client filter', () => {
 	test('adds no empty combination of its own when there is no client filter to apply', () => {
 		// Given no client filter, and a client filter dropped because client filters are disabled
@@ -316,10 +349,12 @@ suite('compileFilter refusing an all with no values in the server-side filter', 
 		// Given a server-side filter whose only clause is an all with an empty value list
 		const filter = { content: { fieldName: 'study', value: [] }, op: 'all' };
 
-		// When compileFilter is given it, Then it is refused as an access-control error placing the clause
+		// When compileFilter is given it
 		const refusal = refusalFor(filter);
+
+		// Then it is refused as an access-control error stating the schema's rule for an all, which places the clause
 		assert.equal(refusal.name, 'AccessControlError', refusal.message);
-		assert.match(refusal.message, /'all' clause with an empty value list at the root/);
+		assert.ok(statesSchemaRule(refusal, filter), refusal.message);
 	});
 
 	test('refuses an all with no values nested beside a valid clause', () => {
@@ -338,12 +373,14 @@ suite('compileFilter refusing a clause that names no field in the server-side fi
 		// Given a clause naming its field under the key field, beside a valid clause
 		const filter = { content: [STUDY_A, { content: { field: 'acl', value: ['x'] }, op: 'in' }], op: 'and' };
 
-		// When it is refused, Then the refusal places it and names both keys
-		const { message, name } = refusalFor(filter);
-		assert.equal(name, 'AccessControlError', message);
-		assert.match(message, /at content\[1\]/);
-		assert.match(message, /`field`/);
-		assert.match(message, /`fieldName`/);
+		// When it is refused
+		const refusal = refusalFor(filter);
+
+		// Then the refusal places it and states the schema's rule, which names fieldName as the key
+		assert.equal(refusal.name, 'AccessControlError', refusal.message);
+		assert.ok(statesSchemaRule(refusal, filter), refusal.message);
+		assert.match(refusal.message, /at content\[1\]/);
+		assert.match(refusal.message, /content\.fieldName/);
 	});
 
 	test('refuses a clause with no field at all', () => {
@@ -372,10 +409,13 @@ suite('compileFilter refusing an exclusion that lost its value list in the serve
 				// Given that exclusion with no value key, beside a clause
 				const filter = { content: [STUDY_A, { content: { fieldName }, op }], op: 'and' };
 
-				// When it is refused, Then the refusal names a clause with no value list and places it
+				// When it is refused
 				const refusal = refusalFor(filter);
+
+				// Then the refusal states the schema's rule for the clause, which places it
 				assert.equal(refusal.name, 'AccessControlError', refusal.message);
-				assert.match(refusal.message, /clause with no value list at content\[1\]/);
+				assert.ok(statesSchemaRule(refusal, filter), refusal.message);
+				assert.match(refusal.message, /at content\[1\]/);
 			});
 		}
 	}
@@ -389,40 +429,49 @@ suite('compileFilter refusing an exclusion that lost its value list in the serve
 
 	test('refuses an exclusion whose value is null', () => {
 		for (const op of ['not-in', 'some-not-in']) {
-			const refusal = refusalFor({ content: { fieldName: 'study', value: null }, op });
+			// Given that exclusion with a null value
+			const filter = { content: { fieldName: 'study', value: null }, op };
+
+			// When it is refused
+			const refusal = refusalFor(filter);
+
+			// Then the refusal states the schema's rule for the clause
 			assert.equal(refusal.name, 'AccessControlError', `${op}: ${refusal.message}`);
-			assert.match(refusal.message, /clause with no value list at the root/);
+			assert.ok(statesSchemaRule(refusal, filter), `${op}: ${refusal.message}`);
 		}
 	});
 });
 
-suite('compileFilter accepting the shapes that work today', () => {
-	test('accepts a value list holding null, a deny that works today', () => {
-		for (const value of [[null], null]) {
-			assert.doesNotThrow(() =>
-				compileFilter({
-					clientSideFilter,
-					serverSideFilter: { content: { fieldName: 'study', value }, op: 'in' },
-				}),
-			);
-		}
-	});
+suite("compileFilter holding the server-side filter to SQON's schema", () => {
+	for (const [description, filter] of [
+		['a value list holding null', { content: { fieldName: 'study', value: [null] }, op: 'in' }],
+		['a null value', { content: { fieldName: 'study', value: null }, op: 'in' }],
+		['an in with no value list', { content: { fieldName: 'study' }, op: 'in' }],
+		['a between with one value', { content: { fieldName: 'age', value: [5] }, op: 'between' }],
+		['a range bounded on one side by null', { content: { fieldName: 'age', value: [5, null] }, op: 'between' }],
+		['a range list holding null beside a bound', { content: { fieldName: 'age', value: [null, 9] }, op: 'lt' }],
+		['a date object as a bound', { content: { fieldName: 'age', value: new Date('2020-01-01') }, op: 'gte' }],
+	]) {
+		test(`refuses ${description}, stating the schema's rule`, () => {
+			// Given that server-side filter
+			// When compileFilter is given it
+			const refusal = refusalFor(filter);
 
-	test('accepts an in with no value list, which matches only empty values', () => {
+			// Then it is refused as an access-control error stating the rule the schema refuses it by
+			assert.equal(refusal.name, 'AccessControlError', refusal.message);
+			assert.ok(statesSchemaRule(refusal, filter), refusal.message);
+		});
+	}
+
+	test('accepts a between with two values', () => {
+		// Given a between bounded on both sides
+		// When compileFilter is given it, Then it composes it
 		assert.doesNotThrow(() =>
-			compileFilter({ clientSideFilter, serverSideFilter: { content: { fieldName: 'study' }, op: 'in' } }),
+			compileFilter({
+				clientSideFilter,
+				serverSideFilter: { content: { fieldName: 'age', value: [5, 9] }, op: 'between' },
+			}),
 		);
-	});
-
-	test('accepts a between with one value, which compiles to a bounded range', () => {
-		for (const value of [[5], [5, 9]]) {
-			assert.doesNotThrow(() =>
-				compileFilter({
-					clientSideFilter,
-					serverSideFilter: { content: { fieldName: 'age', value }, op: 'between' },
-				}),
-			);
-		}
 	});
 });
 
@@ -452,10 +501,13 @@ suite('compileFilter refusing a range with no values in the server-side filter',
 			// Given a between that compiles to a range with no bound, beside a clause
 			const filter = { content: [STUDY_A, { content: { fieldName: 'age', value }, op: 'between' }], op: 'and' };
 
-			// When it is refused, Then the refusal places it
+			// When it is refused
 			const refusal = refusalFor(filter);
+
+			// Then the refusal states the schema's rule for a between, which places it
 			assert.equal(refusal.name, 'AccessControlError', refusal.message);
-			assert.match(refusal.message, /'between' clause with no bound at content\[1\]/);
+			assert.ok(statesSchemaRule(refusal, filter), refusal.message);
+			assert.match(refusal.message, /at content\[1\]/);
 		});
 	}
 
@@ -473,18 +525,40 @@ suite('compileFilter refusing a range with no values in the server-side filter',
 			// Given that range beside a clause
 			const filter = { content: [STUDY_A, { content: { fieldName: 'age', value }, op }], op: 'and' };
 
-			// When it is refused, Then the refusal places it
+			// When it is refused
 			const refusal = refusalFor(filter);
+
+			// Then the refusal states the schema's rule for the range, which places it
+			assert.equal(refusal.name, 'AccessControlError', refusal.message);
+			assert.ok(statesSchemaRule(refusal, filter), refusal.message);
+			assert.match(refusal.message, /at content\[1\]/);
+		});
+	}
+
+	// A range bounded by an empty string or a boolean follows the schema, and still has no bound.
+	for (const [description, op, value] of [
+		['an empty string', 'gte', ''],
+		['a boolean', 'lt', true],
+		['two empty strings', 'between', ['', '']],
+	]) {
+		test(`refuses a range bounded by ${description}`, () => {
+			// Given that range beside a clause
+			const filter = { content: [STUDY_A, { content: { fieldName: 'age', value }, op }], op: 'and' };
+
+			// When it is refused
+			const refusal = refusalFor(filter);
+
+			// Then the refusal names a clause with no bound and places it
 			assert.equal(refusal.name, 'AccessControlError', refusal.message);
 			assert.match(refusal.message, /clause with no bound at content\[1\]/);
 		});
 	}
 
-	test('accepts a range bounded on one side only, by a number or a date string', () => {
+	test('accepts a range bounded by a number or a date string, on one side or both', () => {
 		for (const [op, value] of [
-			['between', [5, null]],
+			['between', [5, 9]],
 			['gte', '2020-01-01'],
-			['lt', [null, 9]],
+			['lt', 9],
 		]) {
 			assert.doesNotThrow(() =>
 				compileFilter({ clientSideFilter, serverSideFilter: { content: { fieldName: 'age', value }, op } }),

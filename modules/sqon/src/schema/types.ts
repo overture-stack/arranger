@@ -10,6 +10,7 @@ import type {
 	WildcardFilterSchema,
 } from './index.js';
 
+/** A leaf: one test on one or more fields, under any field operator or alias, `wildcard` included. */
 export type SqonLeaf =
 	| zod.infer<typeof InLikeFilterSchema>
 	| zod.infer<typeof AllFilterSchema>

@@ -131,6 +131,50 @@ const facetNamesMatching = async (url: string, filters: Sqon, filterThemselves: 
 	return data.data[DOCUMENT_TYPE].aggregations.name.buckets.map(({ key }: { key: string }) => key).sort();
 };
 
+/** A facet's buckets, as `key:count`, sorted, failing on any GraphQL error. */
+const facetFor = async (url: string, facet: string, filters: Sqon, filterThemselves: boolean) => {
+	const { data } = await axios.post(url, {
+		query: `query ($filters: JSON, $themselves: Boolean) { ${DOCUMENT_TYPE} { aggregations(filters: $filters, aggregations_filter_themselves: $themselves) { ${facet} { buckets { key doc_count } } } } }`,
+		variables: { filters, themselves: filterThemselves },
+	});
+
+	assert.equal(
+		data.errors,
+		undefined,
+		`expected no errors for ${JSON.stringify(filters)}, got ${JSON.stringify(data.errors)}`,
+	);
+
+	return data.data[DOCUMENT_TYPE].aggregations[facet].buckets
+		.map(({ doc_count, key }: { doc_count: number; key: string }) => `${key}:${doc_count}`)
+		.sort();
+};
+
+/** A facet on the files' type, as `type:count`, sorted. */
+const fileTypeFacetFor = (url: string, filters: Sqon, filterThemselves: boolean) =>
+	facetFor(url, 'files__file_type', filters, filterThemselves);
+
+/** The file types of the named records, read off the records, as `type:count` with each record counted once per type. */
+const fileTypesOf = (names: string[]) =>
+	Object.entries(
+		RECORDS.filter(({ name }) => names.includes(name))
+			.flatMap(({ files = [] }) => [...new Set(files.map(({ file_type }) => file_type))])
+			.reduce<Record<string, number>>(
+				(counts, fileType) => ({ ...counts, [fileType]: (counts[fileType] ?? 0) + 1 }),
+				{},
+			),
+	)
+		.map(([fileType, count]) => `${fileType}:${count}`)
+		.sort();
+
+/** The places an empty combination sits for the nested facet, those of the flat matrix and a pivoted parent. */
+const NESTED_FACET_POSITIONS: [string, (empty: Sqon) => Sqon][] = [
+	...POSITIONS,
+	[
+		'under an and pivoted on the files, beside a clause',
+		(empty) => ({ content: [KIND_A, empty], op: 'and', pivot: 'files' }),
+	],
+];
+
 for (const layout of LAYOUTS) {
 	suite(`empty combinations mean every document, on ${layout.description}`, { concurrency: false }, () => {
 		let started: Awaited<ReturnType<typeof startRouter>>;
@@ -200,6 +244,89 @@ for (const layout of LAYOUTS) {
 					});
 				}
 			}
+		}
+
+		for (const op of ['and', 'or', 'not']) {
+			for (const [position, place] of NESTED_FACET_POSITIONS) {
+				for (const filterThemselves of [false, true]) {
+					test(`a nested facet over an empty ${op} ${position} counts the file types of the records the filter matches, with aggregations_filter_themselves ${filterThemselves}`, async () => {
+						// Given a filter holding an empty combination and no condition on the files
+						const withEmpty = place(emptyCombination(op));
+
+						// When a facet on the files' type is requested, and the same filter is searched
+						// Then the facet counts the file types of exactly the records the search returns
+						assert.deepEqual(
+							await fileTypeFacetFor(started.url, withEmpty, filterThemselves),
+							fileTypesOf(await namesMatching(started.url, withEmpty)),
+						);
+					});
+				}
+			}
+		}
+
+		for (const filterThemselves of [false, true]) {
+			test(`a nested facet under a bare condition at the root counts the file types of the records it matches, with aggregations_filter_themselves ${filterThemselves}`, async () => {
+				// Given a lone condition on the records, r1 and r3, of which only r1 holds a file
+				// When a facet on the files' type is requested
+				// Then it counts r1's bam
+				assert.deepEqual(await fileTypeFacetFor(started.url, KIND_A, filterThemselves), ['bam:1']);
+			});
+		}
+
+		test('a nested facet filtering itself by a negated condition on its own field counts the files outside it', async () => {
+			// Given the records holding no bam file, r2, r3 and r4
+			const notBam = { content: [clause('files.file_type', ['bam'])], op: 'not' };
+
+			// When the facet on the files' type filters itself
+			// Then it counts r2's vcf, the one file those records hold
+			assert.deepEqual(await fileTypeFacetFor(started.url, notBam, true), ['vcf:1']);
+		});
+
+		test('a nested facet not filtering itself lifts a negated condition on its own field, counting every record', async () => {
+			// Given the same negated condition, the whole filter
+			const notBam = { content: [clause('files.file_type', ['bam'])], op: 'not' };
+
+			// When the facet on the files' type does not filter itself
+			// Then it counts every record's file types
+			assert.deepEqual(await fileTypeFacetFor(started.url, notBam, false), ['bam:2', 'cram:1', 'vcf:1']);
+		});
+
+		// A facet not filtering itself drops only the root conjuncts naming its field alone, and keeps every other group whole.
+		for (const [description, filters, hits, kinds] of [
+			[
+				'keeps whole an or naming its field beside another',
+				{ content: [KIND_A, clause('name', ['r2'])], op: 'or' },
+				['r1', 'r2', 'r3'],
+				['a:2', 'b:1'],
+			],
+			[
+				'keeps whole a not around its field and another',
+				{ content: [{ content: [KIND_A, clause('name', ['r2'])], op: 'and' }], op: 'not' },
+				EVERY_NAME,
+				['a:2', 'b:2', 'c:1'],
+			],
+			[
+				'drops a regex on its field alone',
+				{ content: [clause('kind', ['a*'])], op: 'and' },
+				['r1', 'r3'],
+				['a:2', 'b:2', 'c:1'],
+			],
+			['drops a bare root condition on its field', KIND_A, ['r1', 'r3'], ['a:2', 'b:2', 'c:1']],
+			// "Not a, and not everything" matches nothing, so the facet counts nothing, as the search returns nothing.
+			[
+				'keeps whole a not holding an empty group, which matches nothing',
+				{ content: [KIND_A, emptyCombination('and')], op: 'not' },
+				[],
+				[],
+			],
+		] as [string, Sqon, string[], string[]][]) {
+			test(`a facet not filtering itself ${description}`, async () => {
+				// Given a filter naming the facet's own field
+				// When the records are searched, and the facet on that field does not filter itself
+				// Then the search keeps its matches, and the facet counts within what is left of the filter
+				assert.deepEqual(await namesMatching(started.url, filters), hits);
+				assert.deepEqual(await facetFor(started.url, 'kind', filters, false), kinds);
+			});
 		}
 
 		test('an empty or beside a clause under or matches every record', async () => {
@@ -429,6 +556,28 @@ suite('pivoted groups, against a real search engine', { concurrency: false }, ()
 	for (const [description, filters, expected] of cells) {
 		test(description, async () => {
 			assert.deepEqual(await namesMatching(started.url, filters), expected);
+		});
+	}
+
+	for (const filterThemselves of [false, true]) {
+		test(`a facet on the files' type under a pivoted and counts the one file meeting both conditions, with aggregations_filter_themselves ${filterThemselves}`, async () => {
+			// Given q1, whose one file is both bam and big
+			// When a facet on the files' type is requested under the pivoted and
+			// Then it counts q1's bam alone
+			assert.deepEqual(await fileTypeFacetFor(started.url, pivoted('and', [BAM, BIG]), filterThemselves), [
+				'bam:1',
+			]);
+		});
+
+		test(`a facet on the files' type under a pivoted not counts every file not meeting both conditions, with aggregations_filter_themselves ${filterThemselves}`, async () => {
+			// Given q2, q3 and q4, none holding a file both bam and big; q2 holds a small bam, a big vcf and an untyped file
+			// When a facet on the files' type is requested under the pivoted not
+			// Then it counts each of q2's files, the untyped one as missing
+			assert.deepEqual(await fileTypeFacetFor(started.url, pivoted('not', [BAM, BIG]), filterThemselves), [
+				'__missing__:1',
+				'bam:1',
+				'vcf:1',
+			]);
 		});
 	}
 });

@@ -108,6 +108,16 @@ export const SqonNodeSchema: zod.ZodType<SqonNode, SqonNode> = zod.lazy(() =>
 );
 
 /**
+ * A group's own shape, its children unchecked: `readSqon` checks each child as a node of its own, so
+ * checking a group never descends. Absent from the package root, as the structural schemas above are.
+ */
+export const SqonGroupShapeSchema = zod.looseObject({
+	content: zod.array(zod.unknown()),
+	op: GroupOpSchema,
+	pivot: PivotSchema,
+});
+
+/**
  * Checks nesting depth before `schema` parses, so an over-deep value fails validation instead of
  * overflowing the recursion. `safeParse` is documented never to throw, but the recursive descent
  * escapes as a `RangeError` on untrusted input of about 25KB. The pipe short-circuits, so the

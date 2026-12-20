@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import includeEverything from '#accessControl/includeEverything.js';
 import buildAggregations from '#middleware/buildAggregations/index.js';
 import buildQuery from '#middleware/buildQuery/index.js';
 
+const ALLOW_EVERYTHING_QUERY = buildQuery({ filters: includeEverything({}) });
 const DAY = '2024-03-15';
 const WHOLE_DAY = { boost: 0, gte: '2024-03-15 00:00:00.000000', lte: '2024-03-15 23:59:59.999999' };
 
@@ -33,11 +35,11 @@ suite('middleware/buildAggregations: a date alone means its whole day', () => {
 			// When the facet's aggregation is built
 			const aggregations = buildAggregations({
 				aggregationsFilterThemselves: false,
-				clientSideQuery: buildQuery({ filters: sqon, legacyDateFieldNames, nestedFieldNames, nestingPrefix }),
 				graphqlFields: { visits__kind: { buckets: { key: {} } } },
 				legacyDateFieldNames,
 				nestedFieldNames,
 				nestingPrefix,
+				serverSideQuery: ALLOW_EVERYTHING_QUERY,
 				sqon,
 			});
 
@@ -57,12 +59,12 @@ suite('middleware/buildAggregations: a date alone means its whole day', () => {
 		// When the facet's aggregation is built
 		const aggregations = buildAggregations({
 			aggregationsFilterThemselves: false,
-			clientSideQuery: {},
 			graphqlFields: {
 				kind: { buckets: { filter_by_term: { __arguments: [{ filter: { value: filterByTerm } }] }, key: {} } },
 			},
 			legacyDateFieldNames: ['diagnosed'],
 			nestedFieldNames: [],
+			serverSideQuery: ALLOW_EVERYTHING_QUERY,
 			sqon: null,
 		});
 

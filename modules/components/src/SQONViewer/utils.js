@@ -1,4 +1,6 @@
 /* @flow */
+import { foldSqon, isSqonOpAlias, readSqon, SQON_OP_ALIASES, SqonReadError } from '@overture-stack/sqon';
+
 import { parseSQONParam } from '../utils/uri/index.js';
 
 // import type {
@@ -15,9 +17,35 @@ import { parseSQONParam } from '../utils/uri/index.js';
 //   TRemoveSQON,
 // } from './types';
 
+// An operator in its canonical form, lower-cased as these helpers always compared them, so that `=` and `in`
+// are the same operator. Anything that isn't an operator SQON knows, such as a missing one, comes back
+// lower-cased but otherwise unchanged.
+const canonicalOp = (op) => {
+	const lowerCased = typeof op === 'string' ? op.toLowerCase() : op;
+	return isSqonOpAlias(lowerCased) ? SQON_OP_ALIASES[lowerCased] : lowerCased;
+};
+
+// A node that groups other nodes, as opposed to one condition on a field.
+const isGroup = (node) => Array.isArray(node?.content);
+
+/**
+ * The conditions a SQON requires all at once, which is what the merge helpers below combine: the content of a
+ * root `and` (copied, so sorting it never reorders the SQON given), or the SQON itself when it is one condition,
+ * an `or`, a `not` or a pivoted group. A SQON that requires nothing, such as `null`, `{}` or an empty group, has
+ * none.
+ */
+const conjunctsOf = (sqon) => {
+	if (!sqon || typeof sqon !== 'object') return [];
+	if (!isGroup(sqon)) return Object.keys(sqon).length ? [sqon] : [];
+	if (sqon.content.length === 0) return [];
+	return sqon.op === 'and' && !sqon.pivot ? [...sqon.content] : [sqon];
+};
+
 function compareTerms(a, b) {
 	return (
-		a.op.toLowerCase() === b.op.toLowerCase() &&
+		!isGroup(a) &&
+		!isGroup(b) &&
+		canonicalOp(a.op) === canonicalOp(b.op) &&
 		(a.content.fieldName ? a.content.fieldName === b.content.fieldName : a.content.entity === b.content.entity)
 	);
 }
@@ -91,12 +119,12 @@ export const toggleSQON = (q, ctxq) => {
 
 	const merged = {
 		op: 'and',
-		content: ctxq.content
+		content: conjunctsOf(ctxq)
 			.reduce((acc, ctx) => {
 				const found = acc.find((a) => compareTerms(a, ctx));
 				if (!found) return [...acc, ctx];
 				return [...acc.filter((y) => !compareTerms(y, found)), combineValues(found, ctx)].filter(Boolean);
-			}, q.content)
+			}, conjunctsOf(q))
 			.sort(sortSQON),
 	};
 
@@ -111,12 +139,12 @@ export const replaceSQON = (q, ctxq) => {
 
 	const merged = {
 		op: 'and',
-		content: ctxq.content
+		content: conjunctsOf(ctxq)
 			.reduce((acc, ctx) => {
 				const found = acc.find((a) => compareTerms(a, ctx));
 				if (!found) return [...acc, ctx];
 				return acc;
-			}, q.content)
+			}, conjunctsOf(q))
 			.sort(sortSQON),
 	};
 
@@ -131,14 +159,15 @@ export const addInSQON = (q, ctxq) => {
 
 	const merged = {
 		op: 'and',
-		content: ctxq.content
+		content: conjunctsOf(ctxq)
 			.reduce((acc, ctx) => {
 				const found = acc.find((a) => compareTerms(a, ctx));
 				if (!found) return [...acc, ctx];
-				return [...acc.filter((y) => y.content.fieldName !== found.content.fieldName), addInValue(found, ctx)].filter(
-					Boolean,
-				);
-			}, q.content)
+				return [
+					...acc.filter((y) => isGroup(y) || y.content.fieldName !== found.content.fieldName),
+					addInValue(found, ctx),
+				].filter(Boolean);
+			}, conjunctsOf(q))
 			.sort(sortSQON),
 	};
 
@@ -153,9 +182,9 @@ export const replaceFieldSQON = (fieldName, q, ctxq) => {
 
 	const merged = {
 		op: 'and',
-		content: ctxq.content
+		content: conjunctsOf(ctxq)
 			.filter((condition) => condition?.content?.fieldName !== fieldName)
-			.concat(q?.content || [])
+			.concat(conjunctsOf(q))
 			.sort(sortSQON),
 	};
 
@@ -166,14 +195,15 @@ export const replaceFieldSQON = (fieldName, q, ctxq) => {
 export const isWildcardFilter = (op) => op === 'wildcard' || op === 'filter';
 
 export const replaceFilterSQON = (q, ctxq) => {
-	const { entity, fieldNames, value } = q?.content?.[0]?.content || {};
+	const newConjuncts = conjunctsOf(q);
+	const { entity, fieldNames, value } = newConjuncts[0]?.content || {};
 	const merged = {
 		op: 'and',
 		content: [
-			...(ctxq?.content?.filter((x) =>
+			...conjunctsOf(ctxq).filter((x) =>
 				entity ? !(isWildcardFilter(x.op) && x.content.entity === entity) : !isWildcardFilter(x.op),
-			) || []),
-			...(!fieldNames?.length || !value?.length ? [] : q.content),
+			),
+			...(!fieldNames?.length || !value?.length ? [] : newConjuncts),
 		].sort(sortSQON),
 	};
 	return merged.content.length ? merged : null;
@@ -185,7 +215,7 @@ export const replaceFilterSQON = (q, ctxq) => {
 export const getValueSQONValues = (valueSQON) => [].concat(valueSQON?.content?.value ?? []);
 
 export const currentFilterValue = (sqon, entity = null) =>
-	sqon?.content?.find(({ op, content }) => isWildcardFilter(op) && (!entity || entity === content.entity))?.content
+	conjunctsOf(sqon).find(({ op, content }) => isWildcardFilter(op) && (!entity || entity === content.entity))?.content
 		?.value || '';
 
 // const mergeFns: TMergeFns = (v) => {
@@ -244,7 +274,9 @@ export const setSQONContent = (sqonContent) =>
 
 // returns current value for a given field / operation
 export const currentFieldValue = ({ sqon, dotFieldName, op }) =>
-	sqon?.content?.find((filter) => filter.content?.fieldName === dotFieldName && filter.op === op)?.content.value;
+	conjunctsOf(sqon).find(
+		(filter) => filter.content?.fieldName === dotFieldName && canonicalOp(filter.op) === canonicalOp(op),
+	)?.content.value;
 
 // true if field and value in
 export const inCurrentSQON = ({
@@ -319,6 +351,84 @@ export const removeSQON = (fieldName, sqon) => {
 			content: filteredContent,
 		}
 		: null;
+};
+
+// Operators whose value is a list of values, each of which can be taken out of it on its own.
+const valueListOps = ['all', 'in', 'not-in', 'some-not-in'];
+
+/**
+ * What the SQON becomes when a viewer's value bubble is clicked: the value is taken out of its condition,
+ * wherever that condition sits, and the condition itself goes when no value is left. Any other condition (a
+ * range, a `between` that would be left with one bound, a `wildcard`) goes whole. A group left empty by the
+ * removal goes too, while a group that was empty already stays. This is an edit, not a rewrite that keeps
+ * meaning, so it drops a group under `or` or `not` too, as the AdvancedSqonBuilder does when its last
+ * condition is deleted. Nothing else changes: the operator of each group, its order and its pivot stay as
+ * written.
+ *
+ * @param {object} args
+ * @param {number} args.index position, in the reading, of the condition the clicked value belongs to
+ * @param {import('@overture-stack/sqon').SqonReading} args.reading a reading returned by `readSqon`
+ * @param {*} [args.value] the value clicked
+ * @returns {object | null} the next SQON, or `null` when nothing is left
+ */
+export const removeValueSQON = ({ index, reading, value }) =>
+	foldSqon(reading, {
+		group: (visit, children) => {
+			const kept = children.filter(Boolean);
+			return visit.childIndexes.length > 0 && kept.length === 0 ? null : { ...visit.node, content: kept };
+		},
+		leaf: (visit) => {
+			if (visit.index !== index) return visit.node;
+
+			const remaining = valueListOps.includes(visit.op)
+				? getValueSQONValues(visit.node).filter((current) => current !== value)
+				: [];
+
+			return remaining.length ? { ...visit.node, content: { ...visit.node.content, value: remaining } } : null;
+		},
+	});
+
+/**
+ * Reads a SQON for the viewer. Nothing to show, such as `null` or the `{}` that `makeSQON` gives for no
+ * fields, returns no reading and no failure. A SQON the schema refuses returns no reading and the
+ * `SqonReadError`, whose message holds no value from the SQON, so the viewer shows its empty state instead
+ * of failing to render.
+ *
+ * @param {*} sqon
+ * @returns {{ failure?: SqonReadError, reading: import('@overture-stack/sqon').SqonReading | null }}
+ */
+export const readViewableSqon = (sqon) => {
+	if (!sqon || (typeof sqon === 'object' && Object.keys(sqon).length === 0)) return { reading: null };
+
+	try {
+		return { reading: readSqon(sqon) };
+	} catch (error) {
+		if (error instanceof SqonReadError) return { failure: error, reading: null };
+		throw error;
+	}
+};
+
+/**
+ * Whether a field is flat for certain: the extended mapping lists the field and every field enclosing it, and
+ * none of them is `nested`. On a flat field `not-in` and `some-not-in` mean the same thing; on a nested one
+ * they quantify over the nested items differently. Anything the mapping does not settle, such as no mapping,
+ * a field it does not list, or an enclosing field it does not list, is not flat, so the caller never
+ * guesses.
+ *
+ * @param {{ fieldName: string, type?: string }[]} extendedMapping the catalogue's extended mapping
+ * @param {string} [fieldName] dotted path of the field
+ * @returns {boolean}
+ */
+export const isFlatField = (extendedMapping, fieldName) => {
+	if (typeof fieldName !== 'string' || !Array.isArray(extendedMapping)) return false;
+
+	const steps = fieldName.split('.');
+	const paths = steps.map((_step, position) => steps.slice(0, position + 1).join('.'));
+
+	return paths.every((path) => {
+		const type = extendedMapping.find((mapping) => mapping?.fieldName === path)?.type;
+		return typeof type === 'string' && type !== 'nested';
+	});
 };
 
 export default makeSQON;

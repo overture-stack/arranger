@@ -31,6 +31,32 @@ const boundsOf = (conditions) =>
 		.flat()
 		.sort();
 
+const compileOnTwoPaths = (filters) => buildQuery({ filters, nestedFieldNames: ['donors', 'files'] });
+
+const female = clause('donors.sex', ['female']);
+const donorD1 = clause('donors.donor_id', ['D1']);
+const stageI = clause('donors.stage', ['I']);
+const notIn = (fieldName, value) => ({ content: { fieldName, value }, op: 'not-in' });
+
+const terms = (fieldName, value) => ({ terms: { boost: 0, [fieldName]: value } });
+const nestedMust = (path, ...conditions) => ({ nested: { path, query: { bool: { must: conditions } } } });
+const nestedMustNot = (path, ...conditions) => ({ nested: { path, query: { bool: { must_not: conditions } } } });
+const negated = (...clauses) => ({ bool: { must_not: clauses } });
+
+/** A clause as text with its keys sorted at every depth, so two clauses compare by content alone. */
+const canonical = (value) =>
+	JSON.stringify(value, (_key, held) =>
+		held && typeof held === 'object' && !Array.isArray(held)
+			? Object.fromEntries(Object.entries(held).sort(([one], [other]) => one.localeCompare(other)))
+			: held,
+	);
+
+/** The kinds of clause a compiled group holds, and the clauses it negates, in an order set by their content. */
+const negatedClauses = ({ bool }) => ({
+	clauses: bool.must_not.map(canonical).sort(),
+	kinds: Object.keys(bool),
+});
+
 suite('middleware/buildQuery: pivoted groups', () => {
 	// A pivot requires the conditions under it on that path to hold for the same nested item, so
 	// every condition on files lands in one nested clause, whichever child comes first.
@@ -85,6 +111,205 @@ suite('middleware/buildQuery: pivoted groups', () => {
 			assert.equal(itemConditions(nested[0]).length, 2);
 		});
 	});
+
+	// A condition under a pivoted group on a field outside the pivot's path is tested on the document as a whole, so
+	// under a not it is negated on its own, whichever nested path it lies on.
+	suite("a pivoted not negates on its own each condition on a nested path other than the pivot's", () => {
+		test("for two conditions on another nested path, beside one on the pivot's path", () => {
+			// Given a not pivoted on the files, over a file condition and two donor conditions
+			const filters = group('not', [bamFile, female, donorD1], 'files');
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then each donor condition is a clause of its own, beside the file condition
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.file_type', ['bam'])),
+						nestedMust('donors', terms('donors.sex', ['female'])),
+						nestedMust('donors', terms('donors.donor_id', ['D1'])),
+					),
+				),
+			);
+		});
+
+		test('whichever child comes first', () => {
+			// Given the same conditions, the donor conditions written before the file condition
+			const filters = group('not', [female, donorD1, bamFile], 'files');
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then each donor condition is still a clause of its own
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.file_type', ['bam'])),
+						nestedMust('donors', terms('donors.sex', ['female'])),
+						nestedMust('donors', terms('donors.donor_id', ['D1'])),
+					),
+				),
+			);
+		});
+
+		test("for three conditions on another nested path, mixed with conditions on the pivot's path and on root fields", () => {
+			// Given a not pivoted on the files, over two file conditions, three donor conditions and two root conditions
+			const filters = group('not', [kindA, bamFile, female, bigFile, donorD1, kindB, stageI], 'files');
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then the file conditions hold for one file, and each donor and root condition is a clause of its own
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						terms('kind', ['a']),
+						nestedMust('files', terms('files.file_type', ['bam']), terms('files.size', ['big'])),
+						nestedMust('donors', terms('donors.sex', ['female'])),
+						nestedMust('donors', terms('donors.donor_id', ['D1'])),
+						terms('kind', ['b']),
+						nestedMust('donors', terms('donors.stage', ['I'])),
+					),
+				),
+			);
+		});
+
+		test('for not-in conditions on another nested path', () => {
+			// Given a not pivoted on the files, over a file condition and two donor exclusions
+			const filters = group(
+				'not',
+				[bamFile, notIn('donors.sex', ['female']), notIn('donors.donor_id', ['D1'])],
+				'files',
+			);
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then each donor exclusion is a clause of its own
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.file_type', ['bam'])),
+						nestedMustNot('donors', terms('donors.sex', ['female'])),
+						nestedMustNot('donors', terms('donors.donor_id', ['D1'])),
+					),
+				),
+			);
+		});
+
+		test('in a pivoted not inside it, as in the outer one', () => {
+			// Given a not pivoted on the files, holding a donor condition and a second not pivoted on the files that
+			// holds a file condition and two donor conditions
+			const filters = group('not', [bamFile, female, group('not', [bigFile, donorD1, stageI], 'files')], 'files');
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then at both depths each donor condition is a clause of its own
+			const inner = compiled.bool.must_not.find((clause) => clause.bool);
+			assert.deepEqual(
+				negatedClauses(inner),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.size', ['big'])),
+						nestedMust('donors', terms('donors.donor_id', ['D1'])),
+						nestedMust('donors', terms('donors.stage', ['I'])),
+					),
+				),
+			);
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.file_type', ['bam'])),
+						nestedMust('donors', terms('donors.sex', ['female'])),
+						inner,
+					),
+				),
+			);
+		});
+
+		test('beside an unpivoted not inside it, which negates each of its own conditions', () => {
+			// Given a not pivoted on the files, holding a donor condition and an unpivoted not over two donor conditions
+			const filters = group('not', [bamFile, female, group('not', [donorD1, stageI])], 'files');
+
+			// When it is compiled
+			const compiled = compileOnTwoPaths(filters);
+
+			// Then the donor condition is a clause of its own, and so is each condition of the inner not
+			assert.deepEqual(
+				negatedClauses(compiled),
+				negatedClauses(
+					negated(
+						nestedMust('files', terms('files.file_type', ['bam'])),
+						nestedMust('donors', terms('donors.sex', ['female'])),
+						negated(
+							nestedMust('donors', terms('donors.donor_id', ['D1'])),
+							nestedMust('donors', terms('donors.stage', ['I'])),
+						),
+					),
+				),
+			);
+		});
+	});
+
+	// The rule above changes only a pivoted not: these pin the compiled queries of a pivoted and and a pivoted or
+	// holding the same conditions.
+	suite(
+		"a pivoted and and a pivoted or keep their compiled queries for conditions on a nested path other than the pivot's",
+		() => {
+			const content = [kindA, bamFile, female, bigFile, donorD1, kindB, stageI];
+
+			test('for a pivoted and', () => {
+				// Given an and pivoted on the files, over the same mix of file, donor and root conditions
+				// When it is compiled
+				const compiled = compileOnTwoPaths(group('and', content, 'files'));
+
+				// Then its query is as pinned
+				assert.deepEqual(compiled, {
+					bool: {
+						must: [
+							terms('kind', ['a']),
+							nestedMust('files', terms('files.file_type', ['bam']), terms('files.size', ['big'])),
+							terms('kind', ['b']),
+							nestedMust(
+								'donors',
+								terms('donors.sex', ['female']),
+								terms('donors.donor_id', ['D1']),
+								terms('donors.stage', ['I']),
+							),
+						],
+					},
+				});
+			});
+
+			test('for a pivoted or', () => {
+				// Given an or pivoted on the files, over the same mix of file, donor and root conditions
+				// When it is compiled
+				const compiled = compileOnTwoPaths(group('or', content, 'files'));
+
+				// Then its query is as pinned
+				assert.deepEqual(compiled, {
+					bool: {
+						should: [
+							terms('kind', ['a']),
+							nestedMust('files', terms('files.file_type', ['bam'])),
+							nestedMust('donors', terms('donors.sex', ['female'])),
+							nestedMust('files', terms('files.size', ['big'])),
+							nestedMust('donors', terms('donors.donor_id', ['D1'])),
+							terms('kind', ['b']),
+							nestedMust('donors', terms('donors.stage', ['I'])),
+						],
+					},
+				});
+			});
+		},
+	);
 
 	// some-not-in is universal on a nested field: no item holds any listed value. With __missing__
 	// listed, that is "no item lacks the field", which a document with no items meets.
