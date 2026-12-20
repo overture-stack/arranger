@@ -92,7 +92,7 @@ export const createSchemaFromNetworkConfig = async <Context extends ArrangerBase
 		const catalogue = localCatalogues.find((catalogue) => localConfig.catalogId === catalogue.catalogId);
 		if (!catalogue) {
 			console.error(
-				`A local network node configuration specified a catalogue ID '${localConfig.catalogId}' that cannot be found on this server. This node will not be included in the network search.`,
+				`A local node configuration specified a catalogue ID '${localConfig.catalogId}' that cannot be found on this server. This node will not be included in the network search.`,
 			);
 
 			missingLocalNodes.push({
@@ -127,7 +127,7 @@ export const createSchemaFromNetworkConfig = async <Context extends ArrangerBase
 	];
 	if (allAvailableAggregationTypes.length === 0) {
 		console.error(
-			'There are no aggregation types available on any of the network nodes. The network search cannot be initialized. Continuing startup without network configuration.',
+			'There are no aggregation types available on any remote or local node. The network search cannot be initialized. Continuing startup without network configuration.',
 		);
 		return result('NO_AGGREGATIONS', null);
 	}

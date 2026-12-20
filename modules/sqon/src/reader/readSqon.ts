@@ -142,7 +142,7 @@ const assertLeaf: (value: unknown, op: SqonFieldOp, location: readonly number[])
 	throw pivotIsWrong
 		? pivotError(location)
 		: new SqonReadError(
-				`Every ${op} leaf ${rule}, and ${describeNode(location, 'leaf')} breaks that rule${where}.`,
+				`Every ${op} condition ${rule}, and ${describeNode(location, 'condition')} breaks that rule${where}.`,
 				{ location: [...nodePath(location), ...issuePath], problem: 'leaf' },
 			);
 };

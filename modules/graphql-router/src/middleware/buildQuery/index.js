@@ -342,7 +342,7 @@ export const opSwitch = ({ enableSets, filter, legacyDateFieldNames = [], nested
 
 	if (pivot && pivot !== '.' && !nestedFieldNames.includes(pivot)) {
 		throw new InvalidFilterError(
-			"A filter's pivot must name a nested field of this catalogue; it requires the filter's conditions to hold for the same nested object.",
+			"A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
 		);
 	}
 
@@ -384,7 +384,7 @@ export const opSwitch = ({ enableSets, filter, legacyDateFieldNames = [], nested
 		return getWildcardFilter({ nestedFieldNames, filter });
 	} else {
 		throw new InvalidFilterError(
-			'Each filter node must name an operator SQON defines, such as and, or, not, in or gte.',
+			'Each SQON node must name an operator SQON defines, such as and, or, not, in or gte.',
 		);
 	}
 };

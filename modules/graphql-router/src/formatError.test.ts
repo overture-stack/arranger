@@ -91,7 +91,7 @@ const MASKED_MESSAGE =
 	'The server could not apply its access control because of a problem in its configuration, not in this request.';
 const SERVER_PROBLEM_MESSAGE = 'The request failed because of a problem on the server, not in the request.';
 const CLAUSE_LIMIT_RULE = 'The filter must compile to no more clauses than the search engine accepts.';
-const INVALID_OPERATOR_RULE = 'Each filter node must name an operator SQON defines, such as and, or, not, in or gte.';
+const INVALID_OPERATOR_RULE = 'Each SQON node must name an operator SQON defines, such as and, or, not, in or gte.';
 /** The rule `readSqon` names for a root whose operator SQON does not define, as every read path answers it. */
 const UNKNOWN_ROOT_OPERATOR_RULE =
 	"A SQON node's op must name one of SQON's operators or their aliases, and the op of the root does not.";
@@ -488,7 +488,7 @@ suite("formatError masks filter callback failures on the router's read paths", (
 			// Then the client sees only the fixed text, and the server log says where the empty combination is
 			assertMasked(graphQLErrorsOf(response), 'content[1]');
 			assert.ok(
-				lines.some((line) => line.includes("empty 'or' combination at content[1]")),
+				lines.some((line) => line.includes("empty 'or' group at content[1]")),
 				`expected the log to place the empty combination, got ${JSON.stringify(lines)}`,
 			);
 		});
@@ -658,7 +658,7 @@ const withConsoleCalls = async <Result>(
 };
 
 const QUERY_TOO_LARGE_MESSAGE =
-	'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s access filter was applied.';
+	'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s server-side filter was applied.';
 
 /** Network search's nodes with their hits, so the local node's hits and aggregations both run. */
 const NETWORK_NODES_AND_HITS_QUERY =
@@ -768,7 +768,7 @@ suite("network search answers each node's failure as the GraphQL endpoint answer
 			details: [],
 			name: 'local node',
 			reads: 2,
-			text: "A filter's pivot must name a nested field of this catalogue; it requires the filter's conditions to hold for the same nested object.",
+			text: "A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
 		});
 	});
 

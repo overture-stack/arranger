@@ -234,7 +234,7 @@ const hitsUnder = async (index: string, accessFilter: Sqon) => {
 	}
 };
 
-const QUERY_TOO_LARGE_MESSAGE = `The search engine refused this request to catalogue "${DOCUMENT_TYPE}" as larger than it accepts once the catalogue's access filter was applied.`;
+const QUERY_TOO_LARGE_MESSAGE = `The search engine refused this request to catalogue "${DOCUMENT_TYPE}" as larger than it accepts once the catalogue's server-side filter was applied.`;
 
 /** The error a search rejects with, or a failure if it is served. */
 const refusalOf = async (searching: Promise<unknown>): Promise<any> =>

@@ -16,13 +16,13 @@ import createFieldAggregation from './createFieldAggregation.js';
 import { filterAtLevel, withoutConjunctsOn } from './facetFilters.js';
 
 const ACCESS_QUERY_REQUIRED =
-	'Facets need the compiled access-control query: a facet counted apart from the search query would otherwise ' +
+	'Facets need the compiled server-side filter: a facet counted apart from the search query would otherwise ' +
 	'count every document. A catalogue without access control passes the compiled includeEverything filter.';
 
 /**
  * Returns `serverSideQuery` when it is a compiled query restricting something, and refuses it otherwise.
  *
- * @param {object} [serverSideQuery] the access-control filter, compiled alone.
+ * @param {object} [serverSideQuery] the server-side filter, compiled alone.
  * @returns {object} the same query.
  * @throws {AccessControlError} when it is absent or empty.
  */

@@ -7,8 +7,8 @@ import { describeUnusableFilterCallback, evaluateFilterCallback } from './filter
 import { requireServerSideFilter } from './requireServerSideFilter.js';
 
 const NO_RECORD_REFUSAL =
-	'This context was not built by an Arranger router, so it carries no record of which filter applies. ' +
-	"Pass the filter function this deployment's router was configured with as `getServerSideFilter`. " +
+	'This context was not built by the GraphQL router, so it does not say which filter function applies. ' +
+	"Pass the filter function this deployment's GraphQL router was configured with as `getServerSideFilter`. " +
 	'If this deployment applies no access control, pass `includeEverything`.';
 
 const refuseContextWithoutRecord = (): never => {

@@ -1,6 +1,6 @@
 # `@overture-stack/arranger-graphql-router`
 
-Core GraphQL routing library for a single Arranger catalogue. Converts an OpenSearch or Elasticsearch index into a working GraphQL API with faceted search, aggregations, SQON filtering, download support, and optional network search federation.
+Core GraphQL routing library for a single Arranger catalogue. Converts an OpenSearch or Elasticsearch index into a working GraphQL API with faceted search, aggregations, SQON filtering, export support, and optional network search.
 
 This module is the engine inside [`apps/search-server`](../../apps/search-server). It can also be used directly to embed Arranger search into a custom Express application.
 
@@ -77,15 +77,15 @@ const router = await arrangerRouter(options);
 | Property       | Type     | Description                                                  |
 | -------------- | -------- | ------------------------------------------------------------ |
 | `esIndex`      | `string` | ES/OS index to query. Required.                              |
-| `documentType` | `string` | GraphQL type name for documents in this catalogue. Required. |
+| `documentType` | `string` | The catalogue's root GraphQL query field, also the name of that field's type and the prefix of its other type names, such as `<documentType>Aggregations`. Required. |
 
 ### Feature flags
 
 | Property                      | Type      | Default                                     | Description                                                                                                                                                                                                                                                                                              |
 | ----------------------------- | --------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `disableDownloads`            | `boolean` | `false`                                     | Disable the router's `/download` route, which then answers `404` for every method and path beneath it. An integration's own export route applies the flag itself; see [Export routes](#export-routes).                                                                                                    |
-| `disableFilters`              | `boolean` | `false`                                     | Drop the client's filter. A request whose GraphQL variables carry `filters` or `sqon` is refused with `400`, which for a POST needs its JSON body parsed before the router. Any client filter that still arrives, written inline in the query or sent as an export's `sqon`, is left out of the search query and of every facet, a bucket's `filter_by_term` included, and a saved set records none. The server-side filter still applies. |
-| `disableGraphQLIntrospection` | `boolean` | `false` (`true` when `NODE_ENV=production`) | Disable GraphQL's built-in `__schema`/`__type` introspection system. Recommended in production. **Caveat:** remote nodes used in a [network aggregation](#network-search) deployment must keep this disabled; see that section for details.                                                              |
+| `disableDownloads`            | `boolean` | `false`                                     | Disable the GraphQL router's `/download` route, which then answers `404` for every method and path beneath it. An integration's own export route applies the flag itself; see [Export routes](#export-routes).                                                                                                    |
+| `disableFilters`              | `boolean` | `false`                                     | Drop the caller's filter. A request whose GraphQL variables carry `filters` or `sqon` is refused with `400`, which for a POST needs its JSON body parsed before the GraphQL router. Any filter from the caller that still arrives, written inline in the query or sent as an export's `sqon`, is left out of the search query and of every facet, a bucket's `filter_by_term` included, and a saved set records none. The server-side filter still applies. |
+| `disableGraphQLIntrospection` | `boolean` | `false` (`true` when `NODE_ENV=production`) | Disable GraphQL's built-in `__schema`/`__type` introspection system. Recommended in production. **Caveat:** remote nodes used in [network search](#network-search) must set it to `false`; see that section for details.                                                              |
 | `disablePlayground`           | `boolean` | `false`                                     | Disable the GraphQL Playground UI.                                                                                                                                                                                                                                                                       |
 | `enableGraphQLBatching`       | `boolean` | `false`                                     | Enable array-based GraphQL query batching (sending multiple operations in a single HTTP request). Disabled by default: unrestricted batching can be used to bypass request-level rate limiting and amplify the cost of a single request. Only enable if a consumer genuinely relies on batched requests. |
 | `enableSets`                  | `boolean` | `false`                                     | Enable saved Sets. Sets are disabled by default; set to `true` to activate.                                                                                                                                                                                                                              |
@@ -108,7 +108,7 @@ const router = await arrangerRouter(options);
 
 ## Network search
 
-A catalogue can federate aggregation queries across multiple remote Arranger nodes. Add a `network` block to `configs`:
+A catalogue can answer aggregation queries across multiple remote Arranger nodes with network search. Add a `network` block to `configs`:
 
 ```ts
 const router = await arrangerRouter({
@@ -151,10 +151,10 @@ const router = await arrangerRouter({
 | Field                        | Description                                                                                                                                                                                        |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `customizeRemoteRequest`     | Callback invoked once per node per query, receiving `{ context, remoteNode }` and returning request properties (currently `headers`) to add to that node's outgoing request.                        |
-| `localNode.displayName`      | Human-readable label for this node's results in aggregation responses. Omit the whole `localNode` block to federate over remote nodes only.                                                        |
+| `localNode.displayName`      | Human-readable label for this node's results in aggregation responses. Omit the whole `localNode` block to search remote nodes only.                                                              |
 | `localNode.nodeId`           | Stable identifier for this node, used by the `nodesFilter` query argument.                                                                                                                          |
 | `remoteNodes[].displayName`  | Human-readable label for this remote node's results. Also used to match responses back to nodes, so keep it unique across the network.                                                             |
-| `remoteNodes[].documentType` | The remote catalogue's `documentType`, meaning its root GraphQL field (e.g. `file`). `Aggregations` is appended to this value during field discovery, so give the bare document type, not `fileAggregations`. |
+| `remoteNodes[].documentType` | The remote node's `documentType`, meaning its root GraphQL query field (e.g. `file`). `Aggregations` is appended to this value during field discovery, so give the bare document type, not `fileAggregations`. |
 | `remoteNodes[].graphqlUrl`   | GraphQL endpoint URL of the remote Arranger instance.                                                                                                                                              |
 | `remoteNodes[].nodeId`       | Stable identifier for this node, used by the `nodesFilter` query argument.                                                                                                                          |
 
@@ -173,7 +173,7 @@ Passing either of these to `arrangerRouter` directly has no effect: at this laye
 
 #### Field merging
 
-Nodes do **not** need identical field sets. The federated schema is the **union** of the supported aggregation fields found across all nodes, deduplicated by field name and type. A field present on only one node still appears in the schema, and each node is only queried for the fields it actually has.
+Nodes do **not** need identical field sets. The network search schema is the **union** of the supported aggregation fields found across all nodes, deduplicated by field name and type. A field present on only one node still appears in the schema, and each node is only queried for the fields it actually has.
 
 When a node lacks a requested field, it contributes one sentinel bucket carrying its total hits for that query, so counts still add up:
 
@@ -181,27 +181,27 @@ When a node lacks a requested field, it contributes one sentinel bucket carrying
 { "key": "___aggregation_not_available___", "doc_count": 4210 }
 ```
 
-Merging is keyed on field name and aggregation type, so nodes only combine on a field when both name it identically. Only the `Aggregations` type federates; `NumericAggregations` fields are excluded from the federated schema entirely.
+Merging is keyed on field name and aggregation type, so nodes only combine on a field when both name it identically. Only `Aggregations` fields take part in network search; `NumericAggregations` fields are excluded from its schema entirely.
 
 **Introspection requirement:** At startup, each remote node's aggregation field types are discovered via a `__type` GraphQL introspection query. A remote node with `disableGraphQLIntrospection: true` fails schema discovery and is reported as an errored node with zero hits for the lifetime of this server's process. Since the flag defaults to `true` when `NODE_ENV=production`, any node serving as a remote target must explicitly set it to `false`. A fix that replaces this with a REST `/introspection/fields` call is tracked in tech-debt and planned for the yoga migration.
 
-For the query shape, per-node status reporting, failure behaviour, and full limitations, see the [Federated search](https://github.com/overture-stack/arranger/blob/main/docs/federated-search.md) documentation.
+For the query shape, per-node status reporting, failure behaviour, and full limitations, see the [Network search](https://github.com/overture-stack/arranger/blob/main/docs/federated-search.md) documentation.
 
 ---
 
 ## Server-side filters
 
-`getServerSideFilter` is how a deployment applies access control. The router calls it on every read, whether a record query, an aggregation, saving a set, a network search or an export, and limits that read to the filter it returns.
+`getServerSideFilter` is how a deployment applies access control. The GraphQL router calls it on every read, whether a hits query, an aggregation, saving a set, a network search or an export, and limits that read to the filter it returns.
 
 ### A deployment with no access control passes nothing
 
-Leave `getServerSideFilter` out of `arrangerRouter`'s options. The router then applies `includeEverything`, the filter that keeps every document, records that it chose it because nothing was passed, and logs `access control: none (defaulted)` at startup.
+Leave `getServerSideFilter` out of `arrangerRouter`'s options. The GraphQL router then applies `includeEverything`, the filter that keeps every document, records that it chose it because nothing was passed, and logs `access control: none (defaulted)` at startup.
 
 Every read still carries a filter, because the code has to tell two situations apart that would otherwise look identical:
 
 | Situation | What the read receives | Outcome |
 | --- | --- | --- |
-| The deployment decided nothing is restricted | `includeEverything`'s filter, recorded by the router | Every document is served |
+| The deployment decided nothing is restricted | `includeEverything`'s filter, recorded by the GraphQL router | Every document is served |
 | Code forgot to pass the restriction | No filter | The read is refused |
 
 So a deployment with no access control writes nothing, and a read path that loses the filter fails loudly instead of serving everything.
@@ -211,19 +211,19 @@ So a deployment with no access control writes nothing, and a read path that lose
 | Where | When |
 | --- | --- |
 | Returned from a callback: `return includeEverything(context);` | The callback allows this request without restricting it |
-| Passed to the router: `getServerSideFilter: includeEverything` | Optionally, to state that the deployment applies no access control. The startup log then reads `access control: none (explicit)` |
-| Passed to `getAllData` or `dataStream` as `getServerSideFilter` | In code that builds its own context without the router, for a deployment with no access control. See [Export routes](#export-routes) |
+| Passed to the GraphQL router: `getServerSideFilter: includeEverything` | Optionally, to state that the deployment applies no access control. The startup log then reads `access control: none (explicit)` |
+| Passed to `getAllData` or `dataStream` as `getServerSideFilter` | In code that builds its own context without the GraphQL router, for a deployment with no access control. See [Export routes](#export-routes) |
 
 `getDefaultServerSideFilter` is a deprecated alias for `includeEverything`, the same function. Both take the request context, so call them with it, or pass the function itself.
 
 ### Writing a callback
 
-**The callback must be synchronous, and must return a filter for every request it receives, including unauthenticated ones.** There is no "no filter" return value: an absent filter, or one holding an empty combination, an `all` with no values, a range with no bound, an exclusion with no value list, a clause naming no field or an entry that is not a SQON node anywhere, such as a hole in a list, would match broadly, so it is refused rather than applied. Each intent has its own value:
+**The callback must be synchronous, and must return a filter for every request it receives, including unauthenticated ones.** There is no "no filter" return value: an absent filter, or one holding an empty group, an `all` with no values, a range with no bound, an exclusion with no value list, a condition naming no field or an entry that is not a SQON node anywhere, such as a hole in a list, would match broadly, so it is refused rather than applied. Each intent has its own value:
 
 | Intent | Return |
 | --- | --- |
 | This request may see everything | `includeEverything(context)` |
-| This request may see nothing | an `in` clause with an empty `value` list |
+| This request may see nothing | an `in` condition with an empty `value` list |
 | This request may see some documents | a filter selecting those documents |
 
 ```ts
@@ -248,25 +248,25 @@ const getServerSideFilter: GetServerSideFilterFn<AppContext> = (context) => {
 const router = await arrangerRouter({ configs, getServerSideFilter });
 ```
 
-Note `fieldName`, not `field`. A content clause using any other key does not describe a field, so the router refuses the filter rather than apply a clause that restricts nothing.
+Note `fieldName`, not `field`. A condition whose `content` uses any other key does not describe a field, so the GraphQL router refuses the filter rather than apply a condition that restricts nothing.
 
-`user` stands for whatever the deployment's own authentication established. Set it on `res.locals` in middleware mounted before the router, and the callback reads it on every read path: it receives the application's own `res.locals` keys beneath the router's, which sit under `res.locals.arranger`, so a key the router or `graphqlOptions.context` also sets takes their value. `req.context` is a deprecated view of `res.locals.arranger`; see the [migration guide](../../docs/reference/08-Migration/v3.1.md#per-request-state-res-locals).
+`user` stands for whatever the deployment's own authentication established. Set it on `res.locals` in middleware mounted before the GraphQL router, and the callback reads it on every read path: it receives the application's own `res.locals` keys beneath the GraphQL router's, which sit under `res.locals.arranger`, so a key the GraphQL router or `graphqlOptions.context` also sets takes their value. `req.context` is a deprecated view of `res.locals.arranger`; see the [migration guide](../../docs/reference/08-Migration/v3.1.md#per-request-state-res-locals).
 
-The router rejects at construction a `getServerSideFilter` that is neither left out nor a non-async function, `null` included, naming what it received. A callback that throws, returns a promise, or returns no usable filter fails that request with an `AccessControlError`. A GraphQL client then receives the fixed text "The server could not apply its access control because of a problem in its configuration, not in this request.", while the full message and its cause are logged on the server under `access_control.evaluation_failed`.
+The GraphQL router rejects at construction a `getServerSideFilter` that is neither left out nor a non-async function, `null` included, naming what it received. A callback that throws, returns a promise, or returns no usable filter fails that request with an `AccessControlError`. The caller then receives the generic message "The server could not apply its access control because of a problem in its configuration, not in this request.", while the full message and its cause are logged on the server under `access_control.evaluation_failed`.
 
 ### How the filter applies
 
-The returned filter is composed with any client-provided SQON, and the client cannot remove or weaken it: composition happens after the client's filter is parsed, and a filter is required to survive to the query. It is applied to record, aggregation, set, network search and export queries.
+The returned filter is composed with the caller's filter, if any, and the caller cannot remove or weaken it: composition happens after the caller's filter is parsed, and a filter is required to survive to the query. It is applied to hits, aggregation, set, network search and export queries.
 
-Before the two are composed, every read path checks the client's own filter against SQON's schema, reading it node by node with `readSqon` from `@overture-stack/sqon`. A bucket's `filter_by_term` is checked the same way. `null`, an absent filter and `{}` mean no filter, and are never refused; where client filters are disabled, nothing is checked. Any other value the schema refuses, an object with keys but no `op` included, is refused as the client's mistake, naming the rule it broke and where: `BAD_USER_INPUT` from GraphQL, `400` from `/download`. The check reads the client's filter alone, never the server-side filter. In network search, this server's own catalogue applies the server-side filter evaluated for network search as well as its own, and checks only the client's filter; a remote node receives the client's filter composed with network search's.
+Before the two are composed, every read path checks the caller's own filter against SQON's schema, reading it node by node with `readSqon` from `@overture-stack/sqon`. A bucket's `filter_by_term` is checked the same way. `null`, an absent filter and `{}` mean no filter, and are never refused; where `disableFilters` is set, nothing is checked. Any other value the schema refuses, an object with keys but no `op` included, is refused as the caller's mistake, naming the rule it broke and where: `BAD_USER_INPUT` from GraphQL, `400` from `/download`. The check reads the caller's filter alone, never the server-side filter. In network search, this server's own catalogue applies the server-side filter evaluated for network search as well as its own, and checks only the caller's filter; a remote node receives the caller's filter composed with network search's.
 
 Aggregations are worth one note, because they are the case where "the filter is applied" is easy to assume and hard to see. A facet does not apply the caller's own filter on the field it is aggregating, so that selecting a value does not collapse that facet to the single value chosen. That exemption is for the caller's filter only; the server-side filter is re-applied to every aggregation, including one on the same field it restricts. So a facet on an access-controlled field shows only the values visible to that caller.
 
-In multicatalogue mode the filter is global: it applies to all catalogues mounted under this router instance.
+In multicatalogue mode the filter is global: it applies to all catalogues mounted under this GraphQL router instance.
 
-Where the filter restricts any record, each search of record queries, aggregations, saved sets and exports sends `allow_partial_search_results: false`, so a shard refusing the search fails the whole read. A filter that is `includeEverything`'s, alone or as every member of an `and`, restricts no record, and its searches leave partial results to the engine.
+Where the filter restricts any document, each search of hits queries, aggregations, saved sets and exports sends `allow_partial_search_results: false`, so a shard refusing the search fails the whole read. A filter that is `includeEverything`'s, alone or as every member of an `and`, restricts no document, and its searches leave partial results to the engine.
 
-The search engine limits how many clauses a query may hold. Where it refuses a read past that limit and the filter restricts any record, the read fails with an `AccessControlQueryTooLargeError`, whose message names the catalogue, and the server logs `access_control.query_too_large` with the catalogue, the read path and the engine's limit. Where the filter restricts none, the refusal is the request's own mistake, answered with the rule its filter broke: "The filter must compile to no more clauses than the search engine accepts." See [GraphQL errors](#graphql-errors) and [Export routes](#export-routes) for how each is answered.
+The search engine limits how many clauses a query may hold. Where it refuses a read past that limit and the filter restricts any document, the read fails with an `AccessControlQueryTooLargeError`, whose message names the catalogue, and the server logs `access_control.query_too_large` with the catalogue, the read path and the engine's limit. Where the filter restricts none, the refusal is the request's own mistake, answered with the rule its filter broke: "The filter must compile to no more clauses than the search engine accepts." See [GraphQL errors](#graphql-errors) and [Export routes](#export-routes) for how each is answered.
 
 ---
 
@@ -277,12 +277,12 @@ Each GraphQL error carries its `message`, its `locations` and `path` where it ha
 | Cause | `extensions.code` | `message` | Logged on the server as |
 | --- | --- | --- | --- |
 | The request's own mistake, such as a syntax or validation error, a variable of the wrong type, or batched operations the endpoint refuses | Apollo's own code, such as `GRAPHQL_PARSE_FAILED`, `GRAPHQL_VALIDATION_FAILED` or `BAD_USER_INPUT`, and `INTERNAL_SERVER_ERROR` for the few Apollo raises with no code of their own, such as refused batching | The error's own message, less any field-name suggestion | `graphql.invalid_request`, at info |
-| A filter breaking one of the router's rules, a SQON rule or the clause-limit rule above | `BAD_USER_INPUT` | The rule it broke | `graphql.invalid_request`, at info, with the rule's detail as its cause |
+| A filter breaking one of the GraphQL router's rules, a SQON rule or the clause-limit rule above | `BAD_USER_INPUT` | The rule it broke | `graphql.invalid_request`, at info, with the rule's detail as its cause |
 | Access control cannot be evaluated, an `AccessControlError` | The error's own code, `INTERNAL_SERVER_ERROR` unless it carries another | "The server could not apply its access control because of a problem in its configuration, not in this request." | `access_control.evaluation_failed` |
-| The search engine refused the read past its clause limit once the catalogue's access filter was applied, an `AccessControlQueryTooLargeError` | `ACCESS_CONTROL_QUERY_TOO_LARGE` | The error's own message, naming the catalogue | `access_control.query_too_large` |
+| The search engine refused the read past its clause limit once the catalogue's server-side filter was applied, an `AccessControlQueryTooLargeError` | `ACCESS_CONTROL_QUERY_TOO_LARGE` | The error's own message, naming the catalogue | `access_control.query_too_large` |
 | Anything else, a search engine's failure included | The error's own code, `INTERNAL_SERVER_ERROR` unless it carries another | "The request failed because of a problem on the server, not in the request." | `graphql.failed`, with the whole error and the catalogue |
 
-Network search answers each node's failures by the same rules, in that node's `errors`, logging a local node's server problem as `network.node_failed` and a filter's broken rule as `network.invalid_request`. A remote node's failure is answered with fixed text for its kind, and its URL, its own messages and the request's headers stay out of the answer:
+Network search answers each node's failures by the same rules, in that node's `errors`, logging a local node's server problem as `network.node_failed` and a filter's broken rule as `network.invalid_request`. A remote node's failure is answered with a generic message for its kind, and its URL, its own messages and the request's headers stay out of the answer:
 
 | A remote node | Its `errors` |
 | --- | --- |
@@ -297,7 +297,7 @@ The server logs each as `network.node_failed`, with the node's name, its URL, th
 
 ## Export routes
 
-The router serves exports at `POST /download`. An integration building its own export route uses the same two functions, which are public API:
+The GraphQL router serves exports at `POST /download`. An integration building its own export route uses the same two functions, which are public API:
 
 | Function | Import | Resolves to |
 | --- | --- | --- |
@@ -306,7 +306,7 @@ The router serves exports at `POST /download`. An integration building its own e
 
 ### Input is validated by the functions themselves
 
-`dataStream` checks `params`, and `getAllData` checks its `chunkSize`, `sort` and `sqon`, so an integration can hand `dataStream` the client's object whole. A broken rule rejects the call with an `InvalidExportRequestError` before any output:
+`dataStream` checks `params`, and `getAllData` checks its `chunkSize`, `sort` and `sqon`, so an integration can hand `dataStream` the caller's object whole. A broken rule rejects the call with an `InvalidExportRequestError` before any output:
 
 - `params.files` holds exactly one file object: this version exports one file per request.
 - The file's fields are read by name, `sqon`, `columns`, `sort`, `fileName`, `fileType`, `maxRows`, `chunkSize`, `uniqueBy` and `valueWhenEmpty`. Anything else in the file, or at the top level of `params`, is ignored and never used.
@@ -314,33 +314,35 @@ The router serves exports at `POST /download`. An integration building its own e
 - `sort`, for `dataStream` and `getAllData` alike, is an array of entries, each naming a non-empty `fieldName` and an `order` of `asc` or `desc`, in any case. Empty or absent keeps the default order, and an `_id` tiebreaker always follows.
 - A `sqon` that SQON's schema refuses, or that cannot be compiled into a query, is refused, naming the rule it broke where there is one.
 - A `maxRows` applies only when the catalogue allows custom row limits, and `0` asks for the configured limit. A configured limit that is unset or `0` exports every row.
-- An export cut short by the row limit is marked without changing the file: `getAllData`'s chunks carry `matchingTotal`, how many documents match the filter, and `truncated`, beside `hits` and `total`, which is capped at the limit, and `dataStream` returns `exportTotals()`, giving the same once the first row is formatted. The router's `/download` sends them as the `Arranger-Export-Truncated` and `Arranger-Export-Matching-Total` headers.
+- An export cut short by the row limit is marked without changing the file: `getAllData`'s chunks carry `matchingTotal`, how many documents match the filter, and `truncated`, beside `hits` and `total`, which is capped at the limit, and `dataStream` returns `exportTotals()`, giving the same once the first row is formatted. The GraphQL router's `/download` sends them as the `Arranger-Export-Truncated` and `Arranger-Export-Matching-Total` headers.
 
-### The filter comes from the router
+<a id="the-filter-comes-from-the-router"></a>
 
-Mount the router at the application's root and the export route after it, so every request has passed through the router's middleware, and pass the request's state as `ctx: res.locals`. The export then applies the router's recorded filter:
+### The filter comes from the GraphQL router
+
+Mount the GraphQL router at the application's root and the export route after it, so every request has passed through the GraphQL router's middleware, and pass the request's state as `ctx: res.locals`. The export then applies the GraphQL router's recorded filter:
 
 | Context | `getServerSideFilter` left out | `getServerSideFilter` passed |
 | --- | --- | --- |
-| Built by the router | The router's filter | The router's filter and the caller's together, so a caller can only narrow it |
+| Built by the GraphQL router | The GraphQL router's filter | The GraphQL router's filter and the caller's together, so a caller can only narrow it |
 | Built some other way | Refused, before any output | The caller's filter |
 
-On a context built some other way, pass the filter function this deployment's router is configured with, or `includeEverything` if the deployment applies no access control. Each callback is evaluated once per export, under the same rules as the router's.
+On a context built some other way, pass the filter function this deployment's GraphQL router is configured with, or `includeEverything` if the deployment applies no access control. Each callback is evaluated once per export, under the same rules as the GraphQL router's.
 
 ### Errors
 
 | Error | Means | Answer |
 | --- | --- | --- |
-| `InvalidExportRequestError`, from `./download` | The request broke a rule, the clause-limit rule included where no server-side filter restricts any record. Its message names the rule broken where there is one, and never a value carried by the request, so it is written for the client | `400`, with the error's message |
-| `AccessControlError`, from the package root | The deployment's access control could not be applied to the request | `500`, with a fixed text saying the problem is in the server's configuration, not in the request |
-| `AccessControlQueryTooLargeError`, from the package root | The search engine refused the export's search past its clause limit once the catalogue's access filter was applied. Its message is fixed text naming the catalogue, so it is written for the client | `500`, with the error's message |
-| Anything else | A server fault, such as a failed search | `500`, with a fixed text saying the problem is on the server, not in the request |
+| `InvalidExportRequestError`, from `./download` | The request broke a rule, the clause-limit rule included where no server-side filter restricts any document. Its message names the rule broken where there is one, and never a value carried by the request, so it is written for the caller | `400`, with the error's message |
+| `AccessControlError`, from the package root | The deployment's access control could not be applied to the request | `500`, with a generic message saying the problem is in the server's configuration, not in the request |
+| `AccessControlQueryTooLargeError`, from the package root | The search engine refused the export's search past its clause limit once the catalogue's server-side filter was applied. It carries a generic message naming the catalogue, so its message is written for the caller | `500`, with the error's message |
+| Anything else | A server fault, such as a failed search | `500`, with a generic message saying the problem is on the server, not in the request |
 
-Answer each as plain text, and log the error itself on the server. Only an `InvalidExportRequestError`'s or an `AccessControlQueryTooLargeError`'s message is written for the client; any other error's message, and every error's cause, is written for the log. An `AccessControlQueryTooLargeError` carries `catalogue`, `readPath` and `clauseLimit`, which `/download` logs as `access_control.query_too_large`, the event GraphQL logs for the same refusal.
+Answer each as plain text, and log the error itself on the server. Only an `InvalidExportRequestError`'s or an `AccessControlQueryTooLargeError`'s message is written for the caller; any other error's message, and every error's cause, is written for the log. An `AccessControlQueryTooLargeError` carries `catalogue`, `readPath` and `clauseLimit`, which `/download` logs as `access_control.query_too_large`, the event GraphQL logs for the same refusal.
 
 ### Joining the output to the response
 
-Join `output` to the response with `stream.pipeline`, which aborts the response when the export fails partway and stops the export when the client disconnects. `output` emits `'error'` on any failure after the call resolves: an export ends with its error when a row cannot be formatted, in JSON as in TSV. A client leaving ends the pipeline with an `ERR_STREAM_PREMATURE_CLOSE` error, which is no fault of the server's. A search failing after the client has left reaches no reader, so `getAllData` logs it as `download.stream_failed`.
+Join `output` to the response with `stream.pipeline`, which aborts the response when the export fails partway and stops the export when the caller disconnects. `output` emits `'error'` on any failure after the call resolves: an export ends with its error when a row cannot be formatted, in JSON as in TSV. A caller leaving ends the pipeline with an `ERR_STREAM_PREMATURE_CLOSE` error, which is no fault of the server's. A search failing after the caller has left reaches no reader, so `getAllData` logs it as `download.stream_failed`.
 
 The package declares `res.locals.arranger` on Express's `Locals`, so a TypeScript version of this example needs no declarations of its own. An export route still passing the deprecated `ctx: req.context` keeps working where no access control is configured; with access control, the callback then sees no key recorded at the root of `res.locals` and treats the export as a request carrying no identity, by its own rule; pass `res.locals`.
 
@@ -356,7 +358,7 @@ const app = express();
 app.use(await arrangerRouter({ configs }));
 
 // The rule broken for an invalid request, and the refusal of a search past the engine's clause limit, both
-// written for the client; fixed text for anything else.
+// written for the caller; a generic message for anything else.
 const failureText = (error) => {
 	if (error instanceof InvalidExportRequestError || error?.name === 'AccessControlQueryTooLargeError') {
 		return error.message;
@@ -390,7 +392,7 @@ app.post('/export', express.json(), async (req, res) => {
 });
 ```
 
-The router's own `/download` goes further: it holds its response headers until the first row is formatted, so a failure on the first search, or on formatting the first row, still answers with an error status. A body its form parser refuses is answered with its rule's fixed text, as plain text, with the parser's own `4xx` status, and logged as `download.invalid_request`. A successful download carries `X-Content-Type-Options: nosniff`. A client leaving before the export ends is logged at info as `download.client_disconnected`, and any other failure after output has started as `download.stream_failed`.
+The GraphQL router's own `/download` goes further: it holds its response headers until the first row is formatted, so a failure on the first search, or on formatting the first row, still answers with an error status. A body its form parser refuses is answered with its rule's message, as plain text, with the parser's own `4xx` status, and logged as `download.invalid_request`. A successful export carries `X-Content-Type-Options: nosniff`. A caller leaving before the export ends is logged at info as `download.client_disconnected`, and any other failure after output has started as `download.stream_failed`.
 
 ---
 
@@ -421,7 +423,7 @@ What a read fails with when access control cannot be evaluated for it. See [Expo
 
 ### `AccessControlQueryTooLargeError`, `ACCESS_CONTROL_QUERY_TOO_LARGE_CODE`
 
-What a read fails with when the search engine refuses it past its clause limit once the catalogue's access filter is applied, and the GraphQL error code it is answered with. See [GraphQL errors](#graphql-errors) and [Export routes](#export-routes).
+What a read fails with when the search engine refuses it past its clause limit once the catalogue's server-side filter is applied, and the GraphQL error code it is answered with. See [GraphQL errors](#graphql-errors) and [Export routes](#export-routes).
 
 ### `resolveCatalogueFields(mapping, extendedFields)`
 
@@ -444,4 +446,4 @@ import type { SearchClient, SupportedClientTypes } from '@overture-stack/arrange
 | Import path                                        | Contents                                                                    |
 | -------------------------------------------------- | --------------------------------------------------------------------------- |
 | `@overture-stack/arranger-graphql-router/utils`    | `getAllData`, public API for an integration's own export route; see [Export routes](#export-routes). The other utilities, such as `ajax` and `runGraphQLQuery`, are internal and not part of the stable API. |
-| `@overture-stack/arranger-graphql-router/download` | `dataStream` and `InvalidExportRequestError`, public API for an integration's own export route; see [Export routes](#export-routes). The default export is the router's own `/download` routes. |
+| `@overture-stack/arranger-graphql-router/download` | `dataStream` and `InvalidExportRequestError`, public API for an integration's own export route; see [Export routes](#export-routes). The default export is the GraphQL router's own `/download` routes. |

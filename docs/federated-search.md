@@ -2,15 +2,15 @@
 sidebar_position: 6
 ---
 
-# Arranger Federated search
+# Arranger network search
 
 Arranger can answer a single query using data held on several Arranger servers at once. Each server keeps its own index and never ships documents anywhere; only aggregate counts cross the wire. The querying server merges those counts into one response.
 
-The feature has three names in the codebase and in older documentation: **federated search**, **network search**, and **network aggregation**. They all mean this feature. Configuration and GraphQL field names use `network`.
+Earlier documentation called this feature **federated search**. Configuration and GraphQL field names use `network`.
 
 :::info Aggregates only
 
-Federated search returns **counts, not documents**. You get per-field bucket counts and a total hit count per node. There is no federated `hits` list: a user cannot page through records held on a remote node through the federated query. Point them at that node's own portal for record-level access.
+Network search returns **counts, not documents**. You get per-field bucket counts and a total hit count per node. There is no network `hits` list: a user cannot page through documents held on a remote node through network search. Point them at that node's own portal for document-level access.
 
 :::
 
@@ -18,15 +18,15 @@ Federated search returns **counts, not documents**. You get per-field bucket cou
 
 ## When to use it
 
-Use federated search when several organisations each run their own Arranger over their own data, and you want one portal that reports totals across all of them without any organisation handing over its records.
+Use network search when several organizations each run their own Arranger over their own data, and you want one portal that reports totals across all of them without any organization handing over its documents.
 
-A typical arrangement: each site runs a normal Arranger server, and one of them (or a separate server) additionally carries a `network` configuration listing the others. That server exposes the federated query. Sites remain independent, each controlling its own index, access rules, and uptime.
+A typical arrangement: each site runs a normal Arranger server, and one of them (or a separate server) additionally carries a `network` configuration listing the others. That server exposes network search. Sites remain independent, each controlling its own index, access rules, and uptime.
 
 ---
 
 ## How it works
 
-**At startup**, the querying server contacts every remote node listed in its `network` configuration and asks which aggregation fields that node has, using a GraphQL `__type` introspection query against `<documentType>Aggregations`. It builds the federated schema from the **union** of the fields discovered across all nodes, plus the local node's own fields.
+**At startup**, the querying server contacts every remote node listed in its `network` configuration and asks which aggregation fields that node has, using a GraphQL `__type` introspection query against `<documentType>Aggregations`. It builds the network search schema from the **union** of the fields discovered across all nodes, plus the local node's own fields.
 
 **Per query**, the server:
 
@@ -39,13 +39,13 @@ All node requests run concurrently, and one node failing does not fail the query
 
 ### Field discovery is a union, not an intersection
 
-A field present on only one node still appears in the federated schema. When a node does not have a requested field, that node contributes a single sentinel bucket instead:
+A field present on only one node still appears in the network search schema. When a node does not have a requested field, that node contributes a single sentinel bucket instead:
 
 ```json
 { "key": "___aggregation_not_available___", "doc_count": 4210 }
 ```
 
-`doc_count` is that node's total hits for the query. This keeps the arithmetic honest: the merged buckets plus the sentinel bucket account for every matching document across the network, so an interface can show "4,210 records at Node B, not broken down by this field" rather than silently under-reporting.
+`doc_count` is that node's total hits for the query. This keeps the arithmetic honest: the merged buckets plus the sentinel bucket account for every matching document across the network, so an interface can show "4,210 documents at Node B, not broken down by this field" rather than silently under-reporting.
 
 :::warning Nodes must agree on field names
 
@@ -94,12 +94,12 @@ Add a `network.json` to the catalogue's configuration directory, alongside `base
 }
 ```
 
-| Field                            | Required                   | Description                                                                                                                                                                                                                      |
-| -------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `localNode.displayName`          | yes, to include local data | Label for this server's own catalogue in the results. Omit the whole `localNode` block to federate over remote nodes only.                                                                                                       |
-| `localNode.nodeId`               | recommended                | Stable identifier, used by `nodesFilter`.                                                                                                                                                                                        |
-| `remoteNodes[].displayName`      | yes                        | Label for this node in the results. Also used to match responses back to nodes, so keep it unique across the network.                                                                                                            |
-| `remoteNodes[].documentType`     | yes                        | The remote catalogue's `documentType`, meaning its root GraphQL field (for example `file`). Arranger appends `Aggregations` to this value during field discovery, so give the bare document type, not an aggregations type name. |
+| Field                            | Required                   | Description                                                                                                                                                                                                                 |
+| -------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `localNode.displayName`          | yes, to include local data | Label for this server's own catalogue in the results. Omit the whole `localNode` block to search remote nodes only.                                                                                                         |
+| `localNode.nodeId`               | recommended                | Stable identifier, used by `nodesFilter`.                                                                                                                                                                                   |
+| `remoteNodes[].displayName`      | yes                        | Label for this node in the results. Also used to match responses back to nodes, so keep it unique across the network.                                                                                                       |
+| `remoteNodes[].documentType`     | yes                        | The remote node's `documentType`, meaning its root GraphQL field (for example `file`). Arranger appends `Aggregations` to this value during field discovery, so give the bare document type, not an aggregations type name. |
 | `remoteNodes[].graphqlUrl`       | yes                        | The remote Arranger's GraphQL endpoint.                                                                                                                                                                                          |
 | `remoteNodes[].nodeId`           | recommended                | Stable identifier, used by `nodesFilter`.                                                                                                                                                                                        |
 | `remoteNodes[].requests.headers` | no                         | Header names to forward to this node. **Replaces** `remoteRequests.headers` for this node rather than adding to it.                                                                                                              |
@@ -143,7 +143,7 @@ const router = await arrangerRouter({
 
 Field discovery uses a GraphQL `__type` query. A remote node running with [`disableGraphQLIntrospection`](./reference/07-feature-flags.md) set to `true` fails discovery and is reported as an errored node for the lifetime of the querying server's process.
 
-This matters because `disableGraphQLIntrospection` defaults to `true` when `NODE_ENV=production`. **Any node serving as a remote target in a federated deployment must explicitly set it to `false`.** Replacing this dependency with the REST [Introspection API](./reference/05-introspection.md) is tracked as tech debt.
+This matters because `disableGraphQLIntrospection` defaults to `true` when `NODE_ENV=production`. **Any server serving as a remote node in network search must explicitly set it to `false`.** Replacing this dependency with the REST [Introspection API](./reference/05-introspection.md) is tracked as tech debt.
 
 ---
 
@@ -205,13 +205,13 @@ Nodes are sorted by `name`, so local and remote nodes interleave rather than gro
 
 ## Node status and failures
 
-Federated search degrades rather than failing. There are three distinct failure points.
+Network search degrades rather than failing. There are three distinct failure points.
 
 **Startup discovery failure.** A node was unreachable, or returned an unusable schema, when the server booted. The server logs the reason, starts anyway, and reports that node in `nodes` with `status: "ERROR"` and `hits: 0`. There is no runtime retry: the node stays errored until the querying server restarts.
 
 **Query-time failure.** A node was reachable at startup but failed or timed out on this query. It appears with `status: "ERROR"`, `hits: 0`, and the error message. Every other node's data is still returned.
 
-**No fields anywhere.** If no node exposes any supported aggregation field, the federated schema cannot be built. The server logs an error and starts **without** the `network` field on the schema, so federated queries fail schema validation. Check that remote nodes allow introspection and that their `documentType` values are correct.
+**No fields anywhere.** If no node exposes any supported aggregation field, the network search schema cannot be built. The server logs an error and starts **without** the `network` field on the schema, so network search queries fail schema validation. Check that remote nodes allow introspection and that their `documentType` values are correct.
 
 Because a failed node reports `hits: 0` rather than an absence, an interface that sums `hits` across `nodes` silently under-counts during an outage. Read `status` before presenting network totals as complete.
 
@@ -219,9 +219,9 @@ Because a failed node reports `hits: 0` rather than an absence, an interface tha
 
 ## Limitations
 
-- **Categorical fields only.** Only the `Aggregations` type federates. Numeric and date fields, which Arranger exposes as `NumericAggregations`, are excluded from the federated schema entirely: they do not appear under `network.aggregations` even when every node has them.
+- **Categorical fields only.** Only fields of the `Aggregations` type take part in network search. Numeric and date fields, which Arranger exposes as `NumericAggregations`, are excluded from the network search schema entirely: they do not appear under `network.aggregations` even when every node has them.
 - **No document-level results.** Counts only. See the note at the top of this page.
-- **One local node.** A server contributes at most one of its own catalogues to the network. Federating multiple local catalogues from a multicatalogue server is not yet supported.
+- **One local node.** A server contributes at most one of its own catalogues to the network. Including multiple local catalogues from a multicatalogue server is not yet supported.
 - **Version parity is assumed.** Nodes are expected to run compatible Arranger versions. There is no capability negotiation and no version check at startup.
 - **No live health monitoring.** Node status reflects the current query and the startup discovery result. Nothing polls nodes in between.
 
@@ -229,7 +229,7 @@ Because a failed node reports `hits: 0` rather than an absence, an interface tha
 
 ## In the interface
 
-[Arranger Charts](./charts.md) includes `NetworkNodesChart`, a bar chart of hit counts per node that reads `network.nodes` from the federated response. Charts using the network query accept a `networkNodesFilter` array, passed through as the `nodesFilter` argument, letting a portal offer per-node toggles.
+[Arranger Charts](./charts.md) includes `NetworkNodesChart`, a bar chart of hit counts per node that reads `network.nodes` from the network search response. Charts using the network query accept a `networkNodesFilter` array, passed through as the `nodesFilter` argument, letting a portal offer per-node toggles.
 
 ---
 

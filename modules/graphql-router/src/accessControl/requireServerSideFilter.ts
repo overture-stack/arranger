@@ -4,7 +4,7 @@ import { AccessControlError } from './AccessControlError.js';
 
 const INTENT_ADVICE =
 	'To allow a request without restricting it, return `includeEverything(context)`. ' +
-	'A deployment with no access control passes nothing to the router as `getServerSideFilter`.';
+	'A deployment with no access control passes nothing to the GraphQL router as `getServerSideFilter`.';
 
 const DENY_ADVICE = 'To deny a request, return a filter that matches nothing (an `in` with an empty value list).';
 
@@ -27,15 +27,15 @@ export type BroadPart = {
 const refusalFor = ({ kind, operator, position, usesField }: BroadPart): string => {
 	const problem = {
 		all:
-			`holds an 'all' clause with an empty value list at ${position}, which the compiler reads as an ` +
-			'empty combination, matching every document.',
-		combination: `holds an empty '${String(operator)}' combination at ${position}, and an empty combination matches every document. Remove it.`,
+			`holds an 'all' condition with an empty value list at ${position}, which the compiler reads as an ` +
+			'empty group, matching every document.',
+		combination: `holds an empty '${String(operator)}' group at ${position}, and an empty group matches every document. Remove it.`,
 		field: usesField
-			? `holds a clause naming no field at ${position}: it uses \`field\`, where SQON names a clause's field \`fieldName\`. A clause naming no field restricts nothing.`
-			: `holds a clause naming no field at ${position}, and a clause naming no field restricts nothing.`,
-		node: `holds an entry at ${position} that is not a SQON node, which the compiler drops, leaving an empty combination.`,
-		range: `holds a '${String(operator)}' clause with no bound at ${position}, and a range with no bound matches every document that has the field.`,
-		value: `holds a '${String(operator)}' clause with no value list at ${position}, which compiles to excluding only empty values and so matches nearly every document.`,
+			? `holds a condition naming no field at ${position}: it uses \`field\`, where SQON names a condition's field \`fieldName\`. A condition naming no field restricts nothing.`
+			: `holds a condition naming no field at ${position}, and a condition naming no field restricts nothing.`,
+		node: `holds an entry at ${position} that is not a SQON node, which the compiler drops, leaving an empty group.`,
+		range: `holds a '${String(operator)}' condition with no bound at ${position}, and a range with no bound matches every document that has the field.`,
+		value: `holds a '${String(operator)}' condition with no value list at ${position}, which compiles to excluding only empty values and so matches nearly every document.`,
 	}[kind];
 
 	return `The server-side filter ${problem} ${DENY_ADVICE} ${INTENT_ADVICE}`;

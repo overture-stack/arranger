@@ -1541,7 +1541,7 @@ suite('download', () => {
 			assertPlainTextError(response, 400);
 			assert.equal(
 				response.text,
-				`The export filter could not be compiled: A filter's pivot must name a nested field of this catalogue; it requires the filter's conditions to hold for the same nested object.`,
+				`The export filter could not be compiled: A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.`,
 			);
 		});
 	});
@@ -1629,7 +1629,7 @@ suite('download', () => {
 						assertPlainTextError(response, 500, ['donor_internal']);
 						assert.equal(
 							response.text,
-							'The download failed because of a problem on the server, not in the request.',
+							'The export failed because of a problem on the server, not in the request.',
 						);
 					} finally {
 						consoleCapture.restore();
@@ -1728,7 +1728,7 @@ suite('download', () => {
 
 	suite('the search engine refusing an export past its clause limit', () => {
 		const QUERY_TOO_LARGE_MESSAGE =
-			'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s access filter was applied.';
+			'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s server-side filter was applied.';
 		const CLAUSE_LIMIT_RULE = 'The filter must compile to no more clauses than the search engine accepts.';
 
 		for (const [description, failure] of [

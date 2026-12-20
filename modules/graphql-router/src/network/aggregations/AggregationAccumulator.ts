@@ -159,7 +159,7 @@ const emptyAggregation = (hits: number): NetworkAggregation => ({
 
 /**
  * Combines returned aggregations from network queries into single accumulated aggregation.
- * ALL_NETWORK_AGGREGATION_TYPES_MAP should be initialised before using this function
+ * ALL_NETWORK_AGGREGATION_TYPES_MAP should be initialized before using this function
  *
  * @param
  */
@@ -174,7 +174,7 @@ const resolveAggregations = ({ data, accumulator, requestedFields }: ResolveAggr
 		const type = ALL_NETWORK_AGGREGATION_TYPES_MAP.get(requestedField);
 		if (type === undefined) {
 			console.log(
-				'Could not find aggregation type.\nPlease ensure ALL_NETWORK_AGGREGATION_TYPES_MAP is initialised.',
+				'Could not find aggregation type.\nPlease ensure ALL_NETWORK_AGGREGATION_TYPES_MAP is initialized.',
 			);
 			return;
 		}

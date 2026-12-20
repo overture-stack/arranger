@@ -251,14 +251,14 @@ suite('compileFilter refusing an empty combination anywhere in the server-side f
 		const { message } = refusalFor(filter);
 
 		// Then the message says where the empty combination is, and carries none of the filter's fields or values
-		assert.match(message, /empty 'or' combination at content\[1\]\.content\[1\]/);
+		assert.match(message, /empty 'or' group at content\[1\]\.content\[1\]/);
 		assert.doesNotMatch(message, /DO1|donor|study/);
 	});
 
 	test('names the root when the whole filter is one empty combination', () => {
 		// Given a filter that is itself an empty and
 		// When it is refused, Then the message places the empty combination at the root
-		assert.match(refusalFor(emptyCombination('and')).message, /empty 'and' combination at the root/);
+		assert.match(refusalFor(emptyCombination('and')).message, /empty 'and' group at the root/);
 	});
 
 	test('tells the callback to remove the empty combination, or to deny with a filter that matches nothing', () => {
@@ -488,7 +488,7 @@ suite('compileFilter refusing a range with no values in the server-side filter',
 
 			// Then it is an access-control error naming where the empty list sits, never the filter's fields
 			assert.equal(refusal.name, 'AccessControlError', refusal.message);
-			assert.match(refusal.message, /clause with no bound at content\[1\]/);
+			assert.match(refusal.message, /condition with no bound at content\[1\]/);
 			assert.doesNotMatch(refusal.message, /\bage\b|study/);
 		});
 	}
@@ -550,7 +550,7 @@ suite('compileFilter refusing a range with no values in the server-side filter',
 
 			// Then the refusal names a clause with no bound and places it
 			assert.equal(refusal.name, 'AccessControlError', refusal.message);
-			assert.match(refusal.message, /clause with no bound at content\[1\]/);
+			assert.match(refusal.message, /condition with no bound at content\[1\]/);
 		});
 	}
 

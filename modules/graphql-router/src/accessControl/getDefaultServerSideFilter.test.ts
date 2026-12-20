@@ -161,7 +161,7 @@ suite('accessControl/getDefaultServerSideFilter, the deprecated alias of include
 	test('compileFilter rejects an empty combination', () => {
 		assert.throws(
 			() => compileFilter({ clientSideFilter: undefined, serverSideFilter: { op: 'and', content: [] } }),
-			/empty 'and' combination/,
+			/empty 'and' group/,
 		);
 	});
 

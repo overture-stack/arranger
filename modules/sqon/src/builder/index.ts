@@ -71,7 +71,7 @@ const assertFieldName: (fieldName: unknown) => asserts fieldName is string = (fi
 		return;
 	}
 
-	throw new TypeError("A filter's fieldName must be a non-empty string.");
+	throw new TypeError("A condition's fieldName must be a non-empty string.");
 };
 
 /** @throws {TypeError} unless `pivot` is absent, `null`, or a string naming a nested field. */
@@ -114,13 +114,13 @@ const toListedValues = (op: string, value: unknown): SqonScalar[] => {
 
 	if (values.every(isScalar)) {
 		if (op === 'all' && values.length === 0) {
-			throw new RangeError('An all filter takes at least one value.');
+			throw new RangeError('An all condition takes at least one value.');
 		}
 
 		return values;
 	}
 
-	throw new TypeError("Each value in a filter's value list must be a string, a finite number or a boolean.");
+	throw new TypeError("Each value in a condition's value list must be a string, a finite number or a boolean.");
 };
 
 /**
@@ -146,10 +146,12 @@ const makeWildcardLeaf = (fieldNames: unknown, value: unknown): SqonNode => {
 			return { op: 'wildcard', content: { fieldNames: names, value } };
 		}
 
-		throw new TypeError("A wildcard filter's pattern must be a non-empty string.");
+		throw new TypeError("A wildcard condition's pattern must be a non-empty string.");
 	}
 
-	throw new TypeError("A wildcard filter's fieldNames must list at least one field name, each a non-empty string.");
+	throw new TypeError(
+		"A wildcard condition's fieldNames must list at least one field name, each a non-empty string.",
+	);
 };
 
 /**
@@ -331,7 +333,7 @@ export type SqonBuilderHandle = {
 	 * Remove a field filter that exactly matches the given node's `op`, `fieldName`, `pivot`, and value set
 	 * (value order is ignored), from the root conjuncts as `removeFilter` reads them. Any other root is left whole.
 	 *
-	 * @throws {TypeError} when `filter` is not a field filter, a leaf naming its field with `content.fieldName`.
+	 * @throws {TypeError} when `filter` is not a condition naming its field with `content.fieldName`.
 	 */
 	removeExactFilter: (filter: SqonFieldFilter) => SqonBuilderHandle;
 
@@ -429,7 +431,7 @@ const createBuilder = (sqon: SqonNode): SqonBuilderHandle => {
 			return createBuilder(isMatch(_sqon) ? emptySqon() : _sqon);
 		}
 
-		throw new TypeError('removeExactFilter takes a field filter: a leaf naming its field with content.fieldName.');
+		throw new TypeError('removeExactFilter takes a condition naming its field with content.fieldName.');
 	};
 
 	const removeFilter = (fieldName: string, op?: SqonFieldFilterKey, value?: SqonScalarOrArray): SqonBuilderHandle => {

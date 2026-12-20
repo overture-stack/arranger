@@ -23,7 +23,7 @@ OpenSearch maintains API compatibility with Elasticsearch 7.x, so query syntax a
     - SQON integration for human-readable and machine-processable search queries
 - **Model-Agnostic:** Works with any properly structured OpenSearch or Elasticsearch index.
 - **Integration-Ready:** The search API integrates with any web front end; a React component library is included for building search UIs.
-- **Federated Search:** One query can report aggregate counts across several independently operated Arranger servers. Each site keeps its own index and records; only counts cross the wire. See [Federated search](./federated-search.md).
+- **Network Search:** One query can report aggregate counts across several independently operated Arranger servers. Each site keeps its own index and documents; only counts cross the wire. See [Network search](./federated-search.md).
 
 ## System Architecture
 
@@ -133,11 +133,11 @@ You're building an API client, pipeline, or script that sends queries to Arrange
 
 ---
 
-**Federating across several Arranger servers**
+**Searching across several Arranger servers**
 
-Multiple organisations each run their own Arranger, and you want one portal reporting totals across all of them.
+Multiple organizations each run their own Arranger, and you want one portal reporting totals across all of them.
 
-1. [Federated search](./federated-search.md): how federation works, configuration, the query shape, and its limitations
+1. [Network search](./federated-search.md): how network search works, configuration, the query shape, and its limitations
 2. [Catalogue configuration](./reference/01-arranger-configs.md): the per-catalogue files needed by each participating node
 3. [Feature flags](./reference/07-feature-flags.md): `disableGraphQLIntrospection` must be `false` on every remote node
 4. [Arranger Charts](./charts.md): `NetworkNodesChart` for showing per-node hit counts

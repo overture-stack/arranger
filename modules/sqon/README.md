@@ -62,7 +62,7 @@ function parseFilter(raw: unknown): SqonNode {
 
 **`SqonBuilder.from()` also normalizes operator aliases.** The schema accepts legacy aliases
 (`=`, `>=`, `filter`, etc., see `SQON_OP_ALIASES`) so existing serialized SQONs keep validating, but
-`SqonBuilder.from()` rewrites every leaf's `op` to its canonical form (`in`, `gte`, `wildcard`, ...)
+`SqonBuilder.from()` rewrites every condition's `op` to its canonical form (`in`, `gte`, `wildcard`, ...)
 before you ever see it. If you switch on `node.op` after parsing, go through `SqonBuilder.from()`,
 not `SqonSchema.parse()` directly: the raw schema validates aliases but does not rewrite them, so a
 switch that only checks canonical strings can accept a query that then silently falls through to an
@@ -73,7 +73,7 @@ to use `SqonSchema.parse()` without the builder.
 
 `readSqon(sqon)` checks a SQON against the schema one node at a time and returns a reading: one visit per
 node, in written order, each saying where its node sits. Code that walks a SQON reads it through `readSqon`
-rather than descending `content` itself, so a root that is a single leaf, an empty group and an aliased
+rather than descending `content` itself, so a root that is a single condition, an empty group and an aliased
 operator all reach that code: the first two as written, and the alias under its canonical operator, its node
 unchanged. No node is skipped. The terms used here are defined under [Terms](#terms).
 
@@ -100,14 +100,14 @@ const { visits } = readSqon(sqon);
 
 Each visit also carries `node`, the input's own object by reference; `pivot`, the node's own pivot or `null`;
 `parentIndex`; and `childIndexes`, its children's indexes in written order. `kind` narrows `node` and `op`: a
-group's node is a `SqonCombination`, and a leaf's node is a `SqonLeaf` and its `op` a field operator.
+group's node is a `SqonCombination`, and a condition's node is a `SqonLeaf` and its `op` a field operator.
 
 - **Total, or refused.** `readSqon` accepts exactly what `SqonSchema` accepts, aliases included, and throws a
   `SqonReadError` for anything else. It never returns part of a reading.
 - **Every node, once, in written order.** Visits are pre-order, children in written order, the root at
   index 0. `readSqon` takes no options, so nothing can be skipped, filtered or stopped early.
 - **Polarity and ancestry on every visit.** Each visit carries `negations`, how many enclosing groups are
-  `not`, and the `op` and `pivot` of each enclosing group in `ancestors`, so code collecting the leaves on
+  `not`, and the `op` and `pivot` of each enclosing group in `ancestors`, so code collecting the conditions on
   a field can tell which are negated and which hold only within a pivoted group.
 - **Empty groups as written.** An empty `and`, `or` or `not` is one visit with no children, wherever it sits.
   The reader never drops, flattens or rewrites one; see [Empty groups](#empty-groups) for what one means.
@@ -118,17 +118,17 @@ A `SqonReadError` names the rule broken in `problem`, and where in `location`, a
 list indexes, such as `['content', 1, 'op']`. Its message says both and never repeats a value from the SQON, so it
 can be shown to whoever sent the SQON.
 
-| `problem`  | The SQON holds                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `content`  | A group whose `content` is not a list                                                                                                                                     |
-| `depth`    | More than `SQON_MAX_DEPTH` JSON levels; checked before anything else                                                                                                      |
-| `leaf`     | A leaf refused by its operator's schema: a `null` value, a `between` without exactly two values, an `all` with none, no `fieldName`, or a `wildcard` without `fieldNames` |
-| `node`     | A node that is not an object, such as `null`, a string or a list                                                                                                          |
-| `operator` | No `op`, or one outside SQON's operators and their aliases, such as `nand` or `AND`                                                                                       |
-| `pivot`    | A `pivot` that is neither a string nor `null`                                                                                                                             |
+| `problem`  | The SQON holds                                                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `content`  | A group whose `content` is not a list                                                                                                                                          |
+| `depth`    | More than `SQON_MAX_DEPTH` JSON levels; checked before anything else                                                                                                           |
+| `leaf`     | A condition refused by its operator's schema: a `null` value, a `between` without exactly two values, an `all` with none, no `fieldName`, or a `wildcard` without `fieldNames` |
+| `node`     | A node that is not an object, such as `null`, a string or a list                                                                                                               |
+| `operator` | No `op`, or one outside SQON's operators and their aliases, such as `nand` or `AND`                                                                                            |
+| `pivot`    | A `pivot` that is neither a string nor `null`                                                                                                                                  |
 
-`foldSqon(reading, { group, leaf })` folds a reading bottom-up into a value of your own: each leaf
-once, and each group once with its children's results in written order. It refuses with a `TypeError` anything without the mark `readSqon` sets, which a copy of a reading or of its visits lacks, and any reading whose visits do not form one tree: `childIndexes` that loop, repeat, point past the last visit or leave a visit out, or nesting deeper than any SQON `readSqon` accepts. The mark is registered through `Symbol.for`, so a reading from another copy of this package, such as its CommonJS build, folds.
+`foldSqon(reading, { group, leaf })` folds a reading bottom-up into a value of your own: each condition
+once through `leaf`, and each group once through `group`, with its children's results in written order. It refuses with a `TypeError` anything without the mark `readSqon` sets, which a copy of a reading or of its visits lacks, and any reading whose visits do not form one tree: `childIndexes` that loop, repeat, point past the last visit or leave a visit out, or nesting deeper than any SQON `readSqon` accepts. The mark is registered through `Symbol.for`, so a reading from another copy of this package, such as its CommonJS build, folds.
 
 ```ts
 import { foldSqon, readSqon } from '@overture-stack/sqon';
@@ -142,15 +142,15 @@ const shape = foldSqon<string>(readSqon(sqon), {
 
 #### Using a reading in access control
 
-- **Rewrite only the client's filter.** Logic that drops or changes nodes, such as a facet leaving out its
-  own field, applies to the filter the client sent. The access filter is joined afterwards with `and`, whole and
+- **Rewrite only the caller's filter.** Logic that drops or changes nodes, such as a facet leaving out its
+  own field, applies to the filter the caller sent. The server-side filter is joined afterwards with `and`, whole and
   unchanged. Compiling and normalizing it are not rewriting it.
 - **Remove only what cannot widen the filter past its purpose.** Dropping a root conjunct leaves the rest
-  meaning what it meant; dropping a leaf under a `not`, or inside a pivoted group, does not. Read
+  meaning what it meant; dropping a condition under a `not`, or inside a pivoted group, does not. Read
   `negations` and the ancestors' pivots before removing anything, and leave whole any group you cannot rewrite
   soundly.
-- **Decide what an empty group means by [Empty groups](#empty-groups).** The reader only reports one. Refuse an
-  access filter that holds one anywhere, since an empty group matches everything.
+- **Decide what an empty group means by [Empty groups](#empty-groups).** The reader only reports one. Refuse a
+  server-side filter that holds one anywhere, since an empty group matches everything.
 - **Express a denial yourself.** Answer a principal with no access with
   [`SqonBuilder.matchNothing(fieldName)`](#match-none-filters) before any filter is built; never rely on the
   reader to refuse one.
@@ -161,10 +161,11 @@ Each of these words has one meaning throughout this package's API and documentat
 
 | Term            | Means                                                                                                                                                                                                                   | Not to be confused with                                                                                                                                                                         |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| condition       | One test on a field, such as an `in`, or for a `wildcard` on several fields at once. Its node is a `SqonLeaf`                                                                                                           | "filter", which means a whole SQON; an Usher category's condition, which is a whole SQON                                                                                                        |
 | group           | A `SqonCombination`: an `and`, `or` or `not` around a list of nodes, which may be empty                                                                                                                                 |                                                                                                                                                                                                 |
 | item under test | The one item of a pivot's path that a pivoted group is tested against at a time: its conditions on the path must be met by that same item. Where the path holds no item, the group is tested once with none             | a nested field's items as a whole, which a condition off the path, or a `some-not-in`, reads                                                                                                    |
-| leaf            | A `SqonLeaf`: one test on one or more fields, such as an `in` or a `wildcard`. Arranger's documentation calls it a filter clause                                                                                        | "filter", which the codebase also uses for a whole SQON; an Usher category's condition, which is a whole SQON                                                                                   |
-| negations       | How many of the groups enclosing a node are `not`                                                                                                                                                                       | a `not-in` or `some-not-in` leaf's own negation, which `negations` does not count                                                                                                               |
+| leaf            | `SqonLeaf`, the type of a condition's node, and the `kind` of a condition's visit and description                                                                                                                       | a condition, the word used in prose                                                                                                                                                             |
+| negations       | How many of the groups enclosing a node are `not`                                                                                                                                                                       | a `not-in` or `some-not-in` condition's own negation, which `negations` does not count                                                                                                          |
 | on the path     | Said of a condition under a pivoted group, other than a `some-not-in`, whose field lies within the pivot's path, such as `donors.age` under `donors`, at any depth under the group. Any other condition is off the path | held to one item of every path below the pivot's: a condition on a path inside it, such as `donors.samples.type` under `donors`, may be met by any `donors.samples` item of the item under test |
 | pivot           | A node's `pivot`: the path of a nested field, whose items a pivoted group is tested against one at a time, as [Pivot](../../docs/reference/04-sqon-in-detail.md#pivot) defines                                          | Solr's pivot faceting, which counts one field's values within each value of another                                                                                                             |
 | reading         | The checked, complete list of visits returned by `readSqon`                                                                                                                                                             | a walk in progress, which a consumer never sees                                                                                                                                                 |
@@ -174,7 +175,7 @@ Each of these words has one meaning throughout this package's API and documentat
 
 Code that shows a SQON to people, such as Arranger's `SQONViewer` or a summary of a query written for a person to confirm, words each node the same way, so a reader meets one vocabulary wherever a SQON is described. `describeSqon` applies the rules below and returns the description as data, and `describeSqonAsText` gives it as one line of text: see [Describing a SQON in code](#describing-a-sqon-in-code). Both take a reading from `readSqon`, so an alias is worded as the operator it stands for.
 
-A leaf is its field's name followed by these words:
+A condition is worded as its field's name followed by these words:
 
 | Operator                                                                              | One value                | Several values, or none  |
 | ------------------------------------------------------------------------------------- | ------------------------ | ------------------------ |
@@ -186,7 +187,7 @@ A leaf is its field's name followed by these words:
 
 Values other than a single one read within brackets, an empty list included: an `in` with no values reads "is one of ( )", and matches nothing, as the words say. On a nested field, `not-in` and `some-not-in` test different things, which "is none of" would blur, so they keep their own names there. Where the describing code cannot tell whether a field is nested, it keeps them as written too.
 
-A leaf's own pivot changes what it means only on an `all` of several values on a field within the pivot's path, which one item then has to hold together, so it reads "donors.tags has all of ( x, y ) on the same donors item". Without the pivot, each value may sit on a different item. No other leaf's own pivot changes what it means, so none is named.
+A condition's own pivot changes what it means only on an `all` of several values on a field within the pivot's path, which one item then has to hold together, so it reads "donors.tags has all of ( x, y ) on the same donors item". Without the pivot, each value may sit on a different item. No other condition's own pivot changes what it means, so none is named.
 
 A group is worded by what it requires:
 
@@ -198,7 +199,7 @@ A group is worded by what it requires:
 | `not` with a pivot, holding several nodes                                                        | not all of ( A, B )                                                                                                           |
 | `not` whose only node is an `and` holding nodes                                                  | not all of ( that group's nodes )                                                                                             |
 | `not` whose only node is an `or` holding nodes                                                   | none of ( that group's nodes )                                                                                                |
-| `not` whose only node is a leaf, another `not`, or an empty group                                | not ( A )                                                                                                                     |
+| `not` whose only node is a condition, another `not`, or an empty group                           | not ( A )                                                                                                                     |
 | Any group with a pivot, after its words, but a `not` worded "none of" or "not"                   | on the same _pivot_ item, as in "on the same donors item"                                                                     |
 | A `not` worded "none of" or "not", with a pivot, or over a group with one                        | on any _pivot_ item, since no single item is shared                                                                           |
 | A pivot whose conditions can also be met where its path holds no item, after an `and` or an `or` | ", or with no _pivot_ item", as in "( not ( donors.status is "deceased" ) ) on the same donors item, or with no donors item"  |
@@ -257,7 +258,7 @@ describeSqon(reading);
 
 `describeSqonAsText` quotes what could otherwise read as part of its words, so `{ op: 'in', content: { fieldName: 'name', value: ['1 or b is 2'] } }` reads `name is "1 or b is 2"`, one condition, and an empty string shows as `""`. The `SQONViewer` shows each value in a bubble of its own, unquoted.
 
-- A leaf's `phrase` is a key of `SQON_DESCRIPTION_WORDS`, or `asWritten`, which shows `writtenOp`. `values` is always a list, and `fieldNames` holds several names only for a `wildcard`. `pivots` holds the leaf's own pivot only where it changes what the leaf means. `index` is the leaf's visit index in the reading, so a consumer can reach its node, such as to remove one of its values.
+- A condition's `phrase` is a key of `SQON_DESCRIPTION_WORDS`, or `asWritten`, which shows `writtenOp`. `values` is always a list, and `fieldNames` holds several names only for a `wildcard`. `pivots` holds the condition's own pivot only where it changes what the condition means. `index` is the condition's visit index in the reading, so a consumer can reach its node, such as to remove one of its values.
 - A group's `words` is `and`, `or`, `noneOf`, `notAllOf` or `not`. For a `not` whose only node is an `and` or an `or` holding nodes, `children` holds that group's nodes and `index` is the `not`'s. `pivots` lists, in reading order, each pivot named after the brackets and its `scope`, `same` or `any`. Each pivot also carries `metWithNoItem`: true where the conditions it is named over can be met where its path holds no item, which its words then say. `bracketed` is false only for a root `and` or `or` naming no pivot. A pivoted `or` holding nodes on and off its path is described as an `or` whose first child is a pivoted `or` of the nodes on the path, followed by the others; both `or`s carry its `index`. A pivoted `not` holding both is described as an `and` of two `not`s, the first of the nodes on the path, naming the pivot, the second of the others; all three carry the `not`'s `index`. A group with no children matches every document, whatever its `words`, and reads `( )`.
 - `SQON_DESCRIPTION_WORDS` holds the words for each phrase and group, and `onTheSameItem` and `onAnyItem` for a pivot, where `{path}` stands for the pivot's path, wherever a translation places it. `orWithNoItem` and `norWithNoItem` follow a pivot marked `metWithNoItem`, after an `and` or an `or` and after a `not` respectively, and take `{path}` as the other pivot words do.
 - A SQON whose root is a group with no nodes requires nothing, and `describeSqonAsText` gives the empty string for it.
@@ -319,34 +320,34 @@ setFilter<K extends SqonFieldFilterKey>(fieldName: string, op: K, value: SqonFie
 The type of `value` for `setFilter` depends on `op`: `between` takes a pair of bounds, and `in`, `not-in`,
 `some-not-in` and `all` take a value or a list.
 
-All three act only on the root conjuncts: the members of a root `and` without a pivot, or the root itself when it is a single filter. A filter nested inside a combination is not touched, and the two removal methods leave a root `or`, `not` or pivoted group whole, as `setFilter` keeps it whole. Pivot affects each one differently:
+All three act only on the root conjuncts: the members of a root `and` without a pivot, or the root itself when it is a single condition. A condition nested inside a group is not touched, and the two removal methods leave a root `or`, `not` or pivoted group whole, as `setFilter` keeps it whole. None of the three touches a `wildcard`, which names its fields in `fieldNames`. Pivot affects each one differently:
 
-| Method                               | What it changes                                                                                                                                                                                                                                                                                                                                                                                                              | Pivot                                  |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `removeFilter(fieldName)`            | Removes every field filter on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                   | Matches pivoted and unpivoted filters. |
-| `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                    | Matches pivoted and unpivoted filters. |
-| `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter goes when the list covers every value it holds, whatever else it lists; listing only values it does not hold leaves it unchanged. A filter holding no value, such as a [match-none filter](#match-none-filters), is never removed this way: remove it with the first two forms. A range or `between` filter keeps its bounds unless all are listed. | Matches pivoted and unpivoted filters. |
-| `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored. Throws a `TypeError` for anything but a field filter.                                                                                                                                                                                                                                                             | Must match the given `pivot`.          |
-| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one root conjunct, and the new filter must hold beside it.                                                                                                                                                                                                                       | Never touches a pivoted filter.        |
+| Method                               | What it changes                                                                                                                                                                                                                                                                                                                                                                                                                          | Pivot                                     |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `removeFilter(fieldName)`            | Removes every condition on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                                  | Matches pivoted and unpivoted conditions. |
+| `removeFilter(fieldName, op)`        | Removes every `op` condition on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                             | Matches pivoted and unpivoted conditions. |
+| `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` condition on `fieldName`. A condition goes when the list covers every value it holds, whatever else it lists; listing only values it does not hold leaves it unchanged. A condition holding no value, such as a [match-none filter](#match-none-filters), is never removed this way: remove it with the first two forms. A range or `between` condition keeps its bounds unless all are listed. | Matches pivoted and unpivoted conditions. |
+| `removeExactFilter(filter)`          | Removes every condition with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored. Throws a `TypeError` for anything but a condition naming its field with `content.fieldName`.                                                                                                                                                                                                                                     | Must match the given `pivot`.             |
+| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` condition on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one root conjunct, and the new condition must hold beside it.                                                                                                                                                                                                                             | Never touches a pivoted condition.        |
 
 Only the root conjuncts of an unpivoted `and` must all hold, so only they can be replaced. A root that is an
-`or`, a `not`, a pivoted group or a filter on another field is one [root conjunct](#terms): `setFilter` keeps it whole and
-puts it in an `and` with the new filter, so setting a filter always narrows the match. Setting `sex` to `F` on
+`or`, a `not`, a pivoted group or a condition on another field is one [root conjunct](#terms): `setFilter` keeps it whole and
+puts it in an `and` with the new condition, so setting a condition always narrows the match. Setting `sex` to `F` on
 a root matching study `A` or tier `1` gives `and[or[study A, tier 1], sex F]`. Such a root comes from the
 builder too, since it reduces an `and` holding one group to that group.
 
-`setFilter` always builds an unpivoted filter, so replacing a pivoted one would silently drop its nested
+`setFilter` always builds an unpivoted condition, so replacing a pivoted one would silently drop its nested
 scope. It throws a `RangeError` when `op` is `gt`, `gte`, `lt`, `lte` or `between` and `value` cannot bound a
 range. See [Building filters](#building-filters).
 
 ### Toggling one value of a facet
 
-A facet checkbox adds or removes one value of one field. Under `and`, two `in` filters on one field mean
-their intersection, so the helper below keeps a field's selected values in one `in` filter (see
+A facet checkbox adds or removes one value of one field. Under `and`, two `in` conditions on one field mean
+their intersection, so the helper below keeps a field's selected values in one `in` condition (see
 [Same-field merge rules](#same-field-merge-rules)). It reads them through `readSqon` (see
-[Reading a SQON node by node](#reading-a-sqon-node-by-node)), from the first unpivoted `in` filter on the field
-among the root conjuncts. The reading takes a root that is a single filter as readily as a group, and reports the
-alias `=` as `in`. The values come back as a list, since an `in` filter's value may be a single value.
+[Reading a SQON node by node](#reading-a-sqon-node-by-node)), from the first unpivoted `in` condition on the field
+among the root conjuncts. The reading takes a root that is a single condition as readily as a group, and reports the
+alias `=` as `in`. The values come back as a list, since an `in` condition's value may be a single value.
 
 ```ts
 import { isFieldFilter, readSqon, SqonBuilder, type SqonNode, type SqonVisit } from '@overture-stack/sqon';
@@ -389,9 +390,9 @@ Toggling values on, in order, gives these results:
 | 3    | Toggle `study` `A` on                 | `{"op":"and","content":[{"op":"in","content":{"fieldName":"gender","value":["F","M"]}},{"op":"in","content":{"fieldName":"study","value":["A"]}}]}` |
 
 Removing every gender value gives different results depending on what else is in the query. From step 2,
-where gender is the only filter, removing `F` and then `M` gives `{"op":"and","content":[]}`, the canonical
+where gender is the only condition, removing `F` and then `M` gives `{"op":"and","content":[]}`, the canonical
 "no filter". From step 3, the same removals leave `{"op":"in","content":{"fieldName":"study","value":["A"]}}`,
-because the `and` collapses to its one remaining clause.
+because the `and` collapses to its one remaining condition.
 
 ### Empty groups
 
@@ -402,36 +403,36 @@ document rather than `A`. The one removal is an empty `and` directly under an `a
 nothing. A root `and[]` is the canonical "no filter".
 
 The builder is the one place that reads an empty group as no filter yet: when the builder's value is a
-group with no clauses, such as its `empty()` start or a group left empty by `removeFilter`, combining
+an empty group, such as its `empty()` start or a group left empty by `removeFilter`, combining
 onto it gives just the incoming content.
 
 ### Same-field merge rules
 
-When two filters on the same field end up under the same `and`/`or`, the builder's reduction merges
+When two conditions on the same field end up under the same `and`/`or`, the builder's reduction merges
 them into one only where merging preserves meaning; which rule applies depends on both the operator
-and the combination type:
+and the group's operator:
 
-- `in` merges under `or` only: `OR(in:[A], in:[B])` = `in:[A,B]`, since either clause widens the
-  match to "any of these values". Under `and`, both clauses must hold at once, meaning their
-  **intersection**, not their union, so `in` clauses are left unmerged there instead. Elasticsearch
+- `in` merges under `or` only: `OR(in:[A], in:[B])` = `in:[A,B]`, since either condition widens the
+  match to "any of these values". Under `and`, both conditions must hold at once, meaning their
+  **intersection**, not their union, so `in` conditions are left unmerged there instead. Elasticsearch
   already evaluates two `terms` clauses under `and` as an intersection on its own, so nothing is lost.
 - `some-not-in`, and `all` without a pivot, merge under `and` only: no item holding a value from either list is the same as no item holding one from their union, and each value of an unpivoted `all` may sit on any item.
-- `not-in`, and `all` with a pivot, never merge: on a nested field each such filter may be met by a different item, and the reducer cannot tell a nested field from a flat one.
-- `gt`/`gte`/`lt`/`lte` merge under both, keeping whichever bound is correct for the combination
+- `not-in`, and `all` with a pivot, never merge: on a nested field each such condition may be met by a different item, and the reducer cannot tell a nested field from a flat one.
+- `gt`/`gte`/`lt`/`lte` merge under both, keeping whichever bound is correct for the group
   (the stricter bound under `and`, the looser one under `or`), when both bounds are numbers, both
   are `YYYY-MM-DD` dates, or the two are identical. Any other pair, such as quoted numbers, date
-  math, other date formats or datetimes, is kept as two clauses: how a string bound sorts depends on
-  the field's mapping, which the reducer cannot see, and applying both clauses always gives the same
-  result. Merging only saves a clause: a bound in any date format is accepted, and reaches the search
+  math, other date formats or datetimes, is kept as two conditions: how a string bound sorts depends on
+  the field's mapping, which the reducer cannot see, and applying both conditions always gives the same
+  result. Merging only saves a condition: a bound in any date format is accepted, and reaches the search
   engine unchanged.
-- `between` is never merged: always kept as separate clauses, under any combination.
+- `between` is never merged: always kept as separate conditions, under any group.
 - Nothing merges under `not`: a `not`'s children are negated independently, so merging them the way
-  `and`'s children merge would need an operator flip (two `not-in` clauses would need to become an
+  `and`'s children merge would need an operator flip (two `not-in` conditions would need to become an
   `in` of their intersection) that no rule performs.
 
 **A facet union is `or`, not `and`.** Selecting two values in one facet means "either", so build it
-as `SqonBuilder.or([...])` (or a single `in` filter carrying both values), not by `.and()`-ing two
-single-value `in` filters and relying on merging to combine them: `or` produces the identical SQON
+as `SqonBuilder.or([...])` (or a single `in` condition carrying both values), not by `.and()`-ing two
+single-value `in` conditions and relying on merging to combine them: `or` produces the identical SQON
 regardless of these rules. If a result set changed unexpectedly after upgrading, see the "Two `in`
 filters on the same field no longer merge under `and`" section of the
 [3.1 migration guide](../../docs/reference/08-Migration/v3.1.md).
@@ -439,11 +440,11 @@ filters on the same field no longer merge under `and`" section of the
 ### Match-none filters
 
 `SqonBuilder.matchNothing(fieldName)` produces a filter that matches nothing and stays that way
-whatever it is later combined with. It's an `in` filter with an empty value list under the hood.
+whatever it is later combined with. It's an `in` condition with an empty value list under the hood.
 
-Three properties hold that guarantee together, and being a leaf is only the first of them:
+Three properties hold that guarantee together, and being a condition is only the first of them:
 
-- It's a leaf rather than a combination, and the builder's reduction never drops a leaf: an empty
+- It's a condition rather than a group, and the builder's reduction never drops a condition: an empty
   `and` directly under an `and` is the only node it removes.
 - Nothing merges under `not`, and `in` never merges under `and` (see
   [Same-field merge rules](#same-field-merge-rules) above), so a permission on the same field cannot
@@ -452,30 +453,30 @@ Three properties hold that guarantee together, and being a leaf is only the firs
   against. The guarantee rests there in the end, rather than on any reduction rule.
 
 `fieldName` has no effect on the result: an empty `in` matches nothing regardless of which field it
-names, including one absent from the mapping. A field name is still required, since every leaf
-operator needs one; pick any field already in the mapping.
+names, including one absent from the mapping. A field name is still required, since an `in`
+condition needs one; pick any field already in the mapping.
 
 ```ts
 SqonBuilder.matchNothing('study').toValue();
 // { op: 'in', content: { fieldName: 'study', value: [] } }
 ```
 
-Use this to express "match nothing" (for example, a denied principal in an access-control filter)
-rather than building it by hand from an empty combination such as `not[and[]]`. An empty combination
+Use this to express "match nothing" (for example, a denied principal in a server-side filter)
+rather than building it by hand from an empty group such as `not[and[]]`. An empty group
 means every document (see [Empty groups](#empty-groups) above). A query compiler may refuse a filter
-holding one, and Arranger's GraphQL router refuses an access-control filter holding one anywhere.
+holding one, and Arranger's GraphQL router refuses a server-side filter holding one anywhere.
 
 ### Preserving a stable top-level shape
 
-Any `SqonBuilder` construction collapses a single-item `and`/`or` combination down to its sole
+Any `SqonBuilder` construction collapses a single-item `and`/`or` group down to its sole
 child: `SqonBuilder.and([oneFilter]).toValue()` returns `oneFilter` itself, not
-`{ op: 'and', content: [oneFilter] }`. That's deliberate, it's why building one filter gives you
-back a clean leaf instead of a pointless wrapper, but it means the shape of a builder's output
+`{ op: 'and', content: [oneFilter] }`. That's deliberate, it's why building one condition gives you
+back the condition alone instead of a pointless wrapper, but it means the shape of a builder's output
 depends on how many items ended up in it, not just what you called.
 
-If something downstream needs the top level to always be a combination (for example, code that
+If something downstream needs the top level to always be a group (for example, code that
 does `sqon.content.map(...)` assuming `content` is always an array), reach for `asCombination()`
-instead of a builder call for that specific construction: it wraps a lone node in a combination but
+instead of a builder call for that specific construction: it wraps a lone node in a group but
 never unwraps one that's already there, so the result's `content` is always an array, regardless of
 how many items it holds. Its `op` is `and`, the default, or `or`: a `not` would negate the node rather than wrap it, so the type excludes it and a `not` from untyped code throws a `TypeError`. Code reading a SQON, whatever its root, reads it through `readSqon` instead: see
 [Reading a SQON node by node](#reading-a-sqon-node-by-node).
@@ -491,22 +492,22 @@ function addFirstFilter(newFilter: SqonNode): SqonNode {
 
 ### Type reference
 
-| Type                | What it is                                                                                      |
-| ------------------- | ----------------------------------------------------------------------------------------------- |
-| `SqonNode`          | Plain JSON-serializable SQON data. Use in function signatures.                                  |
-| `SqonBuilder`       | The factory object type. Use only when holding or passing the factory itself.                   |
-| `SqonBuilderHandle` | The chainable handle returned by factory methods. Rarely needs explicit annotation.             |
-| `SqonFieldFilter`   | A field-based leaf node (has `content.fieldName`). Used with `removeExactFilter`.               |
-| `SqonLeaf`          | A leaf node, `wildcard` included: one test on one or more fields. A leaf's `node` in a reading. |
+| Type                | What it is                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `SqonNode`          | Plain JSON-serializable SQON data. Use in function signatures.                                                         |
+| `SqonBuilder`       | The factory object type. Use only when holding or passing the factory itself.                                          |
+| `SqonBuilderHandle` | The chainable handle returned by factory methods. Rarely needs explicit annotation.                                    |
+| `SqonFieldFilter`   | A condition naming its field with `content.fieldName`: any `SqonLeaf` but a `wildcard`. Used with `removeExactFilter`. |
+| `SqonLeaf`          | A condition, `wildcard` included: one test on one or more fields. The `node` of a `leaf` visit in a reading.           |
 
 ### Type guards
 
-| Function              | What it checks                                                                                            |
-| --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `isGroupNode(node)`   | Narrows to `SqonCombination`: true for `and`/`or`/`not` nodes.                                            |
-| `isFieldFilter(node)` | Narrows to `SqonFieldFilter`: true for a field-based leaf (has `content.fieldName`, excludes `wildcard`). |
+| Function              | What it checks                                                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `isGroupNode(node)`   | Narrows to `SqonCombination`: true for `and`/`or`/`not` nodes.                                                       |
+| `isFieldFilter(node)` | Narrows to `SqonFieldFilter`: true for a condition naming its field with `content.fieldName`, so never a `wildcard`. |
 
-Use these to discriminate a `SqonNode` by shape (combination vs. field filter) instead of
+Use these to discriminate a `SqonNode` by shape (group or condition) instead of
 hand-rolling the same check against `node.op`.
 
 ### Utility exports
@@ -522,7 +523,7 @@ The package also exports these helpers for comparing SQON values. They are plain
 ## Notes
 
 - This package is intentionally both transport- and endpoint-agnostic.
-- Runtime-specific behavior (for example, warnings, normalization side-effects, ACL) belongs in consuming services.
+- Runtime-specific behaviour (for example, warnings, normalization side-effects, ACL) belongs in consuming services.
 - The `wildcard` builder method emits `op: 'wildcard'`. The schema also accepts `op: 'filter'` as a legacy alias; `SqonBuilder.from()` normalizes it to `wildcard` (see "Parsing and validating an incoming SQON" above).
-- `pivot` (on any leaf or combination node) is an optional ES/OpenSearch nested-path scoping field. It changes what the conditions under it mean (see [Pivot](https://github.com/overture-stack/arranger/blob/main/docs/reference/04-sqon-in-detail.md#pivot)), so a consumer that cannot honour a pivot, such as one querying a flat table, must refuse a SQON carrying one rather than ignore it.
-- `SqonBuilder` always collapses a single-item `and`/`or` down to its sole child; use `asCombination()` when a stable, always-a-combination shape matters more than the minimal form (see "Preserving a stable top-level shape" above).
+- `pivot` (on any condition or group) is an optional ES/OpenSearch nested-path scoping field. It changes what the conditions under it mean (see [Pivot](https://github.com/overture-stack/arranger/blob/main/docs/reference/04-sqon-in-detail.md#pivot)), so a consumer that cannot honour a pivot, such as one querying a flat table, must refuse a SQON carrying one rather than ignore it.
+- `SqonBuilder` always collapses a single-item `and`/`or` down to its sole child; use `asCombination()` when a stable, always-a-group shape matters more than the minimal form (see "Preserving a stable top-level shape" above).

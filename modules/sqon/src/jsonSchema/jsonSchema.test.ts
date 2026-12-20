@@ -102,7 +102,7 @@ suite('sqon/jsonSchema', () => {
 		const PIVOT =
 			'Path of a nested field that scopes this node: conditions under it on fields within that path are tested against one nested object at a time. A pivoted and or or matches a document when one of its nested objects satisfies the node; a pivoted not matches when none of its nested objects meets all of its conditions on that path. A pivot only scopes conditions: on a group with none, it has no effect, and the empty group matches every document. Without a pivot, conditions on a nested field may each be met by a different nested object. Must name a nested field of the catalogue being queried.';
 		const FIELD_NAME =
-			'Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.';
+			'Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.';
 		const VALUE = {
 			All: 'The values the field must all hold, at least one.',
 			Between: '[min, max], both inclusive.',

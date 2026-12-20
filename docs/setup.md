@@ -122,7 +122,7 @@ The Arranger repository ships everything needed for local development: a `docker
           - `CONFIGS_PATH`: Directory holding the per-catalogue JSON config files, resolved relative to the server's workspace directory. The repository's example catalogue lives at `docker/server`, hence `../../docker/server`. Its `base.json` sets `index` to `file_centric_1.0` and `documentType` to `file`, matching the data `make seed-es` loads.
           - `ES_INDEX` and `DOCUMENT_TYPE` are required, but are normally set per catalogue in `base.json` as above. Per-catalogue file values always take precedence over these environment defaults.
 
-          The schema file lists the remaining variables, including feature flags, GraphQL security limits, and download settings.
+          The schema file lists the remaining variables, including feature flags, GraphQL security limits, and export settings.
         </details>
 
     :::

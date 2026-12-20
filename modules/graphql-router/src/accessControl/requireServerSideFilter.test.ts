@@ -111,7 +111,7 @@ suite('requireServerSideFilter applies the filters a callback returns to allow o
 
 suite('requireServerSideFilter refuses parts the schema accepts that would match broadly', () => {
 	for (const [description, filter, refusalPattern] of [
-		["an empty 'and' at the root", { content: [], op: 'and' }, /empty 'and' combination at the root/],
+		["an empty 'and' at the root", { content: [], op: 'and' }, /empty 'and' group at the root/],
 		[
 			"an empty 'or' beside a clause",
 			{
@@ -121,7 +121,7 @@ suite('requireServerSideFilter refuses parts the schema accepts that would match
 				],
 				op: 'and',
 			},
-			/empty 'or' combination at content\[1\]/,
+			/empty 'or' group at content\[1\]/,
 		],
 		[
 			'a range with an empty value list',

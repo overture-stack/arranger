@@ -712,7 +712,7 @@ suite(
 			assert.equal(response.status, 500, String(response.data));
 			assert.match(
 				String(response.data),
-				/The download failed because of a problem on the server, not in the request\./,
+				/The export failed because of a problem on the server, not in the request\./,
 			);
 		});
 	},

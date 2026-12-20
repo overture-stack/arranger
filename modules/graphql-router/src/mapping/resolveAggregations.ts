@@ -123,7 +123,7 @@ const getAggregationsResolver = <Context extends ArrangerBaseContext>({
 		// document: it is refused rather than sent.
 		if (Object.keys(query ?? {}).length === 0) {
 			throw new AccessControlError(
-				'The aggregations search query must hold the access-control filter, but it compiled to no query.',
+				'The aggregations search query must hold the server-side filter, but it compiled to no query.',
 			);
 		}
 

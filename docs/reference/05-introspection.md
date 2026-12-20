@@ -101,7 +101,7 @@ Returns field-level details for one catalogue: all fields, their Elasticsearch t
 
 - **`operators`** groups valid SQON operators by field type. To find which operators apply to a given field, look up `operators[field.type]`. Only types actually present in the catalogue's index appear here.
 - **`fields`** lists every indexed field, each with `displayName`, `isArray`, `type`, and `unit`. `isArray` and `unit` are always present: they are `null` when nothing declared them, so an absent key means the server predates the field rather than the value being unset.
-- **`fields[].isArray`** declares whether one document can hold more than one value for that field. `true` means it can, `false` means a configuration declared it single-valued, and `null` means nothing declared it either way. This cannot be inferred from `type`, because Elasticsearch never enforces cardinality against its mapping: any field can hold an array unless something says otherwise. Treat `null` as undeclared rather than as `false`, and note that which reading is the cautious one depends on the operator. An `all` clause needs `true` to be satisfiable at all, whereas combining two `in` clauses on one field is only safe when it is `false`.
+- **`fields[].isArray`** declares whether one document can hold more than one value for that field. `true` means it can, `false` means a configuration declared it single-valued, and `null` means nothing declared it either way. This cannot be inferred from `type`, because Elasticsearch never enforces cardinality against its mapping: any field can hold an array unless something says otherwise. Treat `null` as undeclared rather than as `false`, and note that which reading is the cautious one depends on the operator. An `all` condition needs `true` to be satisfiable at all, whereas combining two `in` conditions on one field is only safe when it is `false`.
 - **`description`**, at the top level, is the catalogue's own description. It is omitted when not configured; field entries carry no `description` of their own.
 - **`meta.authFiltered`** indicates whether a server-side filter was active when the response was generated (i.e. the field list may be narrowed by access control).
 
@@ -147,7 +147,7 @@ The path segment accepts either a catalogue's real `catalogueId` or its `documen
 
 ## `GET /introspection/sqon`
 
-Returns the SQON JSON Schema and operator metadata shared across all catalogues: combination operators (`and`, `or`, `not`), field operators with value types and applicability, and accepted aliases.
+Returns the SQON JSON Schema and operator metadata shared across all catalogues: group operators (`and`, `or`, `not`) under `operators.combination`, field operators with value types and applicability, and accepted aliases.
 
 Use this to validate or describe SQON structure independently of any specific catalogue's field set. For field-specific operator applicability, use `/introspection/:catalogueId` instead.
 
@@ -164,6 +164,6 @@ By default, GraphQL introspection is disabled when `NODE_ENV=production` and ena
 - In a catalogue config file (`base.json`): `"disableGraphQLIntrospection": true`
 - Via environment variable: `DISABLE_GRAPHQL_INTROSPECTION=true`
 
-Disabling GraphQL introspection is recommended in production to avoid exposing schema structure to clients through `__schema`/`__type` queries (OWASP A02).
+Disabling GraphQL introspection is recommended in production to avoid exposing schema structure to callers through `__schema`/`__type` queries (OWASP A02).
 
-**Network aggregation caveat:** When [federated search](../federated-search.md) is active, Arranger queries each remote node's GraphQL endpoint using `__type` to discover its aggregation field types at startup. If a remote node has GraphQL introspection disabled, that node's schema discovery fails and it is reported as an errored node with zero hits for the lifetime of the querying server's process. Until this dependency is replaced with a REST-based discovery call, do not set `disableGraphQLIntrospection: true` on any node that serves as a remote target in a federated deployment.
+**Network search caveat:** When [network search](../federated-search.md) is active, Arranger queries each remote node's GraphQL endpoint using `__type` to discover its aggregation field types at startup. If a remote node has GraphQL introspection disabled, that node's schema discovery fails and it is reported as an errored node with zero hits for the lifetime of the querying server's process. Until this dependency is replaced with a REST-based discovery call, do not set `disableGraphQLIntrospection: true` on any node that serves as a remote node in network search.

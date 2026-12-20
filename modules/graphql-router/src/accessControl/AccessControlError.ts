@@ -35,7 +35,7 @@ export type ReadPath = 'aggregations' | 'export' | 'hits' | 'network' | 'sets';
 export const ACCESS_CONTROL_QUERY_TOO_LARGE_CODE = 'ACCESS_CONTROL_QUERY_TOO_LARGE';
 
 /**
- * The search engine refused a read as larger than it accepts once the catalogue's access filter was applied.
+ * The search engine refused a read as larger than it accepts once the catalogue's server-side filter was applied.
  * Its `message` is fixed text naming the catalogue, written for the client. The GraphQL endpoint answers it
  * with `ACCESS_CONTROL_QUERY_TOO_LARGE_CODE` and the export route with a 500, each logging
  * `access_control.query_too_large` with the catalogue, the read path and the engine's clause limit, and an
@@ -44,7 +44,7 @@ export const ACCESS_CONTROL_QUERY_TOO_LARGE_CODE = 'ACCESS_CONTROL_QUERY_TOO_LAR
 export class AccessControlQueryTooLargeError extends Error {
 	override name = 'AccessControlQueryTooLargeError';
 
-	/** The catalogue whose access filter the refused read applied. */
+	/** The catalogue whose server-side filter the refused read applied. */
 	readonly catalogue: string;
 
 	/** The engine's clause limit, or undefined where its refusal names none. */
@@ -69,7 +69,7 @@ export class AccessControlQueryTooLargeError extends Error {
 		readPath: ReadPath;
 	}) {
 		super(
-			`The search engine refused this request to catalogue "${catalogue}" as larger than it accepts once the catalogue's access filter was applied.`,
+			`The search engine refused this request to catalogue "${catalogue}" as larger than it accepts once the catalogue's server-side filter was applied.`,
 			{ cause },
 		);
 		this.catalogue = catalogue;

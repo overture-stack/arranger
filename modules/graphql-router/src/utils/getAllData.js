@@ -291,7 +291,7 @@ export default async ({
 	// field listed, and nothing raised. Absent is a wiring fault, not "nothing nested".
 	if (!Array.isArray(configs.nested_fieldNames)) {
 		throw new Error(
-			`Cannot build a download query for "${configs.name}": its configs carry no \`nested_fieldNames\`. ` +
+			`Cannot build an export query for "${configs.name}": its configs carry no \`nested_fieldNames\`. ` +
 				'That list comes from the index mapping via `addMappingsToTypes`, and every filter on a nested field ' +
 				'needs it to compile as a nested query.',
 		);

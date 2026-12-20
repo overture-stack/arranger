@@ -17,7 +17,7 @@ An OpenSearch (or Elasticsearch) index mapping defines the fields in your docume
 | `text`                               | `wildcard` only; `text` fields are tokenized and cannot be used for facets or `in`/`not-in` filtering. Use `keyword` instead. |
 | `nested`                             | operators depend on the sub-field type; queries require a `pivot` |
 
-**Introspection responses.** The introspection API derives its field list and `operators` block directly from the mapping. This is what automated clients and the MCP server use to discover what they can query. See [Introspection API](./05-introspection.md).
+**Introspection responses.** The introspection API derives its field list and `operators` block directly from the mapping. This is what automated callers and the MCP server use to discover what they can query. See [Introspection API](./05-introspection.md).
 
 **Facet aggregations.** Arranger's aggregation queries are written against the mapping's field paths. A field configured as a facet in `facets.json` must exist in the mapping with a type that supports term aggregations (`keyword` or `boolean`). `text` fields are not suitable for facets.
 
@@ -25,7 +25,7 @@ An OpenSearch (or Elasticsearch) index mapping defines the fields in your docume
 
 - Use `keyword` (not `text`) for any field you want as a filterable facet or exact-match filter.
 - Use `nested` type for arrays of objects where per-item filtering matters; this enables the `pivot` feature in SQONs.
-- Field names in the mapping become `fieldName` values in SQON filter clauses. Nested paths use dots: `clinical.donor.age`.
+- Field names in the mapping become `fieldName` values in SQON conditions. Nested paths use dots: `clinical.donor.age`.
 
 ## Further reading
 

@@ -2,7 +2,7 @@
 
 Each catalogue in Arranger is controlled by four JSON configuration files. Together they define which index to connect to, how fields are labelled for display, which columns appear in the data table, and which fields are exposed as facet panels.
 
-A fifth file, `network.json`, is optional and only needed to federate queries across several Arranger servers. It is documented separately in [Federated search](../federated-search.md#with-search-server-configuration-files).
+A fifth file, `network.json`, is optional and only needed for network search across several Arranger servers. It is documented separately in [Network search](../federated-search.md#with-search-server-configuration-files).
 
 Templates for all four files are [in the Arranger repository](https://github.com/overture-stack/arranger/tree/main/apps/search-server/configTemplates). The full JSON schema describing every available option is at [`configTemplates/configs.json.schema`](https://github.com/overture-stack/arranger/blob/main/apps/search-server/configTemplates/configs.json.schema).
 
@@ -72,7 +72,7 @@ With `nestingPrefix` set, `extended.json`/`facets.json`/`table.json` keep refere
 
 A hit's node carries each listed root field as its underscored name, beside the envelope's fields. An unlisted root field is absent from the schema and is never fetched: every search under a prefix asks the engine for the envelope and the listed root fields only, and every response drops the top-level key of an unlisted root field.
 
-**An unlisted root field is refused.** A client's filter, sort, `top_hits` `_source`, `filter_by_term` or saved-set `path` naming one, such as `_organization` above, gets `BAD_USER_INPUT` naming the field and the rule, or a `400` from `/download`. A hits query selecting one fails GraphQL validation, since the field is not in the schema. A raw name such as `organization` is read as the envelope path `data.organization`, as every raw name is. A server-side filter from `getServerSideFilter` naming an unlisted root field fails closed with the server's fixed error text and a `500`: the mistake is the deployment's, so the client sees no detail.
+**An unlisted root field is refused.** A caller's filter, sort, `top_hits` `_source`, `filter_by_term` or saved-set `path` naming one, such as `_organization` above, gets `BAD_USER_INPUT` naming the field and the rule, or a `400` from `/download`. A hits query selecting one fails GraphQL validation, since the field is not in the schema. A raw name such as `organization` is read as the envelope path `data.organization`, as every raw name is. A server-side filter from `getServerSideFilter` naming an unlisted root field fails closed with the server's generic message and a `500`: the mistake is the deployment's, so the caller sees no detail.
 
 **The catalogue refuses an invalid `rootFields` list.** It fails to load, reported through `GET /introspection` with error code `root_fields_invalid`, when:
 

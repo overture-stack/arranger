@@ -1234,7 +1234,7 @@ suite('buildQuery error messages', () => {
 		// When it is compiled, Then the refusal says what a pivot must name and what it does
 		assert.throws(() => buildQuery({ filters, nestedFieldNames: ['files'] }), {
 			message:
-				"A filter's pivot must name a nested field of this catalogue; it requires the filter's conditions to hold for the same nested object.",
+				"A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
 		});
 	});
 

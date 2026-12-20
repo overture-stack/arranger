@@ -25,7 +25,7 @@ const FieldNameSchema = zod
 	.string()
 	.min(1)
 	.describe(
-		'Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.',
+		'Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.',
 	);
 
 export const InLikeFilterSchema = zod.looseObject({
@@ -130,7 +130,7 @@ const withDepthGuard = <Output>(schema: zod.ZodType<Output, Output>): zod.ZodTyp
 			if (!checkSqonDepth(value)) {
 				ctx.addIssue({
 					code: 'custom',
-					message: `SQON exceeds the maximum nesting depth of ${SQON_MAX_DEPTH}, counted in JSON levels (roughly twice the number of nested filter combinations).`,
+					message: `SQON exceeds the maximum nesting depth of ${SQON_MAX_DEPTH}, counted in JSON levels (about twice the number of nested groups).`,
 				});
 			}
 		})

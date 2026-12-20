@@ -227,7 +227,7 @@ export const filterAtLevel = (reading: SqonReading, path: string): Readonly<Sqon
 	}
 
 	throw new Error(
-		`A facet's filter at the nested level "${path}" must keep every item a matching record could count, ` +
+		`A facet's filter at the nested level "${path}" must keep every item a matching document could count, ` +
 			'but it came out matching none; it is refused rather than answered as an empty facet.',
 	);
 };

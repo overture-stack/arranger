@@ -45,7 +45,7 @@ const resolveClientTypeFromVersion = (
 	}
 
 	console.error(
-		`Unrecognised search engine type "${clusterClientType}" returned by ${node}.\n` +
+		`Unrecognized search engine type "${clusterClientType}" returned by ${node}.\n` +
 			`  Supported values: ${supportedClientValues.join(', ')}`,
 	);
 
@@ -71,7 +71,7 @@ const resolveClientTypeFromNodeInfo = (
 		default: {
 			console.error(
 				`Could not determine search engine type from /_nodes/_local at ${node}.\n` +
-					`  Unrecognised build_flavor: "${build_flavor}". To skip auto-detection, ${skipHint}.`,
+					`  Unrecognized build_flavor: "${build_flavor}". To skip auto-detection, ${skipHint}.`,
 			);
 			return;
 		}

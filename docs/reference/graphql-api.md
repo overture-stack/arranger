@@ -4,7 +4,7 @@ sidebar_position: 2.5
 
 # GraphQL API
 
-Arranger exposes a single **GraphQL endpoint** per server, the primary programmatic interface for searching a catalogue. A client combines a [SQON](./03-building-sqon-queries.md) filter with field selections, pagination, and sorting; Arranger translates the whole request into an Elasticsearch query and returns the results (see [Query Processing](./02-query-processing.md) for the end-to-end flow).
+Arranger exposes a single **GraphQL endpoint** per server, the primary programmatic interface for searching a catalogue. A caller combines a [SQON](./03-building-sqon-queries.md) filter with field selections, pagination, and sorting; Arranger translates the whole request into an Elasticsearch query and returns the results (see [Query Processing](./02-query-processing.md) for the end-to-end flow).
 
 The schema is **generated per catalogue** from the catalogue's index mapping and [configuration](../concepts.md#catalogues-and-configuration): there is no hand-written schema, so field names and types vary by catalogue. Discover them at runtime with the [Introspection API](./05-introspection.md).
 
@@ -22,14 +22,16 @@ For each catalogue, the root query exposes a field named after the catalogue's *
 
 | Field | Purpose |
 |---|---|
-| `hits` | The matching records, as a paginated connection. |
+| `hits` | The matching documents, as a paginated connection. |
 | `aggregations` | Per-field [facet](../concepts.md#facets-buckets-and-aggregations) buckets, each a value and its document count, over the filtered result set. |
 | `configs` | The catalogue's table, facet, and display configuration. |
 | `mapping` | The raw Elasticsearch mapping, as JSON. |
 
 `hits` and `aggregations` both accept a `filters` argument that takes a SQON.
 
-## Querying records: `hits`
+<a id="querying-records-hits"></a>
+
+## Querying documents: `hits`
 
 ```graphql
 query SearchFiles($sqon: JSON, $first: Int, $offset: Int, $sort: [Sort]) {
@@ -68,9 +70,9 @@ with variables:
 
 | Argument | Type | Purpose |
 |---|---|---|
-| `filters` | `JSON` (SQON) | The filter to apply; omit to match all records. |
+| `filters` | `JSON` (SQON) | The filter to apply; omit to match all documents. |
 | `first` | `Int` | Page size (defaults to 10; see [Defaults and Limits](./06-defaults-and-limits.md)). |
-| `offset` | `Int` | Number of records to skip. |
+| `offset` | `Int` | Number of documents to skip. |
 | `sort` | `[Sort]` | Ordering; each `Sort` is `{ fieldName, order, mode, missing }`. |
 | `searchAfter` | `JSON` | Cursor for deep pagination, taken from a prior page's `edges.searchAfter`. |
 | `trackTotalHits` | `Boolean` | Whether `total` counts all matches (default `true`). |

@@ -574,9 +574,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 
 		if (networkConfigsObj) {
 			enableDebug &&
-				console.debug(
-					'    DEBUG: `network` config provided for network aggregation. Adding network search to the gql schema...',
-				);
+				console.debug('    DEBUG: `network` config provided. Adding network search to the gql schema...');
 
 			// TODO: This initial setup assumes that the config only references the local catalogue,
 			//       needs to be updated for a multi-catalogue setup with the local catalogue info provided in the function arguments
