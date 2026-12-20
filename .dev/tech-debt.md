@@ -859,15 +859,6 @@ The exclusion list now also carries `**/*.fixture.ts`, added when `src/accessCon
 
 ## graphql-router
 
-### The server-side filter must be held to SQON's schema before it is composed
-
-**Files:** `modules/graphql-router/src/mapping/utils/compileFilter.js`; `modules/graphql-router/src/accessControl/requireServerSideFilter.ts`
-**Severity:** medium
-**Kind:** access control
-**Issue:** The server-side filter is held to SQON's schema before `compileFilter` composes it, as every read path holds the client's filter, so a malformed access filter fails closed with the rule it broke. `requireServerSideFilter` still refuses the broad parts the schema accepts, such as an empty combination.
-**Fix:** Read the server-side filter with `readSqon` before `compileFilter` composes it, refusing it with `AccessControlError` when the schema refuses it, and say in the migration guide that a callback returning such a filter now fails closed.
-**Standalone:** yes
-
 ### `not-in` and `some-not-in` are identical on flat fields, and on nested fields each behaves like the other's name
 
 **File:** `modules/graphql-router/src/middleware/buildQuery/index.js:75-88` (`getTermFilter`), `:57-73` (`getRegexFilter`), both applying `wrapMustNot` outside `wrapFilter` for `SOME_NOT_IN_OP` while `wrapFilter` applies it inside for `NOT_IN_OP`

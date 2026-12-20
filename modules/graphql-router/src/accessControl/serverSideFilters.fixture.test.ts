@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { readSqon } from '@overture-stack/sqon';
+
 import compileFilter from '#mapping/utils/compileFilter.js';
 import buildQuery from '#middleware/buildQuery/index.js';
 
+import { requireServerSideFilter } from './requireServerSideFilter.js';
 import {
 	allowAllFilter,
 	denyAllFilter,
@@ -72,6 +75,33 @@ const clauseOn = (query: unknown, fieldName: string): Clause | undefined =>
 const callerFilter = { op: 'in', content: { fieldName: 'donor', value: ['DO1'] } };
 
 const restrictToStudyA = restrictingFilter({ fieldName: 'study', values: ['STUDY-A'] });
+
+suite("accessControl/serverSideFilters fixture filters follow SQON's schema", () => {
+	const FIXTURE_FILTERS: [string, unknown][] = [
+		['allowAllFilter', allowAllFilter({})],
+		['denyAllFilter', denyAllFilter('study')({})],
+		[
+			'provenanceCeilingFilter',
+			provenanceCeilingFilter({
+				permitted: ['STUDY-A'],
+				provenanceField: 'requiredResources',
+				resourceField: 'study',
+				withheld: ['STUDY-B'],
+			})({}),
+		],
+		['restrictingFilter', restrictToStudyA({})],
+	];
+
+	for (const [description, filter] of FIXTURE_FILTERS) {
+		test(`${description} passes the server-side filter's check as given`, () => {
+			// Given the fixture's filter
+			// When the schema reads it and the server-side filter's check requires it
+			// Then both accept it, and the check returns the same value
+			assert.doesNotThrow(() => readSqon(filter));
+			assert.equal(requireServerSideFilter(filter), filter);
+		});
+	}
+});
 
 suite('accessControl/serverSideFilters fixture', () => {
 	suite('restrictingFilter', () => {

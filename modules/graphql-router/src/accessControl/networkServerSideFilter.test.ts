@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { SqonBuilder, SqonReadError } from '@overture-stack/sqon';
+
+import { SCHEMA_REFUSED_FILTERS, schemaRefusalOf } from '#sqonSchemaRefusals.fixture.js';
+
 import { AccessControlError } from './AccessControlError.js';
 import includeEverything from './includeEverything.js';
 import {
@@ -12,6 +16,21 @@ import {
 const CATALOGUE_FILTER = Object.freeze({ content: { fieldName: 'study', value: ['A'] }, op: 'in' });
 const NETWORK_FILTER = Object.freeze({ content: { fieldName: 'consent', value: ['general'] }, op: 'in' });
 const CLIENT_ARGS = Object.freeze({ filters: { content: { fieldName: 'donor_id', value: ['DO_01'] }, op: 'in' } });
+
+/** The `AccessControlError` `read` throws, failing the test where it throws nothing or anything else. */
+const refusalOf = (read: () => unknown): AccessControlError => {
+	try {
+		read();
+	} catch (error) {
+		return error instanceof AccessControlError ? error : assert.fail(`threw ${String(error)}`);
+	}
+
+	return assert.fail('the read was not refused');
+};
+
+/** The rule and place a schema refusal carried as `cause` names, or `undefined` where the cause is none. */
+const schemaProblemOf = ({ cause }: { cause?: unknown }): Pick<SqonReadError, 'location' | 'problem'> | undefined =>
+	cause instanceof SqonReadError ? { location: cause.location, problem: cause.problem } : undefined;
 
 suite(
 	"a local node in network search applies the server-side filter evaluated for network search as well as its catalogue's own",
@@ -61,6 +80,49 @@ suite(
 			// When the server-side filter the read applies is taken
 			// Then the read is refused as an access-control failure
 			assert.throws(() => serverSideFilterFor({ args, serverSideFilter: undefined }), AccessControlError);
+		});
+
+		for (const [description, filter] of SCHEMA_REFUSED_FILTERS) {
+			test(`refuses the read when network search handed a filter holding ${description}, stating the schema's rule`, () => {
+				// Given network search's filter holding a shape SQON's schema refuses, and a catalogue filter it accepts
+				const args = withNetworkServerSideFilter(CLIENT_ARGS, filter);
+
+				// When the server-side filter the read applies is taken
+				const refusal = refusalOf(() => serverSideFilterFor({ args, serverSideFilter: CATALOGUE_FILTER }));
+
+				// Then the read is refused as an access-control failure carrying the schema's refusal of that filter
+				assert.deepEqual(schemaProblemOf(refusal), schemaProblemOf({ cause: schemaRefusalOf(filter) }));
+			});
+
+			test(`refuses the read when the catalogue's own filter holds ${description}, stating the schema's rule`, () => {
+				// Given a catalogue filter holding a shape SQON's schema refuses, and network search's filter it accepts
+				const args = withNetworkServerSideFilter(CLIENT_ARGS, NETWORK_FILTER);
+
+				// When the server-side filter the read applies is taken
+				const refusal = refusalOf(() => serverSideFilterFor({ args, serverSideFilter: filter }));
+
+				// Then the read is refused as an access-control failure carrying the schema's refusal of that filter
+				assert.deepEqual(schemaProblemOf(refusal), schemaProblemOf({ cause: schemaRefusalOf(filter) }));
+			});
+		}
+
+		test('applies a filter that matches nothing from either side, under an and', () => {
+			// Given each side denying in turn, with matchNothing, beside the other's restricting filter
+			const denial = SqonBuilder.matchNothing('study').toValue();
+
+			for (const [catalogueFilter, networkFilter] of [
+				[denial, NETWORK_FILTER],
+				[CATALOGUE_FILTER, denial],
+			]) {
+				// When the server-side filter the read applies is taken
+				const applied = serverSideFilterFor({
+					args: withNetworkServerSideFilter(CLIENT_ARGS, networkFilter),
+					serverSideFilter: catalogueFilter,
+				});
+
+				// Then both apply, the denial included
+				assert.deepEqual(applied, { content: [catalogueFilter, networkFilter], op: 'and' });
+			}
 		});
 
 		test('restricts no record when both filters are includeEverything', () => {

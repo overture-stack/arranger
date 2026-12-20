@@ -26,11 +26,13 @@ export const withNetworkServerSideFilter = <Args extends object>(
  * The server-side filter a catalogue's read applies. A local node in network search applies the server-side filter
  * evaluated for network search as well as its catalogue's own, and checks only the client's filter: where `args`
  * carry network search's filter, both apply under an `and`, each whole and unchanged, after each passes
- * `requireServerSideFilter`. Anywhere else, the catalogue's own filter is returned as given.
+ * `requireServerSideFilter`, which holds each to SQON's schema on its own. Anywhere else, the catalogue's own
+ * filter is returned as given.
  *
  * @param args.args - The read's arguments, which carry network search's filter only when network search built them.
  * @param args.serverSideFilter - The catalogue's own server-side filter, as its callback returned it.
- * @throws {AccessControlError} where network search's filter is present and either filter would match broadly.
+ * @throws {AccessControlError} where network search's filter is present and either filter is absent, breaks SQON's
+ *   schema or would match broadly.
  */
 export const serverSideFilterFor = <Filter>({
 	args,

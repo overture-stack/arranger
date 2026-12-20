@@ -1,4 +1,4 @@
-import { SQON_OP_ALIASES } from '@overture-stack/sqon';
+import { readSqon, SQON_OP_ALIASES, SqonReadError } from '@overture-stack/sqon';
 
 import { AccessControlError } from './AccessControlError.js';
 
@@ -14,9 +14,10 @@ const ABSENT_FILTER_REFUSAL =
 
 /**
  * A part of a filter that would match broadly where nobody meant it to: its kind, its operator, and its
- * path from the root, such as `content[1].content[0]`.
+ * path from the root, such as `content[1].content[0]`. `usesField` says whether a clause naming no field
+ * holds the key `field` instead.
  */
-type BroadPart = {
+export type BroadPart = {
 	kind: 'all' | 'combination' | 'field' | 'node' | 'range' | 'value';
 	operator: unknown;
 	position: string;
@@ -38,6 +39,27 @@ const refusalFor = ({ kind, operator, position, usesField }: BroadPart): string 
 	}[kind];
 
 	return `The server-side filter ${problem} ${DENY_ADVICE} ${INTENT_ADVICE}`;
+};
+
+/** `undefined` and `null` are no filter at all, so are told one is required; any other value, the rule it broke. */
+const schemaRefusalMessageFor = (serverSideFilter: unknown, schemaRefusal: SqonReadError): string =>
+	serverSideFilter === undefined || serverSideFilter === null
+		? ABSENT_FILTER_REFUSAL
+		: `The server-side filter does not follow SQON's schema. ${schemaRefusal.message} ${DENY_ADVICE} ${INTENT_ADVICE}`;
+
+/** The schema's refusal of `serverSideFilter`, or `undefined` where it accepts it. Anything else thrown is rethrown. */
+const schemaRefusalOf = (serverSideFilter: unknown): SqonReadError | undefined => {
+	try {
+		readSqon(serverSideFilter);
+	} catch (error) {
+		if (error instanceof SqonReadError) {
+			return error;
+		}
+
+		throw error;
+	}
+
+	return undefined;
 };
 
 const CANONICAL_OPERATORS: ReadonlyMap<string, string> = new Map(Object.entries(SQON_OP_ALIASES));
@@ -154,24 +176,41 @@ const findBroadPart = (node: unknown, path = ''): BroadPart | undefined => {
 };
 
 /**
- * Returns `serverSideFilter` when it holds nothing that would match broadly where nobody meant it to, and
- * refuses it otherwise: an empty combination, which matches every document, wherever it sits; an `all`
- * with no values, which the compiler reads as one; a range with no bound; an exclusion that lost its value
- * list; a clause naming no field, which restricts nothing; and an entry that is not a SQON node, which the
- * compiler drops. Everything else is
- * served as it is today. The refusal names the problem and where it sits, never the filter's values, and
- * advises what to return for each intent: denying a request, allowing one, or applying no access control.
+ * The first part of `filter` that would match broadly where nobody meant it to, depth first, or `undefined`
+ * when it holds none. Reads any value, so each kind stays checked whatever SQON's schema accepts. The schema
+ * refuses every kind but an empty combination and some ranges with no bound, so within `requireServerSideFilter`
+ * the rest are found only if the schema comes to accept them. Internal: the package root does not export it.
+ *
+ * @param filter a server-side filter, as a callback returned it.
+ */
+export const broadPartOf = (filter: unknown): BroadPart | undefined => findBroadPart(filter);
+
+/**
+ * Returns `serverSideFilter` when SQON's schema accepts it and it holds nothing that would match broadly where
+ * nobody meant it to. It is read with `readSqon` first, as every read path reads a client's filter, and refused
+ * where the schema refuses it. It is then refused for any part that would match broadly: an empty combination,
+ * which matches every document, wherever it sits; an `all` with no values, which the compiler reads as one; a
+ * range with no bound; an exclusion that lost its value list; a clause naming no field, which restricts nothing;
+ * and an entry that is not a SQON node, which the compiler drops. Of these, the schema accepts empty combinations
+ * and some ranges with no bound; the rest are checked here too, so each stays refused whatever the schema accepts.
+ * The refusal names the rule broken or the problem, and where, never the filter's values, and advises what to return
+ * for each intent: denying a request, allowing one, or applying no access control.
  *
  * @param serverSideFilter the filter a callback returned, checked as received, before it is combined
  *   with any client filter.
- * @throws {AccessControlError} when the filter is absent, or holds any of those parts at any depth.
+ * @throws {AccessControlError} when the filter is absent or SQON's schema refuses it, with the `SqonReadError` as
+ *   its cause, or when it holds any of those parts at any depth.
  */
 export const requireServerSideFilter = <Filter>(serverSideFilter: Filter): Filter => {
-	if (!isFilterNode(serverSideFilter)) {
-		throw new AccessControlError(ABSENT_FILTER_REFUSAL);
+	const schemaRefusal = schemaRefusalOf(serverSideFilter);
+
+	if (schemaRefusal) {
+		throw new AccessControlError(schemaRefusalMessageFor(serverSideFilter, schemaRefusal), {
+			cause: schemaRefusal,
+		});
 	}
 
-	const broadPart = findBroadPart(serverSideFilter);
+	const broadPart = broadPartOf(serverSideFilter);
 
 	if (broadPart) {
 		throw new AccessControlError(refusalFor(broadPart));

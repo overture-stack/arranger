@@ -32,19 +32,19 @@ export const applicableClientFilter = ({ clientSideFilter, disableClientFilters 
 /**
  * Composes the caller's filter with the deployment's access-control filter.
  *
- * Only the server-side filter is checked here, for parts that would match broadly; the client's
- * filter was checked against SQON's schema at its read path's boundary. A client filter restricting
- * nothing is an ordinary unfiltered query, while a server-side one restricting nothing is an
- * access-control failure of the same shape. Throwing beats denying, which would look like a query
- * that matched nothing.
+ * Only the server-side filter is checked here, against SQON's schema and then for parts that would
+ * match broadly; the client's filter was checked against SQON's schema at its read path's boundary. A
+ * client filter restricting nothing is an ordinary unfiltered query, while a server-side one
+ * restricting nothing is an access-control failure of the same shape. Throwing beats denying, which
+ * would look like a query that matched nothing.
  *
  * `disableClientFilters` drops the caller's filter here rather than at the request handler, which
  * can only guess which variable holds one. By this point it is a parsed SQON however it arrived.
  *
- * @throws {AccessControlError} when the server-side filter is absent, or holds anywhere a part that
- *   would match broadly where nobody meant it to: an empty combination, an `all` with no values, a
- *   range with no bound, an exclusion with no value list, a clause naming no field, or an entry that
- *   is not a SQON node.
+ * @throws {AccessControlError} when the server-side filter is absent or SQON's schema refuses it, with
+ *   the `SqonReadError` as its cause, or when it holds anywhere a part that would match broadly where
+ *   nobody meant it to: an empty combination, an `all` with no values, a range with no bound, an
+ *   exclusion with no value list, a clause naming no field, or an entry that is not a SQON node.
  */
 export default ({ clientSideFilter, disableClientFilters = false, serverSideFilter }) => {
 	const checkedServerSideFilter = requireServerSideFilter(serverSideFilter);

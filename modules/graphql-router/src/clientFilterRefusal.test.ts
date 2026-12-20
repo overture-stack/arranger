@@ -2,21 +2,24 @@ import assert from 'node:assert/strict';
 import { after, before, mock, suite, test } from 'node:test';
 
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
-import { readSqon } from '@overture-stack/sqon';
+import { SqonReadError } from '@overture-stack/sqon';
 import express from 'express';
 import type supertest from 'supertest';
 
+import { ACCESS_CONTROL_FAILURE_MESSAGE } from '#accessControl/AccessControlError.js';
 import { restrictingFilter } from '#accessControl/serverSideFilters.fixture.js';
 import { withLoopbackServer } from '#loopbackServer.fixture.js';
 import arrangerRouter from '#router.js';
 import type { SearchClient } from '#searchClient/index.js';
+import { SCHEMA_REFUSED_FILTERS, schemaRefusalOf } from '#sqonSchemaRefusals.fixture.js';
 
 /*
  * Every read path taking a client's filter follows one rule. Where client filters are disabled, nothing is checked.
  * `null`, an absent filter and `{}` mean no filter: they apply nothing and are never refused. Anything else is read
  * against SQON's schema, and one the schema refuses is refused the same way on every path: as the client's own
  * mistake, with the rule the filter broke, before any search. A filter the schema accepts, a lone condition at the
- * root included, is never refused, and the server-side filter is never read as the client's.
+ * root included, is never refused, and the server-side filter is never read as the client's: one the schema refuses
+ * fails the request on the server, with the server's fixed text, the rule it broke going to the log alone.
  */
 
 type Searches = unknown[];
@@ -28,6 +31,8 @@ type Answer = {
 	/** Whether the request was served, with no error anywhere in it, a network node's included. */
 	isServed: boolean;
 	message: string | undefined;
+	/** The response body as sent, so a test can check what the client was told and what it was not. */
+	responseText: string;
 };
 
 type GraphQLErrorBody = { extensions?: { code?: string }; message: string };
@@ -115,6 +120,7 @@ const answerFromGraphQL = (response: supertest.Response): Answer => {
 		isClientMistake: errors[0]?.extensions?.code === 'BAD_USER_INPUT',
 		isServed: response.status === 200 && errors.length === 0 && nodes.every(({ status }) => status === 'OK'),
 		message: errors[0]?.message,
+		responseText: response.text,
 	};
 };
 
@@ -148,6 +154,7 @@ const downloadPath = async (app: express.Express, filter: unknown): Promise<Answ
 		isClientMistake: response.status === 400,
 		isServed: response.status === 200,
 		message: response.status === 200 ? undefined : response.text,
+		responseText: response.text,
 	};
 };
 
@@ -261,33 +268,6 @@ const PATHS_SERVING_A_LONE_CONDITION: ReadPathName[] = [
 	'saved sets',
 ];
 
-/** Filters a client might send that SQON's schema refuses. */
-const REFUSED_FILTERS: [string, unknown][] = [
-	['an object with keys but no operator', { content: [leaf('in', { fieldName: 'study', value: ['A'] })] }],
-	['an all with no values', { content: [leaf('all', { fieldName: 'study', value: [] })], op: 'and' }],
-	['a between with one value', { content: [leaf('between', { fieldName: 'age', value: [40] })], op: 'and' }],
-	['a null value', leaf('in', { fieldName: 'study', value: null })],
-	['null in a value list', { content: [leaf('in', { fieldName: 'study', value: ['A', null] })], op: 'and' }],
-	['an empty fieldName', { content: [leaf('in', { fieldName: '', value: ['A'] })], op: 'and' }],
-	['field in place of fieldName', { content: [leaf('in', { field: 'study', value: ['A'] })], op: 'and' }],
-	['a null range bound', { content: [leaf('gte', { fieldName: 'age', value: null })], op: 'and' }],
-	['a null range bound beside a number', leaf('gte', { fieldName: 'age', value: [null, 40] })],
-	['a between with a null bound', { content: [leaf('between', { fieldName: 'age', value: [null, 40] })], op: 'and' }],
-	['a leaf whose content is text', { content: [leaf('in', 'study')], op: 'and' }],
-	['a group whose content is text', leaf('or', 'study')],
-	['a wildcard naming no fieldNames', leaf('wildcard', { value: 'A*' })],
-];
-
-const readerRefusalOf = (filter: unknown): string => {
-	try {
-		readSqon(filter);
-	} catch (error) {
-		return error instanceof Error ? error.message : String(error);
-	}
-
-	return assert.fail('readSqon accepted the filter');
-};
-
 suite("every read path refuses a client filter that SQON's schema refuses, as the client's mistake", () => {
 	let restoreConsole: () => void = () => undefined;
 	let built: Awaited<ReturnType<typeof buildApp>> | undefined;
@@ -300,7 +280,7 @@ suite("every read path refuses a client filter that SQON's schema refuses, as th
 	after(() => restoreConsole());
 
 	for (const pathName of READ_PATH_NAMES) {
-		for (const [description, filter] of REFUSED_FILTERS) {
+		for (const [description, filter] of SCHEMA_REFUSED_FILTERS) {
 			test(`${pathName} refuses ${description} with the rule it broke, before any search`, async () => {
 				// Given a router serving the read path, and a client filter holding the shape the title names
 				const { app, searches } = built ?? assert.fail('the router was not built');
@@ -312,7 +292,7 @@ suite("every read path refuses a client filter that SQON's schema refuses, as th
 				// Then the client is told the rule its filter broke, as its own mistake, and nothing was searched
 				assert.deepEqual(
 					{ isClientMistake: answer.isClientMistake, message: answer.message },
-					{ isClientMistake: true, message: readerRefusalOf(filter) },
+					{ isClientMistake: true, message: schemaRefusalOf(filter).message },
 				);
 				assert.equal(searches.length, searchesBefore);
 			});
@@ -418,34 +398,103 @@ suite("where client filters are disabled, no read path checks or applies a clien
 	}
 });
 
-suite("the client filter's check never reads the server-side filter", () => {
-	/** A filter the compiler applies, holding a value SQON's schema refuses: `null` in a value list. */
-	const accessFilterTheSchemaRefuses = () => leaf('in', { fieldName: 'study', value: ['A', null] });
-	const clientFilter = { content: [leaf('in', { fieldName: 'donor_id', value: ['DO_01'] })], op: 'and' };
+/** A client filter SQON's schema accepts, so any refusal of a request carrying it is the server-side filter's. */
+const ACCEPTED_CLIENT_FILTER = { content: [leaf('in', { fieldName: 'donor_id', value: ['DO_01'] })], op: 'and' };
+
+suite("every read path refuses a server-side filter SQON's schema refuses, as a failure on the server", () => {
+	let restoreConsole: () => void = () => undefined;
+
+	before(() => {
+		restoreConsole = silenceConsole();
+	});
+
+	after(() => restoreConsole());
+
+	for (const [description, accessFilter] of SCHEMA_REFUSED_FILTERS) {
+		suite(`a server-side filter holding ${description}`, () => {
+			let built: Awaited<ReturnType<typeof buildApp>> | undefined;
+
+			before(async () => {
+				built = await buildApp(() => accessFilter);
+			});
+
+			for (const pathName of READ_PATH_NAMES) {
+				test(`${pathName} answers with the server's fixed text, never as the client's mistake, before any search`, async () => {
+					// Given a router whose server-side filter holds the shape the suite names
+					const { app, searches } = built ?? assert.fail('the router was not built');
+					const searchesBefore = searches.length;
+
+					// When a client sends a filter the schema accepts
+					const answer = await READ_PATHS[pathName](app, ACCEPTED_CLIENT_FILTER);
+
+					// Then the request fails on the server with the fixed access-control text, and nothing was searched
+					assert.deepEqual(
+						{ isClientMistake: answer.isClientMistake, message: answer.message },
+						{ isClientMistake: false, message: ACCESS_CONTROL_FAILURE_MESSAGE },
+					);
+					assert.equal(searches.length, searchesBefore);
+				});
+			}
+		});
+	}
+});
+
+/** The cause a log entry's details carry, or `undefined` where they carry none. */
+const causeOf = (details: unknown): unknown =>
+	typeof details === 'object' && details !== null && 'cause' in details ? details.cause : undefined;
+
+/**
+ * What `send` resolves to, and the arguments of each `console.error` call made while it ran, kept out of the test
+ * output.
+ */
+const errorsLoggedDuring = async <Result>(
+	send: () => Promise<Result>,
+): Promise<{ errorsLogged: unknown[][]; result: Result }> => {
+	const errorLog = mock.method(console, 'error', () => undefined);
+
+	try {
+		const result = await send();
+
+		return { errorsLogged: errorLog.mock.calls.map((call) => call.arguments), result };
+	} finally {
+		errorLog.mock.restore();
+	}
+};
+
+suite("the rule a server-side filter broke reaches the server's log, never the client", () => {
+	const accessFilter = leaf('in', { fieldName: 'study', value: ['A', null] });
+	const ruleBroken = schemaRefusalOf(accessFilter).message;
 
 	let restoreConsole: () => void = () => undefined;
 	let built: Awaited<ReturnType<typeof buildApp>> | undefined;
 
 	before(async () => {
 		restoreConsole = silenceConsole();
-		built = await buildApp(accessFilterTheSchemaRefuses);
+		built = await buildApp(() => accessFilter);
 	});
 
 	after(() => restoreConsole());
 
 	for (const pathName of READ_PATH_NAMES) {
-		test(`${pathName} serves a request whose server-side filter SQON's schema refuses, applying it`, async () => {
-			// Given a router whose server-side filter holds null in a value list, and a client filter the schema accepts
-			const { app, searches } = built ?? assert.fail('the router was not built');
-			const searchesBefore = searches.length;
+		test(`${pathName} logs the rule broken with the schema's refusal as its cause, and answers with none of it`, async () => {
+			// Given a router whose server-side filter holds null in a value list
+			const { app } = built ?? assert.fail('the router was not built');
 
-			// When the client sends its filter
-			const answer = await READ_PATHS[pathName](app, clientFilter);
+			// When a client sends a filter the schema accepts
+			const { errorsLogged, result: answer } = await errorsLoggedDuring(() =>
+				READ_PATHS[pathName](app, ACCEPTED_CLIENT_FILTER),
+			);
 
-			// Then the request is served, and its searches apply the server-side filter
-			assert.equal(answer.isServed, true, answer.message);
-			const searchesMade = JSON.stringify(searches.slice(searchesBefore));
-			assert.ok(searchesMade.includes('"study":["A",""]'), searchesMade);
+			// Then every access-control entry in the log states the rule and carries the schema's refusal as its cause
+			const entries = errorsLogged.filter(([event]) => event === 'access_control.evaluation_failed');
+			assert.ok(entries.length > 0, JSON.stringify(errorsLogged));
+			entries.forEach(([, message, details]) => {
+				assert.ok(String(message).includes(ruleBroken), String(message));
+				assert.ok(causeOf(details) instanceof SqonReadError);
+			});
+
+			// And the client's response holds none of it
+			assert.equal(answer.responseText.includes(ruleBroken), false, answer.responseText);
 		});
 	}
 });
