@@ -287,7 +287,7 @@ export const hitsToEdges = ({
 				{ results: [], warnings: [] },
 			),
 		)
-		.catch((err) => console.log('err', err));
+		.catch((err) => console.error('hits.edges_failed', err));
 };
 
 export const applyResultsWindow = (first, maxResultsWindow) =>

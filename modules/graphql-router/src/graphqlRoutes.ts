@@ -229,7 +229,9 @@ const createSchema = <Context extends ArrangerBaseContext>({
 const noSchemaHandler =
 	(endpoint = 'unspecified'): RequestHandler =>
 	(_req, res) => {
-		console.log(`  - Something went wrong initialising a GraphQL endpoint: ${endpoint}`);
+		console.error('graphql.schema_unavailable', 'Something went wrong initializing a GraphQL endpoint.', {
+			endpoint,
+		});
 
 		return res.json({
 			error: 'Schema is undefined. Make sure your server has a valid GraphQL Schema.',
