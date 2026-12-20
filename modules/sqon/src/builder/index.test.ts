@@ -5,8 +5,13 @@ import { SqonBuilder } from '#builder/index.js';
 import type { SqonBuilderHandle } from '#builder/index.js';
 import { reduceSqon } from '#builder/reduce.js';
 import { isGroupNode } from '#builder/utils.js';
+import type { SqonFieldFilter } from '#builder/utils.js';
+import { SqonReadError } from '#reader/errors.js';
+import { checkSqonDepth } from '#schema/depth.js';
 import { SqonSchema } from '#schema/index.js';
 import type { SqonNode } from '#schema/index.js';
+import { evaluate } from '#testing/peripherals/modelledSearchEngine.js';
+import type { ModelledDocument, ModelledNode } from '#testing/peripherals/modelledSearchEngine.js';
 
 suite('SQON builder', () => {
 	suite('SqonBuilder.empty()', () => {
@@ -109,6 +114,23 @@ suite('SQON builder', () => {
 		test('returns a JSON string of the SQON value', () => {
 			const result = SqonBuilder.in('status', ['active']).toString();
 			assert.equal(result, JSON.stringify({ op: 'in', content: { fieldName: 'status', value: ['active'] } }));
+		});
+
+		test('writes op first in every node, groups and pivoted groups included', () => {
+			// Given a builder holding a filter, with a wildcard and a pivoted filter added
+			// When it is written as text
+			const result = SqonBuilder.in('status', ['active'])
+				.wildcard('name', 'jo*')
+				.and(SqonBuilder.gt('donors.age', 18).toValue(), 'donors')
+				.toString();
+
+			// Then each node starts with its op, then its content, then any pivot
+			assert.equal(
+				result,
+				'{"op":"and","content":[{"op":"in","content":{"fieldName":"status","value":["active"]}},' +
+					'{"op":"wildcard","content":{"fieldNames":["name"],"value":"jo*"}},' +
+					'{"op":"and","content":[{"op":"gt","content":{"fieldName":"donors.age","value":18}}],"pivot":"donors"}]}',
+			);
 		});
 	});
 
@@ -408,22 +430,119 @@ suite('SQON builder', () => {
 			const result = SqonBuilder.in('a', [1]).toValue();
 			assert.equal('pivot' in result, false);
 		});
+
+		test('or() preserves a pivot on the combination', () => {
+			const result = SqonBuilder.or([SqonBuilder.in('nested.field', ['x']).toValue()], 'nested').toValue();
+			assert.deepEqual(result, {
+				op: 'or',
+				pivot: 'nested',
+				content: [{ op: 'in', content: { fieldName: 'nested.field', value: ['x'] } }],
+			});
+		});
+	});
+
+	suite('a pivot given to and() or or() on a builder holding conditions', () => {
+		const leafOf = (fieldName: string, value: (number | string)[]): SqonNode => ({
+			content: { fieldName, value },
+			op: 'in',
+		});
+		const status = leafOf('status', ['active']);
+		const sex = leafOf('donors.sex', ['F']);
+		const age = leafOf('donors.age', [10]);
+		const incoming = leafOf('donors.age', [20]);
+		const scopedAs = (op: 'and' | 'or', content: SqonNode[]): SqonNode => ({ content, op, pivot: 'donors' });
+
+		const rootShapes: readonly (readonly [string, SqonNode])[] = [
+			['an and without a pivot', { content: [status, sex], op: 'and' }],
+			['an or', { content: [status, sex], op: 'or' }],
+			['a not', { content: [status], op: 'not' }],
+			['a pivoted and', { content: [age], op: 'and', pivot: 'donors' }],
+			['a pivoted or', { content: [age], op: 'or', pivot: 'donors' }],
+			['a leaf', status],
+		];
+
+		for (const op of ['and', 'or'] as const) {
+			for (const [shape, root] of rootShapes) {
+				test(`${op}() keeps a pivot on the incoming content only, beside ${shape}`, () => {
+					// Given a builder holding a root of this shape
+					const handle = SqonBuilder.from(root);
+
+					// When content is added under this op, with a pivot
+					const result = handle[op](incoming, 'donors').toValue();
+
+					// Then the pivot scopes the incoming content alone, and the root's conditions sit beside it
+					const isSameUnpivotedOp = isGroupNode(root) && root.op === op && root.pivot === undefined;
+					assert.deepEqual(result, {
+						content: [...(isSameUnpivotedOp ? root.content : [root]), scopedAs(op, [incoming])],
+						op,
+					});
+				});
+			}
+
+			test(`${op}() keeps a pivot on every incoming node together`, () => {
+				// Given a builder holding one filter
+				// When two nodes are added under this op, with a pivot
+				const result = SqonBuilder.from(status)[op]([sex, incoming], 'donors').toValue();
+
+				// Then both sit in one group under the pivot, beside the filter
+				assert.deepEqual(result, { content: [status, scopedAs(op, [sex, incoming])], op });
+			});
+
+			test(`${op}() with a pivot on an empty builder gives the pivoted group alone`, () => {
+				// Given a builder holding no condition
+				// When content is added under this op, with a pivot
+				const result = SqonBuilder.empty()[op](incoming, 'donors').toValue();
+
+				// Then the result is the pivoted group, as the static method builds it
+				assert.deepEqual(result, scopedAs(op, [incoming]));
+				assert.deepEqual(result, SqonBuilder[op]([incoming], 'donors').toValue());
+			});
+
+			test(`${op}() with a pivot and no content leaves the builder as it was`, () => {
+				// Given a builder holding one filter
+				// When no content is added under this op, with a pivot
+				const result = SqonBuilder.from(status)[op]([], 'donors').toValue();
+
+				// Then the builder holds the filter alone
+				assert.deepEqual(result, status);
+			});
+		}
+
+		test('and() with a pivot never holds the conditions already present to the same item', () => {
+			// Given a builder requiring a female donor, and a record whose female donor is 10 and whose male donor is 20
+			const handle = SqonBuilder.from(sex);
+			const document: ModelledDocument = {
+				nested: {
+					donors: [
+						{ nested: {}, values: { age: 10, sex: 'F' } },
+						{ nested: {}, values: { age: 20, sex: 'M' } },
+					],
+				},
+				values: {},
+			};
+
+			// When a donor aged 20 is required, under a pivot on donors
+			const result = handle.and(incoming, 'donors').toValue();
+
+			// Then the record matches: the female donor and the donor aged 20 may be different donors
+			assert.equal(evaluate(result as ModelledNode, document), true);
+		});
 	});
 
 	suite('reduceSqon (deduplication)', () => {
 		test('does not merge same-field filters carrying different pivots', () => {
-			const scoped = { op: 'not-in', content: { fieldName: 'donors.age', value: [10] }, pivot: 'donors' };
-			const unscoped = { op: 'not-in', content: { fieldName: 'donors.age', value: [20] } };
+			const scoped = { op: 'some-not-in', content: { fieldName: 'donors.age', value: [10] }, pivot: 'donors' };
+			const unscoped = { op: 'some-not-in', content: { fieldName: 'donors.age', value: [20] } };
 			const result = SqonBuilder.from({ op: 'and', content: [scoped, unscoped] }).toValue();
 			assert.deepEqual(result, { op: 'and', content: [scoped, unscoped] });
 		});
 
-		test('still merges same-field filters that share the same pivot', () => {
-			const a = { op: 'not-in', content: { fieldName: 'donors.age', value: [10] }, pivot: 'donors' };
-			const b = { op: 'not-in', content: { fieldName: 'donors.age', value: [20] }, pivot: 'donors' };
+		test('merges same-field some-not-in filters that share a pivot', () => {
+			const a = { op: 'some-not-in', content: { fieldName: 'donors.age', value: [10] }, pivot: 'donors' };
+			const b = { op: 'some-not-in', content: { fieldName: 'donors.age', value: [20] }, pivot: 'donors' };
 			const result = SqonBuilder.from({ op: 'and', content: [a, b] }).toValue();
 			assert.deepEqual(result, {
-				op: 'not-in',
+				op: 'some-not-in',
 				content: { fieldName: 'donors.age', value: [10, 20] },
 				pivot: 'donors',
 			});
@@ -453,11 +572,11 @@ suite('SQON builder', () => {
 			});
 		});
 
-		test('an empty not-in filter still unions normally under and (the absorb rule is in-only)', () => {
-			const result = SqonBuilder.notIn('s', [])
-				.and(SqonBuilder.notIn('s', ['x']).toValue())
+		test('an empty some-not-in filter merges with another on the same field under and', () => {
+			const result = SqonBuilder.someNotIn('s', [])
+				.and(SqonBuilder.someNotIn('s', ['x']).toValue())
 				.toValue();
-			assert.deepEqual(result, { op: 'not-in', content: { fieldName: 's', value: ['x'] } });
+			assert.deepEqual(result, { op: 'some-not-in', content: { fieldName: 's', value: ['x'] } });
 		});
 
 		test('an empty in filter still unions normally under or', () => {
@@ -476,10 +595,25 @@ suite('SQON builder', () => {
 			assert.deepEqual(result, { op: 'in', content: { fieldName: 'status', value: ['active', 'pending'] } });
 		});
 
-		test('merges not-in filters on the same field under and', () => {
+		test('keeps not-in filters on the same field as separate clauses under and', () => {
+			// Given two not-in filters on one field, chained under and
+			// When the builder reduces them
 			const result = SqonBuilder.notIn('status', ['deleted']).notIn('status', ['archived']).toValue();
+
+			// Then both remain: on a nested field each needs its own item outside its list
 			assert.deepEqual(result, {
-				op: 'not-in',
+				op: 'and',
+				content: [
+					{ op: 'not-in', content: { fieldName: 'status', value: ['deleted'] } },
+					{ op: 'not-in', content: { fieldName: 'status', value: ['archived'] } },
+				],
+			});
+		});
+
+		test('merges some-not-in filters on the same field under and', () => {
+			const result = SqonBuilder.someNotIn('status', ['deleted']).someNotIn('status', ['archived']).toValue();
+			assert.deepEqual(result, {
+				op: 'some-not-in',
 				content: { fieldName: 'status', value: ['deleted', 'archived'] },
 			});
 		});
@@ -755,25 +889,25 @@ suite('SQON builder', () => {
 		});
 
 		test('merges a same-field filter nested inside a single-item wrapper, in one pass', () => {
-			const a = { op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['1'] } }] };
-			const b = { op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['2'] } }] };
+			const a = { op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['1'] } }] };
+			const b = { op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['2'] } }] };
 			const result = SqonBuilder.from({ op: 'and', content: [a, b] }).toValue();
-			assert.deepEqual(result, { op: 'not-in', content: { fieldName: 'a', value: ['1', '2'] } });
+			assert.deepEqual(result, { op: 'some-not-in', content: { fieldName: 'a', value: ['1', '2'] } });
 		});
 
 		test('SqonBuilder.from(a).and(b) merges a same-field filter regardless of nesting', () => {
-			const a = { op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['1'] } }] };
-			const b = { op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['2'] } }] };
+			const a = { op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['1'] } }] };
+			const b = { op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['2'] } }] };
 			const result = SqonBuilder.from(a).and(b).toValue();
-			assert.deepEqual(result, { op: 'not-in', content: { fieldName: 'a', value: ['1', '2'] } });
+			assert.deepEqual(result, { op: 'some-not-in', content: { fieldName: 'a', value: ['1', '2'] } });
 		});
 
 		test('reduceSqon is idempotent: a second pass changes nothing a first pass already reduced', () => {
 			const nested = {
 				op: 'and',
 				content: [
-					{ op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['1'] } }] },
-					{ op: 'and', content: [{ op: 'not-in', content: { fieldName: 'a', value: ['2'] } }] },
+					{ op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['1'] } }] },
+					{ op: 'and', content: [{ op: 'some-not-in', content: { fieldName: 'a', value: ['2'] } }] },
 				],
 			};
 			const once = SqonBuilder.from(nested).toValue();
@@ -790,15 +924,15 @@ suite('SQON builder', () => {
 					{
 						op: 'and',
 						content: [
-							{ op: 'not-in', content: { fieldName: 's', value: ['x'] } },
-							{ op: 'not-in', content: { fieldName: 's', value: ['y'] } },
+							{ op: 'some-not-in', content: { fieldName: 's', value: ['x'] } },
+							{ op: 'some-not-in', content: { fieldName: 's', value: ['y'] } },
 						],
 					},
-					{ op: 'not-in', content: { fieldName: 's', value: ['z'] } },
+					{ op: 'some-not-in', content: { fieldName: 's', value: ['z'] } },
 				],
 			};
 			const once = SqonBuilder.from(nested).toValue();
-			assert.deepEqual(once, { op: 'not-in', content: { fieldName: 's', value: ['x', 'y', 'z'] } });
+			assert.deepEqual(once, { op: 'some-not-in', content: { fieldName: 's', value: ['x', 'y', 'z'] } });
 			assert.deepEqual(reduceSqon(once), once);
 		});
 
@@ -825,8 +959,8 @@ suite('SQON builder', () => {
 			const nested = {
 				op: 'and',
 				content: [
-					{ op: 'not-in', content: { fieldName: 'a', value: ['1', '2'] } },
-					{ op: 'not-in', content: { fieldName: 'a', value: ['2'] } },
+					{ op: 'some-not-in', content: { fieldName: 'a', value: ['1', '2'] } },
+					{ op: 'some-not-in', content: { fieldName: 'a', value: ['2'] } },
 					{ op: 'in', content: { fieldName: 'b', value: ['x'] } },
 				],
 			};
@@ -834,7 +968,7 @@ suite('SQON builder', () => {
 			assert.deepEqual(once, {
 				op: 'and',
 				content: [
-					{ op: 'not-in', content: { fieldName: 'a', value: ['1', '2'] } },
+					{ op: 'some-not-in', content: { fieldName: 'a', value: ['1', '2'] } },
 					{ op: 'in', content: { fieldName: 'b', value: ['x'] } },
 				],
 			});
@@ -962,17 +1096,16 @@ suite('SQON builder', () => {
 			assert.deepEqual(SqonBuilder.in('study', ['a']).removeFilter('study').or(site).toValue(), site);
 		});
 
-		test('removing the last clause of any group leaves no clause to build on, whatever the group op or pivot', () => {
-			for (const op of ['and', 'or', 'not'] as const) {
-				for (const pivot of [undefined, 'donors']) {
-					const group = { op, content: [study], ...(pivot !== undefined && { pivot }) };
-					assert.deepEqual(SqonBuilder.from(group).removeFilter('study').or(site).toValue(), site);
-					assert.deepEqual(
-						SqonBuilder.from(group).removeFilter('study', 'in', ['a']).or(site).toValue(),
-						site,
-					);
-					assert.deepEqual(SqonBuilder.from(group).removeExactFilter(study).or(site).toValue(), site);
-				}
+		test('removing the last clause of an unpivoted and or or leaves no clause to build on', () => {
+			for (const op of ['and', 'or'] as const) {
+				// Given a group of this op without a pivot, holding one filter, which the builder reduces to that filter
+				const group = { op, content: [study] };
+
+				// When that filter is removed, by each removal method, and another is added under or
+				// Then the other filter is the whole result
+				assert.deepEqual(SqonBuilder.from(group).removeFilter('study').or(site).toValue(), site);
+				assert.deepEqual(SqonBuilder.from(group).removeFilter('study', 'in', ['a']).or(site).toValue(), site);
+				assert.deepEqual(SqonBuilder.from(group).removeExactFilter(study).or(site).toValue(), site);
 			}
 		});
 	});
@@ -1220,6 +1353,159 @@ suite('SQON builder', () => {
 			const result = SqonBuilder.in('status', ['active']).removeFilter('type').toValue();
 			assert.deepEqual(result, before);
 		});
+
+		suite('removes only root conjuncts', () => {
+			const status: SqonNode = { content: { fieldName: 'status', value: ['active', 'pending'] }, op: 'in' };
+			const sex: SqonNode = { content: { fieldName: 'donors.sex', value: ['F'] }, op: 'in' };
+			const removals = [
+				['removeFilter(fieldName)', (handle: SqonBuilderHandle) => handle.removeFilter('status')],
+				['removeFilter(fieldName, op)', (handle: SqonBuilderHandle) => handle.removeFilter('status', 'in')],
+				[
+					'removeFilter(fieldName, op, value)',
+					(handle: SqonBuilderHandle) => handle.removeFilter('status', 'in', ['active', 'pending']),
+				],
+				[
+					'removeExactFilter(filter)',
+					(handle: SqonBuilderHandle) => handle.removeExactFilter(status as SqonFieldFilter),
+				],
+			] as const;
+			const wholeRoots: readonly (readonly [string, SqonNode])[] = [
+				['an or', { content: [status, sex], op: 'or' }],
+				['a not', { content: [status], op: 'not' }],
+				['a pivoted and', { content: [status, sex], op: 'and', pivot: 'donors' }],
+				['a pivoted or', { content: [status, sex], op: 'or', pivot: 'donors' }],
+			];
+
+			for (const [method, remove] of removals) {
+				test(`${method} removes a matching conjunct of an and without a pivot`, () => {
+					// Given a root and, without a pivot, holding the filter and another
+					const handle = SqonBuilder.from({ content: [status, sex], op: 'and' });
+
+					// When the filter is removed
+					const result = remove(handle).toValue();
+
+					// Then the other conjunct remains alone
+					assert.deepEqual(result, sex);
+				});
+
+				test(`${method} removes a matching root leaf, leaving no filter`, () => {
+					// Given a root that is the filter itself
+					// When the filter is removed
+					const result = remove(SqonBuilder.from(status)).toValue();
+
+					// Then no filter remains
+					assert.deepEqual(result, { content: [], op: 'and' });
+				});
+
+				for (const [shape, root] of wholeRoots) {
+					test(`${method} leaves ${shape} at the root whole`, () => {
+						// Given a root of this shape, holding the filter
+						const handle = SqonBuilder.from(root);
+
+						// When the filter is removed
+						const result = remove(handle).toValue();
+
+						// Then the root is unchanged
+						assert.deepEqual(result, root);
+					});
+				}
+			}
+
+			test('removeFilter leaves a matching filter nested in a conjunct of the root and', () => {
+				// Given a root and holding an or that holds the filter
+				const root: SqonNode = { content: [sex, { content: [status, sex], op: 'or' }], op: 'and' };
+
+				// When the filter is removed
+				const result = SqonBuilder.from(root).removeFilter('status').toValue();
+
+				// Then the root is unchanged
+				assert.deepEqual(result, root);
+			});
+		});
+
+		suite('removing values', () => {
+			const deny: SqonNode = { content: { fieldName: 'study', value: [] }, op: 'in' };
+			const sex: SqonNode = { content: { fieldName: 'sex', value: ['F'] }, op: 'in' };
+
+			test('removes a filter when the call names every value it holds, and more', () => {
+				// Given an in filter on status holding active and pending, beside another filter
+				const handle = SqonBuilder.in('status', ['active', 'pending']).and(sex);
+
+				// When active, pending and closed are removed from it
+				const result = handle.removeFilter('status', 'in', ['active', 'pending', 'closed']).toValue();
+
+				// Then the filter is gone, and the other filter remains alone
+				assert.deepEqual(result, sex);
+			});
+
+			test('removes a root filter when the call names every value it holds, and more', () => {
+				// Given a root all filter holding a and b
+				// When a, b and c are removed from it
+				const result = SqonBuilder.all('tags', ['a', 'b'])
+					.removeFilter('tags', 'all', ['a', 'b', 'c'])
+					.toValue();
+
+				// Then no filter remains
+				assert.deepEqual(result, { content: [], op: 'and' });
+			});
+
+			test('keeps the values of an all filter that the call does not name', () => {
+				// Given an all filter holding a and b
+				// When a is removed from it
+				const result = SqonBuilder.all('tags', ['a', 'b']).removeFilter('tags', 'all', ['a']).toValue();
+
+				// Then it requires b alone
+				assert.deepEqual(result, { content: { fieldName: 'tags', value: ['b'] }, op: 'all' });
+			});
+
+			test('removes a range filter when the call names its bound, and keeps it otherwise', () => {
+				// Given a gt filter on age and a between filter on weight
+				const handle = SqonBuilder.gt('age', 18).between('weight', [1, 5]);
+
+				// When the gt bound is named, and one bound of the between
+				const result = handle
+					.removeFilter('age', 'gt', [18, 30])
+					.removeFilter('weight', 'between', [1])
+					.toValue();
+
+				// Then the gt filter is gone, and the between keeps both its bounds
+				assert.deepEqual(result, { content: { fieldName: 'weight', value: [1, 5] }, op: 'between' });
+			});
+
+			const valueLists: string[][] = [['x'], []];
+
+			for (const values of valueLists) {
+				test(`never removes a match-none filter by naming values, here ${JSON.stringify(values)}`, () => {
+					// Given a match-none filter on study, at the root and beside another filter
+					// When values are removed from it
+					const atRoot = SqonBuilder.from(deny).removeFilter('study', 'in', values).toValue();
+					const besideAnother = SqonBuilder.from(deny).and(sex).removeFilter('study', 'in', values).toValue();
+
+					// Then it stays, still matching nothing
+					assert.deepEqual(atRoot, deny);
+					assert.deepEqual(besideAnother, { content: [deny, sex], op: 'and' });
+				});
+			}
+
+			test('removes a match-none filter when the call names its field, with or without its op', () => {
+				// Given a match-none filter on study beside another filter
+				const handle = SqonBuilder.from(deny).and(sex);
+
+				// When the filter on study is removed by field, and by field and op
+				// Then the other filter remains alone
+				assert.deepEqual(handle.removeFilter('study').toValue(), sex);
+				assert.deepEqual(handle.removeFilter('study', 'in').toValue(), sex);
+			});
+
+			test('leaves a filter unchanged when the call names none of its values', () => {
+				// Given an in filter on status
+				// When a value it does not hold is removed
+				const result = SqonBuilder.in('status', ['active']).removeFilter('status', 'in', ['closed']).toValue();
+
+				// Then the filter is unchanged
+				assert.deepEqual(result, { content: { fieldName: 'status', value: ['active'] }, op: 'in' });
+			});
+		});
 	});
 
 	suite('removeExactFilter()', () => {
@@ -1246,6 +1532,194 @@ suite('SQON builder', () => {
 			const filter = { op: 'in' as const, content: { fieldName: 'status', value: ['active'] } };
 			const result = SqonBuilder.in('status', ['active']).removeExactFilter(filter).toValue();
 			assert.deepEqual(result, { op: 'and', content: [] });
+		});
+
+		test('refuses a filter that is not a field filter, with a TypeError naming the rule', () => {
+			// Given a builder holding one filter
+			const handle = SqonBuilder.in('status', ['active']);
+
+			// When asked to remove a wildcard filter, or nothing
+			const removeWildcard = () =>
+				handle.removeExactFilter(SqonBuilder.wildcard('name', 'jo*').toValue() as never);
+			const removeNothing = () => handle.removeExactFilter(undefined as never);
+
+			// Then each call is refused
+			assert.throws(removeWildcard, { message: /fieldName/, name: 'TypeError' });
+			assert.throws(removeNothing, { message: /fieldName/, name: 'TypeError' });
+		});
+	});
+
+	suite('refusals', () => {
+		const LIST_METHODS = ['in', 'notIn', 'someNotIn', 'all'] as const;
+		const RANGE_METHODS = ['gt', 'gte', 'lt', 'lte'] as const;
+
+		test('all refuses an empty value list, with a RangeError naming the rule', () => {
+			// Given no values
+			// When an all filter is built from them, directly or through setFilter
+			// Then each call is refused
+			assert.throws(() => SqonBuilder.all('tags', []), { message: /at least one value/, name: 'RangeError' });
+			assert.throws(() => SqonBuilder.setFilter('tags', 'all', []), RangeError);
+		});
+
+		test('every list method refuses a value that is not a string, a finite number or a boolean', () => {
+			for (const method of LIST_METHODS) {
+				for (const value of [
+					null,
+					undefined,
+					Number.NaN,
+					Number.POSITIVE_INFINITY,
+					{},
+					new Date('2024-01-01'),
+				]) {
+					// Given a value SqonSchema refuses
+					// When a filter is built holding it
+					// Then the call is refused
+					assert.throws(() => SqonBuilder[method]('study', [value] as never), {
+						message: /string, a finite number or a boolean/,
+						name: 'TypeError',
+					});
+				}
+			}
+		});
+
+		test('every leaf method refuses a fieldName that is not a non-empty string', () => {
+			for (const fieldName of ['', null, undefined, 5]) {
+				// Given a fieldName SqonSchema refuses
+				const calls = [
+					...LIST_METHODS.map((method) => () => SqonBuilder[method](fieldName as never, ['a'])),
+					...RANGE_METHODS.map((method) => () => SqonBuilder[method](fieldName as never, 1)),
+					() => SqonBuilder.between(fieldName as never, [1, 2]),
+					() => SqonBuilder.setFilter(fieldName as never, 'in', ['a']),
+					() => SqonBuilder.matchNothing(fieldName as never),
+				];
+
+				// When a filter is built on it
+				// Then every call is refused
+				for (const call of calls) {
+					assert.throws(call, { message: /fieldName must be a non-empty string/, name: 'TypeError' });
+				}
+			}
+		});
+
+		test('wildcard refuses a filter with no field, an empty field name or an empty pattern', () => {
+			// Given field names and patterns SqonSchema refuses, or a pattern that matches nothing useful
+			// When a wildcard filter is built from them
+			// Then each call is refused
+			assert.throws(() => SqonBuilder.wildcard([], 'jo*'), { message: /fieldNames/, name: 'TypeError' });
+			assert.throws(() => SqonBuilder.wildcard('', 'jo*'), { message: /fieldNames/, name: 'TypeError' });
+			assert.throws(() => SqonBuilder.wildcard(['name', ''], 'jo*'), TypeError);
+			assert.throws(() => SqonBuilder.wildcard('name', ''), { message: /pattern/, name: 'TypeError' });
+			assert.throws(() => SqonBuilder.wildcard('name', null as never), { message: /pattern/, name: 'TypeError' });
+		});
+
+		test('setFilter refuses an op that is not a field operator it builds', () => {
+			for (const op of ['wildcard', 'and', 'bogus']) {
+				// Given an op setFilter does not build
+				// When a filter is set with it
+				// Then the call is refused
+				assert.throws(() => SqonBuilder.setFilter('study', op as 'in', ['a']), {
+					message: /setFilter's op/,
+					name: 'TypeError',
+				});
+			}
+		});
+
+		test('and(), or() and not() refuse content SqonSchema refuses, naming the rule', () => {
+			const refused = [
+				{ content: { fieldName: 'tags', value: [] }, op: 'all' },
+				{ content: { field: 'study', value: ['a'] }, op: 'in' },
+				{ content: {}, op: 'unknown' },
+				null,
+			];
+
+			for (const method of ['and', 'or', 'not'] as const) {
+				for (const content of refused) {
+					// Given a node SqonSchema refuses
+					// When it is combined into a builder, alone or beside a valid node
+					// Then the call is refused with a SqonReadError naming the rule
+					assert.throws(() => SqonBuilder.in('study', ['a'])[method](content as never), SqonReadError);
+					assert.throws(
+						() => SqonBuilder.empty()[method]([SqonBuilder.in('site', ['b']).toValue(), content as never]),
+						SqonReadError,
+					);
+				}
+			}
+		});
+
+		test('and(), or() and not() refuse a pivot that is neither a string nor null', () => {
+			for (const method of ['and', 'or', 'not'] as const) {
+				// Given a pivot SqonSchema refuses
+				// When content is combined under it
+				// Then the call is refused
+				assert.throws(
+					() => SqonBuilder.in('study', ['a'])[method](SqonBuilder.in('site', ['b']).toValue(), 5 as never),
+					{
+						message: /pivot/,
+					},
+				);
+			}
+		});
+
+		test('refuses a combination nesting deeper than SqonSchema allows, naming the limit', () => {
+			// Given the deepest chain of nots SqonSchema accepts
+			const nest = (node: SqonNode): SqonNode => ({ content: [node], op: 'not' });
+			const deepest = (node: SqonNode): SqonNode => (checkSqonDepth(nest(node)) ? deepest(nest(node)) : node);
+			const deep = deepest({ content: { fieldName: 'study', value: ['a'] }, op: 'in' });
+
+			// When it is combined beside another filter, which nests it one group deeper
+			const combine = () => SqonBuilder.in('site', ['b']).and(deep);
+
+			// Then the call is refused, naming the limit
+			assert.equal(SqonSchema.safeParse(deep).success, true);
+			assert.throws(combine, { message: /at most 128 JSON levels/, name: 'RangeError' });
+		});
+	});
+
+	suite('range bounds given as a Date', () => {
+		const date = new Date('2024-01-02T03:04:05.006Z');
+
+		test('every range method builds a valid Date as its ISO 8601 string', () => {
+			for (const method of ['gt', 'gte', 'lt', 'lte'] as const) {
+				// Given a valid Date
+				// When a range filter is built on it
+				const result = SqonBuilder[method]('diagnosed', date).toValue();
+
+				// Then the bound is the date's ISO 8601 string, which SqonSchema accepts
+				assert.deepEqual(result, {
+					content: { fieldName: 'diagnosed', value: '2024-01-02T03:04:05.006Z' },
+					op: method,
+				});
+				assert.equal(SqonSchema.safeParse(result).success, true);
+			}
+		});
+
+		test('between and setFilter build valid Dates as ISO 8601 strings', () => {
+			// Given two valid Dates
+			const later = new Date('2025-01-01T00:00:00.000Z');
+
+			// When a between filter is built on them, and a gte filter set on one
+			const between = SqonBuilder.between('diagnosed', [date, later]).toValue();
+			const set = SqonBuilder.setFilter('diagnosed', 'gte', date).toValue();
+
+			// Then each bound is the date's ISO 8601 string
+			assert.deepEqual(between, {
+				content: { fieldName: 'diagnosed', value: ['2024-01-02T03:04:05.006Z', '2025-01-01T00:00:00.000Z'] },
+				op: 'between',
+			});
+			assert.deepEqual(set, {
+				content: { fieldName: 'diagnosed', value: '2024-01-02T03:04:05.006Z' },
+				op: 'gte',
+			});
+		});
+
+		test('refuses an invalid Date as a range bound', () => {
+			// Given a Date holding no time
+			const invalid = new Date('not a date');
+
+			// When a range filter is built on it
+			// Then the call is refused
+			assert.throws(() => SqonBuilder.gt('diagnosed', invalid), RangeError);
+			assert.throws(() => SqonBuilder.between('diagnosed', [invalid, date]), RangeError);
 		});
 	});
 

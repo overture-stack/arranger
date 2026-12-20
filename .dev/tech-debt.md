@@ -7,24 +7,6 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 
 ## modules/sqon
 
-### `reduceSqon` must not merge `not-in` filters on one nested field under `and`
-
-**File:** `modules/sqon/src/builder/reduce.ts` (same-field merge)
-**Severity:** medium; high before a server-side filter built with `SqonBuilder` holds same-field `not-in` filters on a nested field
-**Kind:** correctness and access control
-**Issue:** On a nested field, `not-in` means at least one item's value lies outside the list, so `and[not-in donors.sex ['F'], not-in donors.sex ['M']]` and `not-in donors.sex ['F', 'M']` mean different things: a record with one donor of each sex matches the first and not the second. The reducer keeps same-field `not-in` filters under `and` as separate clauses, and its property tests cover documents with several items per nested path.
-**Fix:** Keep same-field `not-in` filters under `and` as separate clauses, since the reducer cannot tell a flat field from a nested one (`some-not-in` still merges soundly, since no item holding a value from either list is the same as no item holding one from their union), and give the reducer's property tests documents with several items per nested path, using the shared model in `src/testing/peripherals/`.
-**Standalone:** yes
-
-### `removeFilter` given more values than a filter holds leaves it empty instead of removing it
-
-**File:** `modules/sqon/src/builder/index.ts` (`removeFilter`)
-**Severity:** high
-**Kind:** correctness
-**Issue:** `removeFilter(fieldName, 'in', values)` with `values` covering the filter's own and more leaves an `in` with no values, which matches nothing.
-**Fix:** Remove a filter when the call takes away every value it held. A filter with no values before the call is a `matchNothing` deny. A call naming values never removes it, even with an empty list. Only `removeFilter(fieldName)` or `removeFilter(fieldName, op)` does. Test both the superset case and an untouched `matchNothing`.
-**Standalone:** yes
-
 ### `reduceSqon` takes quadratic time on a wide group
 
 **File:** `modules/sqon/src/builder/reduce.ts` (the per-leaf `findIndex`, and the copy and dedupe on each merge)
@@ -75,7 +57,7 @@ Issues logged here when found scope-adjacent to other work. Not a priority backl
 **File:** `modules/sqon/src/` tests (`jsonSchema/`, `reader/readSqon.property.test.ts`, `builder/`), `src/testing/peripherals/modelledSearchEngine.ts`
 **Severity:** medium
 **Kind:** missing test coverage
-**Issue:** No test compares the published JSON Schema against `SqonSchema` on generated input, and the JSON Schema states no depth limit though `SqonSchema` has one; the reader's generator never produces extra keys; `setFilter` and `removeFilter` have no property tests; and the shared document model compares values by type strictly where the engine coerces, and places an undotted field under its leaf's pivot, where the router does not.
+**Issue:** No test compares the published JSON Schema against `SqonSchema` on generated input, and the JSON Schema states no depth limit though `SqonSchema` has one; the reader's generator never produces extra keys; `setFilter` and `removeFilter` have no property tests of meaning against the shared model; and the shared document model compares values by type strictly where the engine coerces, and places an undotted field under its leaf's pivot, where the router does not.
 **Fix:** Add a JSON Schema against Zod differential property test and state the depth limit in the JSON Schema; give the reader's generator extra keys; add property tests for `setFilter` and `removeFilter` against the shared model; and align the model's value comparison and leaf-pivot scope with the router.
 **Standalone:** yes
 
@@ -146,15 +128,6 @@ context: `modules/sqon/README.md` carries a "No stable release yet" section (mar
 **Issue:** Zod emits `anyOf` for every union; `normalizeUnionKeywords` renames them all to `oneOf`, the keyword published by this schema since it shipped. `anyOf` means "at least one branch matches", `oneOf` means "exactly one", so they diverge as soon as two branches can match the same document. Verified 2026-09-01 that every union here is disjoint (leaves discriminate on `op`, value unions on JSON type), so the rename is behaviour-preserving today. It stops being so if an operator is added whose `op` overlaps another branch, or a branch is loosened: `oneOf` would then silently reject valid SQONs, and no test covers the property it depends on. Kept during the Zod 4 migration to avoid moving the published keyword twice in one release.
 **Fix:** Delete `normalizeUnionKeywords` and publish Zod's native `anyOf`, plus regenerated fixtures. `anyOf` cannot become wrong as the grammar grows, and reads better for the LLM consumers that are this schema's main audience, since Zod 4 does not flatten unions and the rename now nests `oneOf` inside `oneOf`. The cost is a one-time visible contract change.
 **Standalone:** yes, though it moves a published contract and so wants a changelog note and a deliberate release
-
-### `removeFilter` can leave a schema-invalid or semantically-empty filter instead of removing it, contradicting its own documented contract
-
-**File:** `modules/sqon/src/builder/index.ts:210-217` (`stripValues`), consumed at lines 225-226 and 244-250
-**Severity:** medium
-**Kind:** bug
-**Issue:** `removeFilter`'s own doc comment (lines 106-108) states it "removes the filter entirely if no values remain." `stripValues` filters the value array but only detects "remove the whole filter" on an _exact_ full-set match (via `matchesArgs`); it never checks whether the filtered result is simply empty. Passing a superset of the filter's actual values, a realistic case (e.g. removing several known values, not all of which are present) leaves the filter in place with `value: []` instead of removing it. Confirmed: `SqonBuilder.from(SqonBuilder.all('tags',['a','b']).toValue()).removeFilter('tags','all',['a','b','c']).toValue()` returns `{"op":"all","content":{"fieldName":"tags","value":[]}}`, and `SqonSchema.safeParse(...)` on that result returns `success: false` (`AllFilterSchema`'s `value` requires `.min(1)`), i.e. the package's own schema rejects its own builder's output. For `in`/`not-in`/`some-not-in` the schema doesn't reject an empty array, but an empty-value filter is a landmine for whatever downstream query builder consumes it. No existing test in `removeFilter()`'s suite (`index.test.ts:461-491`) passes a superset value list.
-**Fix:** In `stripValues`, treat an empty filtered result as "remove this node entirely" and wire that signal through both call sites (the standalone-field branch and the group-content `.map()` branch) instead of returning an empty-valued node. Add a superset-removal regression test.
-**Standalone:** yes.
 
 ### `checkMatchingArrays`'s sort comparator is not a valid total order; breaks set-equality for mixed-type values
 

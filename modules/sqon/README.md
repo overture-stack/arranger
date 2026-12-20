@@ -288,7 +288,7 @@ SqonBuilder.wildcard(['donor.name', 'donor.alias'], 'jo*');
 
 The range methods `gt`, `gte`, `lt`, `lte` and `between` throw a `RangeError` for a value that cannot
 bound a range, and so does `setFilter` given one of those operators. A bound is a finite number, a
-non-empty string such as a date, or a valid `Date`, and `between` takes exactly two.
+non-empty string such as a date, or a valid `Date`, and `between` takes exactly two. A valid `Date` is written as its ISO 8601 string, since `SqonSchema` holds no `Date`: `gt('diagnosed', new Date('2024-01-01T00:00:00Z'))` holds `'2024-01-01T00:00:00.000Z'`. Every builder method returns a SQON `SqonSchema` accepts, or throws a refusal naming the rule broken: a `TypeError` for a `fieldName` that is not a non-empty string, a listed value that is not a string, a finite number or a boolean, a `wildcard` with no field name or an empty pattern, a `setFilter` operator outside its type map, or a pivot that is neither a string nor `null`; a `RangeError` for an `all` with no value, or a result nesting deeper than `SQON_MAX_DEPTH` JSON levels; and a `SqonReadError` for a node given to `and`, `or` or `not` that `SqonSchema` refuses.
 
 ### Combining filters
 
@@ -301,6 +301,8 @@ SqonBuilder.in('status', ['active'])
 	.not(SqonBuilder.in('type', ['internal']).toValue())
 	.toValue();
 ```
+
+A pivot given to `.and(content, pivot)` or `.or(content, pivot)` on a builder already holding conditions scopes `content` only: `SqonBuilder.in('study', ['A']).and(SqonBuilder.gt('donors.age', 18).toValue(), 'donors')` gives `and[in study [A], and(pivot donors)[gt donors.age 18]]`. To hold several conditions to one nested item, pass them together in one call.
 
 ### Changing an existing filter
 
@@ -317,16 +319,15 @@ setFilter<K extends SqonFieldFilterKey>(fieldName: string, op: K, value: SqonFie
 The type of `value` for `setFilter` depends on `op`: `between` takes a pair of bounds, and `in`, `not-in`,
 `some-not-in` and `all` take a value or a list.
 
-All three look only at the top level of the current SQON. A filter nested inside a combination is not
-touched. Pivot affects each one differently:
+All three act only on the root conjuncts: the members of a root `and` without a pivot, or the root itself when it is a single filter. A filter nested inside a combination is not touched, and the two removal methods leave a root `or`, `not` or pivoted group whole, as `setFilter` keeps it whole. Pivot affects each one differently:
 
-| Method                               | What it changes                                                                                                                                                                                                                                                               | Pivot                                  |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `removeFilter(fieldName)`            | Removes every field filter on `fieldName`.                                                                                                                                                                                                                                    | Matches pivoted and unpivoted filters. |
-| `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                     | Matches pivoted and unpivoted filters. |
-| `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter whose values are exactly those listed is removed; listing all its values plus others leaves an `in` with no values, which matches nothing; listing only values it does not hold leaves it unchanged. | Matches pivoted and unpivoted filters. |
-| `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored.                                                                                                                                                                    | Must match the given `pivot`.          |
-| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one root conjunct, and the new filter must hold beside it.                                                                        | Never touches a pivoted filter.        |
+| Method                               | What it changes                                                                                                                                                                                                                                                                                                                                                                                                              | Pivot                                  |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `removeFilter(fieldName)`            | Removes every field filter on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                   | Matches pivoted and unpivoted filters. |
+| `removeFilter(fieldName, op)`        | Removes every `op` filter on `fieldName`.                                                                                                                                                                                                                                                                                                                                                                                    | Matches pivoted and unpivoted filters. |
+| `removeFilter(fieldName, op, value)` | Removes the listed values from each `op` filter on `fieldName`. A filter goes when the list covers every value it holds, whatever else it lists; listing only values it does not hold leaves it unchanged. A filter holding no value, such as a [match-none filter](#match-none-filters), is never removed this way: remove it with the first two forms. A range or `between` filter keeps its bounds unless all are listed. | Matches pivoted and unpivoted filters. |
+| `removeExactFilter(filter)`          | Removes every field filter with the same `op`, `fieldName`, `pivot` and value set. Value order is ignored. Throws a `TypeError` for anything but a field filter.                                                                                                                                                                                                                                                             | Must match the given `pivot`.          |
+| `setFilter(fieldName, op, value)`    | Replaces the unpivoted `op` filter on `fieldName` in a top-level `and`, or adds one there if there is none. Any other root is kept whole as one root conjunct, and the new filter must hold beside it.                                                                                                                                                                                                                       | Never touches a pivoted filter.        |
 
 Only the root conjuncts of an unpivoted `and` must all hold, so only they can be replaced. A root that is an
 `or`, a `not`, a pivoted group or a filter on another field is one [root conjunct](#terms): `setFilter` keeps it whole and
@@ -414,7 +415,8 @@ and the combination type:
   match to "any of these values". Under `and`, both clauses must hold at once, meaning their
   **intersection**, not their union, so `in` clauses are left unmerged there instead. Elasticsearch
   already evaluates two `terms` clauses under `and` as an intersection on its own, so nothing is lost.
-- `not-in`/`some-not-in`/`all` merge under `and` only, for the same intersecting reason.
+- `some-not-in`, and `all` without a pivot, merge under `and` only: no item holding a value from either list is the same as no item holding one from their union, and each value of an unpivoted `all` may sit on any item.
+- `not-in`, and `all` with a pivot, never merge: on a nested field each such filter may be met by a different item, and the reducer cannot tell a nested field from a flat one.
 - `gt`/`gte`/`lt`/`lte` merge under both, keeping whichever bound is correct for the combination
   (the stricter bound under `and`, the looser one under `or`), when both bounds are numbers, both
   are `YYYY-MM-DD` dates, or the two are identical. Any other pair, such as quoted numbers, date
@@ -475,7 +477,7 @@ If something downstream needs the top level to always be a combination (for exam
 does `sqon.content.map(...)` assuming `content` is always an array), reach for `asCombination()`
 instead of a builder call for that specific construction: it wraps a lone node in a combination but
 never unwraps one that's already there, so the result's `content` is always an array, regardless of
-how many items it holds. Code reading a SQON, whatever its root, reads it through `readSqon` instead: see
+how many items it holds. Its `op` is `and`, the default, or `or`: a `not` would negate the node rather than wrap it, so the type excludes it and a `not` from untyped code throws a `TypeError`. Code reading a SQON, whatever its root, reads it through `readSqon` instead: see
 [Reading a SQON node by node](#reading-a-sqon-node-by-node).
 
 ```ts
@@ -522,5 +524,5 @@ The package also exports these helpers for comparing SQON values. They are plain
 - This package is intentionally both transport- and endpoint-agnostic.
 - Runtime-specific behavior (for example, warnings, normalization side-effects, ACL) belongs in consuming services.
 - The `wildcard` builder method emits `op: 'wildcard'`. The schema also accepts `op: 'filter'` as a legacy alias; `SqonBuilder.from()` normalizes it to `wildcard` (see "Parsing and validating an incoming SQON" above).
-- `pivot` (on any leaf or combination node) is an optional ES/OpenSearch nested-path scoping field. It has no meaning for a non-ES/OS consumer (e.g. a flat JSONB column): safe to ignore rather than an oversight if your SQL/query generation doesn't reference it.
+- `pivot` (on any leaf or combination node) is an optional ES/OpenSearch nested-path scoping field. It changes what the conditions under it mean (see [Pivot](https://github.com/overture-stack/arranger/blob/main/docs/reference/04-sqon-in-detail.md#pivot)), so a consumer that cannot honour a pivot, such as one querying a flat table, must refuse a SQON carrying one rather than ignore it.
 - `SqonBuilder` always collapses a single-item `and`/`or` down to its sole child; use `asCombination()` when a stable, always-a-combination shape matters more than the minimal form (see "Preserving a stable top-level shape" above).

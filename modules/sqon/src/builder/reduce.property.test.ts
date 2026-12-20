@@ -17,8 +17,8 @@ import type { ModelledDocument, ModelledFieldValues } from '#testing/peripherals
  *
  * `all`/`some-not-in` use a dedicated multi-valued field pool (`m`/`n`). A leaf's own pivot places its field in that
  * pivot's scope, so same field, same op, different pivot must never merge. Each pivot has one item here, so a
- * pivoted group's scoping is scored, while correlation across several items of one path is left to the suites
- * that generate documents holding several.
+ * pivoted group's scoping is scored, while correlation across several items of one path is scored by the suite
+ * on documents holding several items per nested path, at the end of this file.
  */
 
 type ModeledLeaf =
@@ -256,6 +256,183 @@ suite('reduceSqon (property-based)', () => {
 
 				assert.deepEqual(built.toValue(), fromNothing);
 			}),
+			{ numRuns: 2000 },
+		);
+	});
+});
+
+/**
+ * Documents holding several items per nested path, so a test can tell "one item meets every condition" from "each
+ * condition is met by some item". Fields are named by dotted path, as the GraphQL router reads them: `a` at the
+ * root, `p.x` and the multi-valued `p.m` on each item of the nested path `p`, and `p.q.y` on each item of `p.q`,
+ * nested in turn under each `p` item. Only leaves on a nested field carry a pivot, `p` or `p.q`, which may or may
+ * not lie over the leaf's field; groups carry either pivot anywhere.
+ */
+type ItemListLeaf = {
+	content: { fieldName: string; value: string[] };
+	op: 'in' | 'not-in' | 'some-not-in';
+	pivot?: string;
+};
+type ItemAllLeaf = { content: { fieldName: string; value: string[] }; op: 'all'; pivot?: string };
+type ItemRangeLeaf = { content: { fieldName: string; value: number }; op: 'gt' | 'gte' | 'lt' | 'lte'; pivot?: string };
+type ItemBetweenLeaf = { content: { fieldName: string; value: [number, number] }; op: 'between'; pivot?: string };
+type ItemLeaf = ItemAllLeaf | ItemBetweenLeaf | ItemListLeaf | ItemRangeLeaf;
+type ItemCombination = { content: ItemNode[]; op: 'and' | 'not' | 'or'; pivot?: string };
+type ItemNode = ItemCombination | ItemLeaf;
+
+const ITEM_VALUES = ['1', '2', '3'];
+const NESTED_FIELD_NAMES = ['p.x', 'p.m', 'p.q.y'];
+const NESTED_PATHS = ['p', 'p.q'];
+
+const itemValue = fastCheck.constantFrom(...ITEM_VALUES);
+const itemValues = fastCheck.array(itemValue, { maxLength: 2 });
+const itemPivot = fastCheck.option(fastCheck.constantFrom(...NESTED_PATHS), { nil: undefined });
+
+/** A field name and the pivot its leaf may carry: none on the root field, either nested path on a nested one. */
+const placedField = fastCheck.oneof(
+	fastCheck.record({ fieldName: fastCheck.constant('a'), pivot: fastCheck.constant(undefined) }),
+	fastCheck.record({ fieldName: fastCheck.constantFrom(...NESTED_FIELD_NAMES), pivot: itemPivot }),
+);
+
+const itemListLeaf: fastCheck.Arbitrary<ItemLeaf> = fastCheck
+	.tuple(placedField, fastCheck.constantFrom('in' as const, 'not-in' as const, 'some-not-in' as const), itemValues)
+	.map(([{ fieldName, pivot: leafPivot }, op, value]) => ({ content: { fieldName, value }, op, pivot: leafPivot }));
+
+const itemAllLeaf: fastCheck.Arbitrary<ItemLeaf> = fastCheck
+	.tuple(placedField, fastCheck.array(itemValue, { maxLength: 2, minLength: 1 }))
+	.map(([{ fieldName, pivot: leafPivot }, value]) => ({
+		content: { fieldName, value },
+		op: 'all',
+		pivot: leafPivot,
+	}));
+
+const itemRangeLeaf: fastCheck.Arbitrary<ItemLeaf> = fastCheck
+	.tuple(
+		placedField,
+		fastCheck.constantFrom('gt' as const, 'gte' as const, 'lt' as const, 'lte' as const),
+		fastCheck.integer({ max: 4, min: 0 }),
+	)
+	.map(([{ fieldName, pivot: leafPivot }, op, value]) => ({ content: { fieldName, value }, op, pivot: leafPivot }));
+
+const itemBetweenLeaf: fastCheck.Arbitrary<ItemLeaf> = fastCheck
+	.tuple(placedField, fastCheck.integer({ max: 4, min: 0 }), fastCheck.integer({ max: 4, min: 0 }))
+	.map(([{ fieldName, pivot: leafPivot }, low, high]) => ({
+		content: { fieldName, value: low <= high ? [low, high] : [high, low] },
+		op: 'between',
+		pivot: leafPivot,
+	}));
+
+const itemLeaf = fastCheck.oneof(itemListLeaf, itemAllLeaf, itemRangeLeaf, itemBetweenLeaf);
+
+const itemTree: fastCheck.Arbitrary<ItemNode> = fastCheck.letrec<{ combination: ItemCombination; node: ItemNode }>(
+	(tie) => ({
+		combination: fastCheck.record({
+			content: fastCheck.array(tie('node'), { maxLength: 4 }),
+			op: fastCheck.constantFrom('and' as const, 'not' as const, 'or' as const),
+			pivot: itemPivot,
+		}),
+		node: fastCheck.oneof({ depthSize: 'small', withCrossShrink: true }, itemLeaf, tie('combination')),
+	}),
+).node;
+
+const qItem: fastCheck.Arbitrary<ModelledDocument> = itemValue.map((y) => ({ nested: {}, values: { y } }));
+
+const pItem: fastCheck.Arbitrary<ModelledDocument> = fastCheck
+	.record({
+		m: fastCheck.array(itemValue, { maxLength: 3 }),
+		q: fastCheck.array(qItem, { maxLength: 3 }),
+		x: fastCheck.option(itemValue, { nil: undefined }),
+	})
+	.map(({ m, q, x }): ModelledDocument => ({ nested: { q }, values: x === undefined ? { m } : { m, x } }));
+
+/** A document whose nested path `p` holds up to four items, and each of those up to three `p.q` items. */
+const multiItemDocument: fastCheck.Arbitrary<ModelledDocument> = fastCheck
+	.record({ a: itemValue, p: fastCheck.array(pItem, { maxLength: 4 }) })
+	.map(({ a, p }) => ({ nested: { p }, values: { a } }));
+
+/** Two same-op leaves on one nested field under `and`, beside up to two other nodes, in either order. */
+const sameFieldPairUnderAnd = (pair: fastCheck.Arbitrary<[ItemLeaf, ItemLeaf]>): fastCheck.Arbitrary<ItemCombination> =>
+	fastCheck
+		.tuple(pair, fastCheck.array(itemTree, { maxLength: 2 }), fastCheck.boolean())
+		.map(([[first, second], others, isSwapped]) => ({
+			content: isSwapped ? [second, ...others, first] : [first, ...others, second],
+			op: 'and',
+		}));
+
+const assertReductionKeepsMeaning = (tree: ItemNode, documents: readonly ModelledDocument[]): void => {
+	const reduced = reduceSqon(tree);
+
+	for (const document of documents) {
+		assert.equal(evaluate(reduced as ItemNode, document), evaluate(tree, document));
+	}
+};
+
+suite('reduceSqon on documents holding several items per nested path (property-based)', () => {
+	test('preserves meaning: reducing a SQON never changes which documents it matches', () => {
+		fastCheck.assert(
+			fastCheck.property(
+				itemTree,
+				fastCheck.array(multiItemDocument, { maxLength: 8, minLength: 1 }),
+				(tree, documents) => {
+					// Given a SQON and documents holding several items per nested path
+					// When the SQON is reduced
+					// Then every document matches the reduced SQON exactly when it matches the original
+					assertReductionKeepsMeaning(tree, documents);
+				},
+			),
+			{ numRuns: 5000 },
+		);
+	});
+
+	test('keeps the meaning of two not-in filters on one nested field under and', () => {
+		const notInPair = fastCheck
+			.tuple(fastCheck.constantFrom(...NESTED_FIELD_NAMES), itemPivot, itemValues, itemValues)
+			.map(([fieldName, leafPivot, first, second]): [ItemLeaf, ItemLeaf] => [
+				{ content: { fieldName, value: first }, op: 'not-in', pivot: leafPivot },
+				{ content: { fieldName, value: second }, op: 'not-in', pivot: leafPivot },
+			]);
+
+		fastCheck.assert(
+			fastCheck.property(
+				sameFieldPairUnderAnd(notInPair),
+				fastCheck.array(multiItemDocument, { maxLength: 8, minLength: 1 }),
+				(tree, documents) => {
+					// Given two not-in filters on one nested field, under one and
+					// When the SQON is reduced
+					// Then every document matches the reduced SQON exactly when it matches the original
+					assertReductionKeepsMeaning(tree, documents);
+				},
+			),
+			{ numRuns: 2000 },
+		);
+	});
+
+	test('keeps the meaning of two all filters on one nested field under and, each with a pivot over its field', () => {
+		const scopedAllPair = fastCheck
+			.constantFrom<[string, string]>(['p.m', 'p'], ['p.q.y', 'p'], ['p.q.y', 'p.q'])
+			.chain(([fieldName, leafPivot]) =>
+				fastCheck
+					.tuple(
+						fastCheck.array(itemValue, { maxLength: 2, minLength: 1 }),
+						fastCheck.array(itemValue, { maxLength: 2, minLength: 1 }),
+					)
+					.map(([first, second]): [ItemLeaf, ItemLeaf] => [
+						{ content: { fieldName, value: first }, op: 'all', pivot: leafPivot },
+						{ content: { fieldName, value: second }, op: 'all', pivot: leafPivot },
+					]),
+			);
+
+		fastCheck.assert(
+			fastCheck.property(
+				sameFieldPairUnderAnd(scopedAllPair),
+				fastCheck.array(multiItemDocument, { maxLength: 8, minLength: 1 }),
+				(tree, documents) => {
+					// Given two all filters on one nested field, under one and, each pivoted over that field
+					// When the SQON is reduced
+					// Then every document matches the reduced SQON exactly when it matches the original
+					assertReductionKeepsMeaning(tree, documents);
+				},
+			),
 			{ numRuns: 2000 },
 		);
 	});

@@ -1,7 +1,6 @@
 import type { SqonFieldFilter, SqonScalar, SqonScalarOrArray } from '#builder/utils.js';
-import type { SqonCombination, SqonNode } from '#schema/index.js';
-
 import { asArray, isFieldFilter, isGroupNode } from '#builder/utils.js';
+import type { SqonCombination, SqonNode } from '#schema/index.js';
 
 /**
  * Ops merged by unioning their value arrays, under `or` only.
@@ -16,35 +15,44 @@ const MERGE_VALUES_UNDER_OR_OPS = new Set(['in']);
 
 /**
  * Ops where value-array merging is correct under `and` but must not happen under `or` (or `not`,
- * see `shouldReduceOp` below).
+ * see `shouldReduceLeaf` below).
  *
- * `not-in` / `some-not-in`: under `and`, merging tightens the exclusion correctly:
- * AND(not-in:['A'], not-in:['B']) ≡ not-in:['A','B'] (exclude both). Under `or`, the two
- * clauses have independent exclusion semantics: merging would produce a stricter combined
- * exclusion than OR implies, so the clauses must stay as separate nodes.
+ * `some-not-in`: under `and`, merging tightens the exclusion correctly: no item holding a value from
+ * either list is the same as no item holding one from their union, on a flat field or a nested one.
+ * Under `or`, the two clauses have independent exclusion semantics: merging would produce a stricter
+ * combined exclusion than OR implies, so the clauses must stay as separate nodes.
  *
- * `all`: under `and`, AND(all:['A'], all:['B']) ≡ all:['A','B'] (field must contain both).
- * Under `or`, OR(all:['A'], all:['B']) means "field contains A OR field contains B"; merging
- * to all:['A','B'] would require BOTH values to be present, which reverses the OR semantics.
+ * `all`: under `and`, AND(all:['A'], all:['B']) ≡ all:['A','B'] (field must contain both), when
+ * each value may sit on a different nested item. Under `or`, OR(all:['A'], all:['B']) means "field
+ * contains A OR field contains B"; merging to all:['A','B'] would require BOTH values to be present,
+ * which reverses the OR semantics. An `all` with a pivot never merges, see `shouldReduceLeaf`.
+ *
+ * `not-in` never merges. On a nested field it means at least one item's value lies outside the list,
+ * so two `not-in` clauses under `and` may each be met by a different item, where one clause listing
+ * both values needs one item outside both lists. The reducer cannot tell a nested field from a flat one.
  */
-const MERGE_VALUES_UNDER_AND_OPS = new Set(['not-in', 'some-not-in', 'all']);
+const MERGE_VALUES_UNDER_AND_OPS = new Set(['some-not-in', 'all']);
 
 /**
  * Ops where two filters on the same field under `and` keep the greater bound
  * (and under `or` keep the lesser bound: the weaker constraint wins). Never merged under `not`,
- * see `shouldReduceOp` below.
+ * see `shouldReduceLeaf` below.
  */
 const KEEP_MAX_UNDER_AND_OPS = new Set(['gt', 'gte']);
 
 /**
  * Ops where two filters on the same field under `and` keep the lesser bound
  * (and under `or` keep the greater bound: the weaker constraint wins). Never merged under `not`,
- * see `shouldReduceOp` below.
+ * see `shouldReduceLeaf` below.
  */
 const KEEP_MIN_UNDER_AND_OPS = new Set(['lt', 'lte']);
 
+/** Whether a leaf carries a pivot naming a nested path. `null`, `''` and `'.'` name none, as the router reads them. */
+const carriesPivot = (leaf: SqonFieldFilter): boolean =>
+	typeof leaf.pivot === 'string' && leaf.pivot !== '' && leaf.pivot !== '.';
+
 /**
- * Returns true if `op` has a defined reduction rule when two filters on the same field appear
+ * Returns true if `leaf` has a defined reduction rule when two filters on the same field appear
  * under `combinationOp`. Range ops always have a rule under `and`/`or`; value-merge ops are
  * combination-type-dependent (see the `MERGE_VALUES_*` sets above).
  *
@@ -52,12 +60,26 @@ const KEEP_MIN_UNDER_AND_OPS = new Set(['lt', 'lte']);
  * operator itself (e.g. two `not-in` clauses combine to an `in` of their intersection, not a
  * `not-in` of their union), which none of these rules do. Refusing to merge costs a missed
  * normalization, not correctness.
+ *
+ * Never merges an `all` with a pivot. Over a field within the pivot's path, the pivot holds the leaf's
+ * values to one nested item, so two such leaves may each be met by a different item, where one leaf
+ * listing both values needs one item holding them all. Whether the pivot lies over the field depends on
+ * the mapping, which the reducer cannot see, so every pivoted `all` stays as written.
  */
-const shouldReduceOp = (op: string, combinationOp: string): boolean => {
-	if (combinationOp === 'not') return false;
-	if (MERGE_VALUES_UNDER_OR_OPS.has(op)) return combinationOp === 'or';
-	if (MERGE_VALUES_UNDER_AND_OPS.has(op)) return combinationOp === 'and';
-	return KEEP_MAX_UNDER_AND_OPS.has(op) || KEEP_MIN_UNDER_AND_OPS.has(op);
+const shouldReduceLeaf = (leaf: SqonFieldFilter, combinationOp: string): boolean => {
+	if (combinationOp === 'not' || (leaf.op === 'all' && carriesPivot(leaf))) {
+		return false;
+	}
+
+	if (MERGE_VALUES_UNDER_OR_OPS.has(leaf.op)) {
+		return combinationOp === 'or';
+	}
+
+	if (MERGE_VALUES_UNDER_AND_OPS.has(leaf.op)) {
+		return combinationOp === 'and';
+	}
+
+	return KEEP_MAX_UNDER_AND_OPS.has(leaf.op) || KEEP_MIN_UNDER_AND_OPS.has(leaf.op);
 };
 
 /**
@@ -141,7 +163,7 @@ const mergeIntoExisting = (
 	}
 
 	// Under `and` the stricter bound wins; under `or` the looser one does. `not` never reaches here:
-	// `shouldReduceOp` excludes range ops from `not` combinations before `mergeIntoExisting` is
+	// `shouldReduceLeaf` excludes range ops from `not` combinations before `mergeIntoExisting` is
 	// called. Which of the two is stricter flips with the operator: a greater floor is stricter for
 	// `gt`/`gte`, a lesser ceiling is stricter for `lt`/`lte`.
 	const stricterIsGreater = combinationOp === 'and';
@@ -163,7 +185,7 @@ const mergeIntoExisting = (
  */
 const foldIntoOutput = (output: SqonCombination, reduced: SqonNode): void => {
 	if (!isGroupNode(reduced)) {
-		if (isFieldFilter(reduced) && shouldReduceOp(reduced.op, output.op)) {
+		if (isFieldFilter(reduced) && shouldReduceLeaf(reduced, output.op)) {
 			const matchIdx = output.content.findIndex(
 				(existing): existing is SqonFieldFilter =>
 					isFieldFilter(existing) &&
@@ -221,12 +243,12 @@ const foldIntoOutput = (output: SqonCombination, reduced: SqonNode): void => {
 /**
  * Reduces a SQON by removing redundant nesting and merging duplicate field filters.
  *
- * **Value-merge rules** (same `op` + `fieldName` under the same combination; never under `not`,
- * see `shouldReduceOp` for why). `in` merges under `or` only; `not-in`/`some-not-in`/`all` merge
- * under `and` only; `gt`/`gte` keep the greater bound under `and` and the lesser under `or`;
- * `lt`/`lte` keep the lesser bound under `and` and the greater under `or` (the weaker constraint
- * wins under `or` in both cases); `between` is kept as-is. See the `MERGE_VALUES_*`/`KEEP_*` sets
- * above for the per-op reasoning.
+ * **Value-merge rules** (same `op` + `fieldName` + `pivot` under the same combination; never under
+ * `not`, see `shouldReduceLeaf` for why). `in` merges under `or` only; `some-not-in` and an `all`
+ * without a pivot merge under `and` only; `gt`/`gte` keep the greater bound under `and` and the
+ * lesser under `or`; `lt`/`lte` keep the lesser bound under `and` and the greater under `or` (the
+ * weaker constraint wins under `or` in both cases); `not-in`, an `all` with a pivot, and `between`
+ * are kept as-is. See the `MERGE_VALUES_*`/`KEEP_*` sets above for the per-op reasoning.
  *
  * The four range ops merge two bounds only when both are numbers, both are YYYY-MM-DD calendar
  * dates, or the two are identical. Any other pair (a quoted number, date math, another date
@@ -255,8 +277,9 @@ export const reduceSqon = (node: SqonNode): SqonNode => {
 
 	// If the outer is a single-item and/or after collection, unwrap it.
 	// Never unwrap a pivoted combination: the pivot has semantic meaning and must be preserved.
-	if (output.content.length === 1 && output.op !== 'not' && output.pivot === undefined) {
-		return reduceSqon(output.content[0]!);
+	const [onlyChild] = output.content;
+	if (onlyChild !== undefined && output.content.length === 1 && output.op !== 'not' && output.pivot === undefined) {
+		return reduceSqon(onlyChild);
 	}
 
 	return output;
