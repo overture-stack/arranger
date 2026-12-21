@@ -624,8 +624,8 @@ suite('createScopedSetsResolvers reads of a stored set without its provenance', 
 		assert.deepEqual(gets[0]?._source_excludes, ['provenance', 'provenanceSemantics']);
 	});
 
-	test('sends no top hit of a sets aggregation a request for its provenance or provenanceSemantics, named or not', async () => {
-		// Given clients asking a top hit of the path's buckets for the provenance, for provenanceSemantics, and for no source
+	test('refuses top hits on a sets aggregation before any search, named source or not', async () => {
+		// Given clients asking a top hit of the path's buckets for the provenance, for userId, and for no source
 		const requests: Record<string, any>[] = [];
 		const esClient = {
 			search: async (request: Record<string, any>) => {
@@ -643,38 +643,19 @@ suite('createScopedSetsResolvers reads of a stored set without its provenance', 
 		};
 		const resolvers = resolversWith();
 		const context = contextOf({ esClient, filter: includeEverything(undefined) });
+		const topHitsQueries = [
+			'{ aggregations { path { buckets { top_hits(_source: ["provenance"], size: 1) } } } }',
+			'{ aggregations { path { buckets { top_hits(_source: ["userId"], size: 1) } } } }',
+			'{ aggregations { path { buckets { top_hits(size: 1) } } } }',
+		];
 
-		// When each is answered
-		await resolvers.sets.aggregations(
-			{},
-			{},
-			context,
-			infoOf('{ aggregations { path { buckets { top_hits(_source: ["provenance"], size: 1) } } } }'),
-		);
-		await resolvers.sets.aggregations(
-			{},
-			{},
-			context,
-			infoOf('{ aggregations { path { buckets { top_hits(_source: ["provenanceSemantics"], size: 1) } } } }'),
-		);
-		await resolvers.sets.aggregations(
-			{},
-			{},
-			context,
-			infoOf('{ aggregations { path { buckets { top_hits(size: 1) } } } }'),
-		);
-
-		// Then no top hits asks the engine for provenance or provenanceSemantics
-		const topHitsSources = requests.map((body) => JSON.stringify(body.aggs ?? {}));
-
-		assert.equal(topHitsSources.length, 3);
-		assert.ok(
-			topHitsSources.every((aggs) => aggs.includes('top_hits')),
-			topHitsSources.join('\n'),
-		);
-		assert.ok(
-			topHitsSources.every((aggs) => aggs.includes('"excludes":["provenance","provenanceSemantics"]')),
-			topHitsSources.join('\n'),
-		);
+		// When each is answered, Then each is refused as the caller's mistake, naming the rule, and no search is sent
+		for (const query of topHitsQueries) {
+			await assert.rejects(
+				() => resolvers.sets.aggregations({}, {}, context, infoOf(query)),
+				(error: Error) => error.name === 'InvalidFilterError' && /top_hits/.test(error.message),
+			);
+		}
+		assert.deepEqual(requests, []);
 	});
 });

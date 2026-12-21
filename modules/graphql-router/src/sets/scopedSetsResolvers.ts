@@ -1,13 +1,16 @@
 import type { IResolvers } from '@graphql-tools/utils';
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
 import { configOptionalProperties, setsDefaults } from '@overture-stack/arranger-types/configs/constants';
+import type { GraphQLResolveInfo } from 'graphql';
+import getFields from 'graphql-fields';
 import type Parallel from 'paralleljs';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import includeEverything from '#accessControl/includeEverything.js';
 import createConnectionResolvers from '#mapping/createConnectionResolvers.js';
-import getAggregationsResolver, { aggregationsToGraphql } from '#mapping/resolveAggregations.js';
+import getAggregationsResolver, { aggregationsToGraphql, bucketTermFiltersOf } from '#mapping/resolveAggregations.js';
 import resolveHits from '#mapping/resolveHits.js';
+import { InvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 import { NESTING_ROOT_FIELD_NAMES, NESTING_UNLISTED_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import type { SchemaTypesDefinition } from '#schema/types.js';
 import type { ArrangerBaseContext } from '#types.js';
@@ -300,6 +303,23 @@ export const createScopedSetsResolvers = <Context extends ArrangerBaseContext>({
 			...sets,
 			aggregations: async (root: unknown, args: Record<string, unknown>, context: Context, info: unknown) => {
 				refuseUnusableSetFields({ filters: args.filters, sort: undefined, usable });
+				const requested: Record<string, any> = getFields(
+					info as GraphQLResolveInfo,
+					{},
+					{ processArguments: true },
+				);
+
+				// A top hit is a set's stored document, given whole past every field its node resolvers withhold or narrow.
+				if (Object.values(requested).some((graphqlField) => graphqlField?.buckets?.top_hits)) {
+					throw new InvalidFilterError(
+						"A sets aggregation gives no top_hits; read a set's fields through the sets connection's hits.",
+					);
+				}
+
+				// A bucket's filter_by_term filters the connection too, so it is held to the same fields.
+				bucketTermFiltersOf(requested, context.disableClientFilters).forEach((termFilter) =>
+					refuseUnusableSetFields({ filters: termFilter, sort: undefined, usable }),
+				);
 
 				return aggregationsToGraphql(
 					await getAggregationsResolver<Context>({

@@ -86,7 +86,7 @@ export const aggregationsToGraphql = (aggregations: AllAggregationsMap): AllAggr
  * @param disableClientFilters - Whether the deployment ignores callers' filters.
  * @throws {InvalidFilterError} when SQON's schema refuses a term filter.
  */
-const bucketTermFiltersOf = (graphqlFields: Record<string, any>, disableClientFilters?: boolean): unknown[] =>
+export const bucketTermFiltersOf = (graphqlFields: Record<string, any>, disableClientFilters?: boolean): unknown[] =>
 	disableClientFilters
 		? []
 		: Object.values(graphqlFields).map((graphqlField) => {

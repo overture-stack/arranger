@@ -365,32 +365,43 @@ suite(
 			});
 		}
 
-		test('no top hit of a sets aggregation serves provenance or provenanceSemantics, whether the request names one or names no source', async () => {
-			// Given a saved set, and a request for the top hit of each path bucket naming each field, and one naming no source
-			await saveSet(targetFor('everything'), null);
-			const named = await Promise.all(
-				PROVENANCE_FIELDS.map((field) =>
-					graphqlOf(
-						targetFor('everything'),
-						`query { sets { aggregations { path { buckets { top_hits(_source: ["${field}"], size: 1) } } } } }`,
-					),
-				),
-			);
-			const unnamed = await graphqlOf(
-				targetFor('everything'),
-				'query { sets { aggregations { path { buckets { top_hits(size: 1) } } } } }',
-			);
+		for (const field of ['userId', ...PROVENANCE_FIELDS]) {
+			test(`a bucket's filter_by_term on ${field} is refused as a field the sets connection cannot filter by`, async () => {
+				// Given a saved set, so the sets connection has a bucket to filter
+				await saveSet(targetFor('everything'), null);
 
-			// When the top hits are answered, Then none carries either field
-			for (const data of [...named, unnamed]) {
-				assert.deepEqual(data.errors, undefined, JSON.stringify(data));
-				const buckets = data.data.sets.aggregations.path.buckets;
-				assert.ok(buckets.length > 0, JSON.stringify(data));
-				for (const { top_hits: topHits } of buckets) {
-					for (const field of PROVENANCE_FIELDS) {
-						assert.ok(!(field in (topHits ?? {})), JSON.stringify(topHits));
-					}
-				}
+				// When a sets aggregation's buckets are filtered by the field
+				const data = await graphqlOf(
+					targetFor('everything'),
+					'query ($filter: JSON) { sets { aggregations { path { buckets { key filter_by_term(filter: $filter) } } } } }',
+					{ filter: clause('in', field, ['A']) },
+				);
+
+				// Then the request is refused as a bad input, naming the fields the connection can be filtered by
+				assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
+				assert.match(data.errors[0].message, /can be filtered only by/);
+			});
+		}
+
+		test('a sets aggregation refuses top hits, so no stored field of a set reaches a caller through them', async () => {
+			// Given a saved set, and a request for the top hit of each path bucket naming each withheld field, and one naming no source
+			await saveSet(targetFor('everything'), null);
+			const requests = [
+				...['userId', ...PROVENANCE_FIELDS].map(
+					(field) =>
+						`query { sets { aggregations { path { buckets { top_hits(_source: ["${field}"], size: 1) } } } } }`,
+				),
+				'query { sets { aggregations { path { buckets { top_hits(size: 1) } } } } }',
+			];
+
+			// When each is answered
+			const answers = await Promise.all(requests.map((query) => graphqlOf(targetFor('everything'), query)));
+
+			// Then each is refused as a bad input, naming top_hits, and none carries a bucket
+			for (const data of answers) {
+				assert.equal(data.errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', JSON.stringify(data));
+				assert.match(data.errors[0].message, /top_hits/);
+				assert.equal(data.data?.sets?.aggregations ?? null, null, JSON.stringify(data));
 			}
 		});
 
