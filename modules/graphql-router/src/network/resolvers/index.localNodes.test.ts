@@ -394,6 +394,28 @@ suite('network search hands its local node the server-side filter it evaluated, 
 		);
 	});
 
+	test("follows network search's filter on the local node's hits and buckets where it is stricter than the catalogue's own", async () => {
+		// Given a callback permitting both studies on the catalogue's own read paths and study A on network search
+		const stricterForNetwork: GetServerSideFilterFn<unknown> = (context, details) =>
+			details?.readPath === 'network' ? STUDY_A(context, details) : BOTH_STUDIES(context, details);
+		const { app } = await buildRouterApp(stricterForNetwork);
+
+		// When network search reads the local node's hits and a facet on study
+		const response = await withLoopbackServer(app, (request) =>
+			request.post('/graphql').send({
+				query: '{ network { nodes { hits name } aggregations { study { buckets { key doc_count } } } } }',
+			}),
+		);
+
+		// Then the local node holds only study A's records, and the facet counts only study A
+		const { aggregations, nodes } = response.body.data.network;
+		assert.deepEqual(
+			nodes.map(({ hits }: { hits: number }) => hits),
+			[2],
+		);
+		assert.deepEqual(aggregations.study.buckets, [{ doc_count: 2, key: 'A' }]);
+	});
+
 	test('refuses an argument no read path declares, whatever its name, before any search', async () => {
 		// Given a router whose server-side filter permits study A
 		const { app, searchBodies } = built ?? assert.fail('the router was not built');
