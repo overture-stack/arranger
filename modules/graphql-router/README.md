@@ -378,6 +378,8 @@ The GraphQL router serves exports at `POST /download`. An integration building i
 | `getAllData` | `utils.getAllData` from the package root, or `getAllData` from `@overture-stack/arranger-graphql-router/utils` | A stream of `{ hits, total }` chunks, one per search page |
 | `dataStream` | `@overture-stack/arranger-graphql-router/download` | `{ contentType, output, responseFileName }`, where `output` streams TSV rows, header row first, or JSON lines |
 
+A context the GraphQL router built carries the `getRequester` it was given, and both functions resolve a saved set the filter names under that one, whatever their own `getRequester` argument says. The argument serves a context no GraphQL router built.
+
 ### Input is validated by the functions themselves
 
 `dataStream` checks `params`, and `getAllData` checks its `chunkSize`, `sort` and `sqon`, so an integration can hand `dataStream` the caller's object whole. A broken rule rejects the call with an `InvalidExportRequestError` before any output:

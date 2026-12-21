@@ -38,6 +38,7 @@ import {
 	wrapShould,
 } from '#middleware/utils/esFilter.js';
 import { applyNestingPrefixToFieldNames, applyNestingPrefixToSqon } from '#middleware/utils/nestingPrefix.js';
+import { ENGINE_SET_LOOKUP } from '#sets/resolveSetFilters.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
 
 import { InvalidFilterError } from './InvalidFilterError.js';
@@ -279,13 +280,13 @@ function getGroupFilter({
  *
  * @param {object} args
  * @param {string} args.fieldName the field the set's ids are matched on.
- * @param {ReadonlyMap<string, readonly string[] | null>} args.resolvedSets the request's resolved sets.
+ * @param {ReadonlyMap<string, readonly string[] | null> | undefined} args.resolvedSets the request's resolved sets.
  * @param {string} args.setId the set the clause names.
  * @returns {object}
- * @throws {Error} when the set was not resolved for this request.
+ * @throws {Error} when no sets were given, or the set was not resolved for this request.
  */
 const resolvedSetTerms = ({ fieldName, resolvedSets, setId }) => {
-	if (!resolvedSets.has(setId)) {
+	if (!(resolvedSets instanceof Map) || !resolvedSets.has(setId)) {
 		throw new Error(
 			'A saved set named by a filter was not resolved before its filter compiled, so it was not checked.',
 		);
@@ -311,8 +312,8 @@ function getSetFilter({ enableSets, nestedFieldNames, filter, filter: { content,
 		esFilter:
 			// Under `getRequester` the set was resolved before compilation, so its ids are compiled as the terms they are,
 			// read as values and never as a pattern, a missing marker or a set reference. Without it, the engine looks
-			// the set up.
-			resolvedSets === undefined
+			// the set up, and only where told to, so a compile given no sets refuses the value.
+			resolvedSets === ENGINE_SET_LOOKUP
 				? {
 						terms: {
 							boost: 0,
@@ -378,7 +379,7 @@ export const opSwitch = ({
 
 	if (pivot && pivot !== '.' && !nestedFieldNames.includes(pivot)) {
 		throw new InvalidFilterError(
-			"A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
+			'A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.',
 		);
 	}
 
@@ -443,8 +444,9 @@ export const opSwitch = ({
  * @param {string[]} [args.rootFieldNames] Names exposed as `_name` beside the envelope, resolved without the prefix.
  * @param {string[]} [args.unlistedRootFieldNames] Top-level names beside the envelope that are not exposed; resolving one throws.
  * @param {string} [args.setsIndex] The catalogue's own sets index, where a `set_id:` value is looked up.
- * @param {ReadonlyMap<string, readonly string[] | null>} [args.resolvedSets] The saved sets a request resolved under
- *   `getRequester`, which a `set_id:` value is compiled from in place of an engine lookup.
+ * @param {ReadonlyMap<string, readonly string[] | null> | typeof ENGINE_SET_LOOKUP} [args.resolvedSets] The saved
+ *   sets a request resolved under `getRequester`, which a `set_id:` value is compiled from, or `ENGINE_SET_LOOKUP`
+ *   without it, where the search engine looks the set up. Absent, a `set_id:` value is refused.
  * @param {object} [args.filters] The SQON to compile. Absent or empty compiles to `{}`, which
  *   matches every document, so callers on an access-control path must guarantee a filter separately.
  *   `compileFilter` is what enforces that, and it throws rather than returning a nullish filter.

@@ -14,8 +14,21 @@ type SetDocument = Readonly<Record<string, unknown>>;
  */
 export type ResolvedSets = ReadonlyMap<string, readonly string[] | null>;
 
-/** Resolves the saved sets a filter names, or undefined where the request is not checked under `getRequester`. */
-export type SetFilterResolver = (filter: unknown) => Promise<ResolvedSets | undefined>;
+/**
+ * Stands in for resolved sets where no `getRequester` is given, so sets have no owner: a `set_id:` value compiles to
+ * the search engine's own lookup of the set. Without it or resolved sets, the compiler refuses a `set_id:` value, so
+ * no compile path can skip the owner check by leaving the sets out.
+ */
+export const ENGINE_SET_LOOKUP: unique symbol = Symbol('the search engine looks each saved set up');
+
+/** Where a `set_id:` value's ids come from: the sets a request resolved, or the search engine's own lookup. */
+export type SetsSource = ResolvedSets | typeof ENGINE_SET_LOOKUP;
+
+/**
+ * Resolves the saved sets a filter names under `getRequester`, as a map, empty where nothing is resolved; without
+ * `getRequester`, answers `ENGINE_SET_LOOKUP`.
+ */
+export type SetFilterResolver = (filter: unknown) => Promise<SetsSource>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -99,8 +112,9 @@ const setIdsNamedBy = (node: unknown): string[] => {
  * the compiler reads the ids of that same fetched document. A set that is missing, or not usable by the reader,
  * resolves to null, which compiles to no ids, as `matchNothing` does.
  *
- * Without `getRequester`, or with saved sets disabled, or with no sets index, nothing is resolved (undefined), so the
- * compiler decides as it always has: a refusal first, or the engine terms lookup.
+ * Without `getRequester` it answers `ENGINE_SET_LOOKUP`, and the search engine looks each set up. Under it, with saved
+ * sets disabled, with no sets index, or for a value that is not a filter, it answers an empty map, so the compiler
+ * refuses any `set_id:` value: as disabled sets first, then for want of a sets index or of the set's resolution.
  *
  * @param details the search client, the request context the host reads the requester from, whether saved sets are
  *   enabled, the host's requester callback, and the catalogue's sets index.
@@ -149,8 +163,12 @@ export const setFilterResolverFor = <Context>({
 	};
 
 	return async (filter) => {
-		if (!getRequester || !enableSets || !setsIndex || !isRecord(filter)) {
-			return undefined;
+		if (!getRequester) {
+			return ENGINE_SET_LOOKUP;
+		}
+
+		if (!enableSets || !setsIndex || !isRecord(filter)) {
+			return new Map();
 		}
 
 		// Failing closed: without a scope, a set could be resolved by an id the catalogue does not own.
@@ -169,11 +187,13 @@ export const setFilterResolverFor = <Context>({
 };
 
 /**
- * The resolved saved sets of several filters a request compiles, as one map; undefined where none is resolved.
+ * The saved sets of several filters a request compiles, as one source: `ENGINE_SET_LOOKUP` where every filter answered
+ * it, and otherwise one map of every set resolved, empty for no filters, so a set resolved for one filter is never
+ * looked up for another.
  *
- * @param resolved the results of resolving each filter.
+ * @param sources what resolving each filter answered.
  */
-export const mergeResolvedSets = (...resolved: (ResolvedSets | undefined)[]): ResolvedSets | undefined =>
-	resolved.every((entry) => entry === undefined)
-		? undefined
-		: new Map(resolved.flatMap((entry) => [...(entry ?? new Map())]));
+export const mergeResolvedSets = (...sources: SetsSource[]): SetsSource =>
+	sources.length > 0 && sources.every((source) => source === ENGINE_SET_LOOKUP)
+		? ENGINE_SET_LOOKUP
+		: new Map(sources.flatMap((source) => (source === ENGINE_SET_LOOKUP ? [] : [...source])));

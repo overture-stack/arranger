@@ -61,8 +61,8 @@ const topHitsSourceOf = ({ names, withheldSourceFields }) =>
  * @param {boolean} [args.enableSets] whether saved sets are enabled.
  * @param {string[]} [args.legacyDateFieldNames] date fields named by their real engine paths.
  * @param {string} [args.nestingPrefix] prefix applied to the filter's field names.
- * @param {ReadonlyMap<string, readonly string[] | null>} [args.resolvedSets] the saved sets the request resolved under
- *   `getRequester`, which a `set_id:` value is compiled from.
+ * @param {import('#sets/resolveSetFilters.js').SetsSource} [args.resolvedSets] the saved sets the request resolved
+ *   under `getRequester`, or `ENGINE_SET_LOOKUP` without it, which a `set_id:` value is compiled from.
  * @param {string[]} [args.rootFieldNames] names exposed beside the nesting envelope.
  * @param {string} [args.setsIndex] the catalogue's own sets index.
  * @param {object} args.sqon the filter as the client sent it, already checked against SQON's schema.

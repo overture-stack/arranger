@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
 import buildQuery from '#middleware/buildQuery/index.js';
+import { ENGINE_SET_LOOKUP } from '#sets/resolveSetFilters.js';
 
 suite('middleware/buildQuery', () => {
 	test('1.buildQuery should handle empty sqon', () => {
@@ -1193,6 +1194,7 @@ suite('buildQuery with a saved set', () => {
 				enableSets: true,
 				filters: { content: { fieldName: 'kind', value: ['set_id:abc'] }, op },
 				nestedFieldNames: [],
+				resolvedSets: ENGINE_SET_LOOKUP,
 				setsIndex: 'catalogue-sets',
 			});
 
@@ -1234,7 +1236,7 @@ suite('buildQuery error messages', () => {
 		// When it is compiled, Then the refusal says what a pivot must name and what it does
 		assert.throws(() => buildQuery({ filters, nestedFieldNames: ['files'] }), {
 			message:
-				"A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
+				'A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.',
 		});
 	});
 

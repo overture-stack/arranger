@@ -4,7 +4,7 @@ import { mock, suite, test } from 'node:test';
 import { buildQuery } from '#middleware/index.js';
 import { SetsDisabledError } from '#sets/SetsDisabledError.js';
 
-import { setFilterResolverFor } from './resolveSetFilters.js';
+import { ENGINE_SET_LOOKUP, mergeResolvedSets, setFilterResolverFor } from './resolveSetFilters.js';
 import type { SetsScope } from './setsAccess.js';
 
 const SET_X = 'a3a1c0de-0000-4000-8000-000000000001';
@@ -152,7 +152,7 @@ suite('setFilterResolverFor under getRequester', () => {
 });
 
 suite('setFilterResolverFor without getRequester, or with saved sets disabled', () => {
-	test('resolves nothing and fetches nothing, so the compiler keeps its terms lookup', async () => {
+	test('answers ENGINE_SET_LOOKUP without getRequester and fetches nothing, so the search engine looks each set up', async () => {
 		const { esClient, get } = clientHolding({ [SET_X]: ownedBy('subject-r1') });
 		const resolve = setFilterResolverFor({
 			context: {},
@@ -162,14 +162,37 @@ suite('setFilterResolverFor without getRequester, or with saved sets disabled', 
 			setsIndex: 'sets-index',
 		});
 
-		assert.equal(await resolve(setIn(SET_X)), undefined);
+		assert.equal(await resolve(setIn(SET_X)), ENGINE_SET_LOOKUP);
 		assert.equal(get.mock.callCount(), 0);
 	});
 
-	test('resolves nothing and fetches nothing while saved sets are disabled, so SETS_DISABLED still comes first', async () => {
+	test('answers an empty map under getRequester for a value that is not a filter, so a set compiled from it is refused', async () => {
+		const { get, resolve } = resolverWith({ [SET_X]: ownedBy('subject-r1') });
+
+		assert.deepEqual(await resolve(undefined), new Map());
+		assert.deepEqual(await resolve('set_id:x'), new Map());
+		assert.equal(get.mock.callCount(), 0);
+	});
+
+	test('answers an empty map under getRequester with no sets index, never the engine lookup', async () => {
+		const { esClient, get } = clientHolding({ [SET_X]: ownedBy('subject-r1') });
+		const resolve = setFilterResolverFor({
+			context: {},
+			enableSets: true,
+			esClient,
+			getRequester: getRequesterAs(PRINCIPAL_R1),
+			setsIndex: undefined,
+			setsScope: OWN_SCOPE,
+		});
+
+		assert.deepEqual(await resolve(setIn(SET_X)), new Map());
+		assert.equal(get.mock.callCount(), 0);
+	});
+
+	test('answers an empty map and fetches nothing while saved sets are disabled, so SETS_DISABLED still comes first', async () => {
 		const { get, resolve } = resolverWith({ [SET_X]: ownedBy('subject-r1') }, { enableSets: false });
 
-		assert.equal(await resolve(setIn(SET_X)), undefined);
+		assert.deepEqual(await resolve(setIn(SET_X)), new Map());
 		assert.equal(get.mock.callCount(), 0);
 		assert.throws(
 			() => buildQuery({ caller: 'test', enableSets: false, filters: setIn(SET_X), setsIndex: 'sets-index' }),
@@ -246,5 +269,19 @@ suite('setFilterResolverFor scoped to a catalogue under getRequester', () => {
 		});
 
 		await assert.rejects(resolve(setIn(SET_X)), /no catalogue scope/);
+	});
+});
+
+suite('mergeResolvedSets', () => {
+	test('answers ENGINE_SET_LOOKUP only where every filter answered it', () => {
+		assert.equal(mergeResolvedSets(ENGINE_SET_LOOKUP, ENGINE_SET_LOOKUP), ENGINE_SET_LOOKUP);
+		assert.deepEqual(
+			mergeResolvedSets(ENGINE_SET_LOOKUP, new Map([[SET_X, RECORD_IDS]])),
+			new Map([[SET_X, RECORD_IDS]]),
+		);
+	});
+
+	test('answers an empty map for no filters, so a set compiled from it is refused rather than looked up', () => {
+		assert.deepEqual(mergeResolvedSets(), new Map());
 	});
 });

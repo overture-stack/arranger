@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import { suite, test } from 'node:test';
 
 import buildQuery from '#middleware/buildQuery/index.js';
+import { ENGINE_SET_LOOKUP } from '#sets/resolveSetFilters.js';
 import { isSetsDisabledError, SETS_DISABLED_MESSAGE } from '#sets/SetsDisabledError.js';
 
 const SETS_INDEX = 'catalogue-sets';
@@ -13,6 +14,7 @@ const tests = [
 		input: {
 			nestedFieldNames,
 			enableSets: true,
+			resolvedSets: ENGINE_SET_LOOKUP,
 			setsIndex: SETS_INDEX,
 			filters: {
 				content: { fieldName: 'case_id', value: ['set_id:aaa'] },
@@ -34,6 +36,7 @@ const tests = [
 		input: {
 			nestedFieldNames,
 			enableSets: true,
+			resolvedSets: ENGINE_SET_LOOKUP,
 			setsIndex: SETS_INDEX,
 			filters: {
 				content: { fieldName: 'ssms.ssm_id', value: ['set_id:aaa'] },
@@ -55,6 +58,7 @@ const tests = [
 		input: {
 			nestedFieldNames,
 			enableSets: true,
+			resolvedSets: ENGINE_SET_LOOKUP,
 			setsIndex: SETS_INDEX,
 			filters: {
 				content: { fieldName: 'files.file_id', value: ['set_id:aaa'] },

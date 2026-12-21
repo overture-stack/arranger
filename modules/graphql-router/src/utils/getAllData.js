@@ -8,6 +8,7 @@ import {
 
 import { AccessControlQueryTooLargeError } from '#accessControl/AccessControlError.js';
 import { isIncludeEverythingFilter } from '#accessControl/includeEverything.js';
+import { readAccessControlRecord } from '#accessControl/accessControlRecord.js';
 import { resolveServerSideFilter } from '#accessControl/resolveServerSideFilter.js';
 import fallbackConfigs from '#config/index.js';
 import { assertApplicableFilterIsSqon } from '#mapping/utils/assertFilterIsSqon.js';
@@ -241,7 +242,9 @@ async function* exportChunks({
  * @param {{ fieldName: string, order: 'asc' | 'desc' }[]} [args.sort] the export's order, ahead of the
  *   `_id` tiebreaker: entries each naming a non-empty `fieldName` and an `order` of `asc` or `desc` in
  *   any case, where leaving it out or passing an empty array keeps the default order.
- * @param {Function} [args.getRequester] the host's answer to who made a request, given with saved sets that have owners.
+ * @param {Function} [args.getRequester] the host's answer to who made a request, given with saved sets that have owners,
+ *   for a context no GraphQL router built. A context the GraphQL router built applies the `getRequester` it recorded,
+ *   or none where it recorded none, whatever is passed here.
  * @param {unknown} [args.sqon] the caller's filter.
  * @returns {Promise<import('node:stream').Readable>}
  * @throws {AccessControlError} when no filter can be resolved or a callback cannot be evaluated.
@@ -327,13 +330,15 @@ export default async ({
 		throw cause;
 	}
 
-	// A context the router built carries the catalogue's own sets index and scope; one built elsewhere carries
-	// neither, so saved sets resolve to nothing under `getRequester`.
+	// A context the GraphQL router built carries the catalogue's own sets index and scope, and the getRequester it was
+	// built with, which no caller can drop or swap; one built elsewhere carries neither, so a saved-set filter is refused
+	// there.
+	const record = readAccessControlRecord(ctx);
 	const resolveSets = setFilterResolverFor({
 		context: ctx,
 		enableSets: configs.enableSets ?? false,
 		esClient,
-		getRequester,
+		getRequester: record ? record.getRequester : getRequester,
 		setsIndex: configs.setsIndex,
 		setsScope: configs.setsScope,
 	});

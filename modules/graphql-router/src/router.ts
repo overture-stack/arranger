@@ -174,18 +174,18 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 		});
 		assertSetProvenanceFn({ provenance, receiver: 'arrangerRouter' });
 
-		const accessControlRecord = createAccessControlRecord(getServerSideFilter);
-
-		logEvent('info', 'server_side_filter.startup', {
-			catalogue: label,
-			message: `server-side filter: ${describeAccessControlRecord(accessControlRecord)}`,
-		});
-
 		if (getRequester !== undefined && typeof getRequester !== 'function') {
 			throw new Error(
 				`arrangerRouter: getRequester must be a function when given, and was ${typeof getRequester}.`,
 			);
 		}
+
+		const accessControlRecord = createAccessControlRecord(getServerSideFilter, getRequester);
+
+		logEvent('info', 'server_side_filter.startup', {
+			catalogue: label,
+			message: `server-side filter: ${describeAccessControlRecord(accessControlRecord)}`,
+		});
 
 		if (narrowsSetRecords(accessControlRecord.getServerSideFilter) && getRequester === undefined) {
 			logEvent('info', 'sets.unowned', {

@@ -103,8 +103,9 @@ const readClientFilter = ({ disableClientFilters, nestingPrefix, rootFieldNames,
  * @param {string[]} [args.nestedFieldNames] Paths mapped as `nested`.
  * @param {string} [args.nestingPrefix] Prefix applied to field names before compilation.
  * @param {Record<string, string>} [args.rawPathsByGraphqlFlatName] Each flattened GraphQL name's ES path.
- * @param {ReadonlyMap<string, readonly string[] | null>} [args.resolvedSets] The saved sets the request resolved
- *   under `getRequester`, which every compiled filter here reads a `set_id:` value from.
+ * @param {import('#sets/resolveSetFilters.js').SetsSource} [args.resolvedSets] The saved sets the request resolved
+ *   under `getRequester`, or `ENGINE_SET_LOOKUP` without it, which every compiled filter here reads a `set_id:` value
+ *   from.
  * @param {string[]} [args.rootFieldNames] Names exposed as `_name` beside the envelope, resolved without the prefix.
  * @param {object} args.serverSideQuery The access-control filter, compiled alone; a catalogue without access control
  *   passes the compiled `includeEverything` filter.

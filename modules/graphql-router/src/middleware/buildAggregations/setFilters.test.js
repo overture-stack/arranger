@@ -4,6 +4,7 @@ import { suite, test } from 'node:test';
 import includeEverything from '#accessControl/includeEverything.js';
 import buildAggregations from '#middleware/buildAggregations/index.js';
 import buildQuery from '#middleware/buildQuery/index.js';
+import { ENGINE_SET_LOOKUP } from '#sets/resolveSetFilters.js';
 import { isSetsDisabledError } from '#sets/SetsDisabledError.js';
 
 const SETS_INDEX = 'catalogue-sets';
@@ -35,6 +36,7 @@ const aggregationsFor = (aggregationsFilterThemselves) =>
 			},
 		},
 		nestedFieldNames: NESTED_FIELD_NAMES,
+		resolvedSets: ENGINE_SET_LOOKUP,
 		serverSideQuery: ALLOW_EVERYTHING_QUERY,
 		setsIndex: SETS_INDEX,
 		sqon: SET_FILTER,

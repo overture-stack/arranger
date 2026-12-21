@@ -10,6 +10,7 @@ import {
 } from '@overture-stack/arranger-types/configs/constants';
 import { GraphQLJSON } from 'graphql-type-json';
 
+import { ACCESS_CONTROL_RECORD, createAccessControlRecord } from '#accessControl/accessControlRecord.js';
 import getDefaultServerSideFilter from '#accessControl/getDefaultServerSideFilter.js';
 import { NESTING_ROOT_FIELD_NAMES } from '#middleware/utils/nestingPrefix.js';
 import { restrictingFilter } from '#accessControl/serverSideFilters.fixture.js';
@@ -843,6 +844,36 @@ suite('getAllData', () => {
 			// When an export filters by a saved set
 			// Then the export is refused, since no index is known to look the set up in
 			await assert.rejects(() => lookupIndexOf(buildConfigs({ enableSets: true })), /could not be compiled/);
+		});
+
+		test('checks a saved set against the requester the GraphQL router recorded, whatever the caller passes', async () => {
+			// Given a context the GraphQL router built with getRequester, read by a principal who does not own set abc
+			const engine = createPagingEngine({ documents: numberedDocuments(1) });
+			const ownersSet = {
+				_id: 'abc',
+				_source: { attribution: 'principal', ids: ['DO_001'], setId: 'abc', userId: 'owner' },
+			};
+			const context = {
+				...contextFor(engine, {
+					configs: {
+						...buildConfigs({ enableSets: true, setsIndex: 'catalogue-sets' }),
+						setsScope: { catalogue: DOCUMENT_TYPE, ownIndex: true },
+					},
+					documentCount: 1,
+				}),
+				[ACCESS_CONTROL_RECORD]: createAccessControlRecord(getDefaultServerSideFilter, () => ({
+					id: 'reader',
+					kind: 'principal',
+				})),
+			};
+			context.esClient = { ...context.esClient, get: async () => ({ body: { ...ownersSet, found: true } }) };
+
+			// When an export filters by the set, its caller passing no getRequester
+			await collectStream(await getAllData({ ctx: context, ...exportEverything, sqon: setFilter }));
+
+			// Then the set compiles as a missing id, never as the search engine's own lookup
+			const setTerms = requiredTermsOf(engine.requests[0].body.query).filter((terms) => 'donor_id' in terms);
+			assert.deepEqual(setTerms, [{ boost: 0, donor_id: [] }]);
 		});
 
 		/** Starts an export of `setFilter` over a context with `configs`, and settles it as a rejection or a stream. */

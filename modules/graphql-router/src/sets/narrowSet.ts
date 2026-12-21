@@ -5,7 +5,7 @@ import compileFilter from '#mapping/utils/compileFilter.js';
 import { catalogueSearch } from '#mapping/utils/esSearch.js';
 import { buildQuery } from '#middleware/index.js';
 import type { SearchClient, SearchClientSearchBody } from '#searchClient/types.js';
-import type { ResolvedSets } from '#sets/resolveSetFilters.js';
+import type { SetsSource } from '#sets/resolveSetFilters.js';
 import { chunksOf, type RootFieldNames, setValuesFieldOf } from '#sets/setValues.js';
 
 import type { SearchLimit } from './searchLimiter.js';
@@ -43,8 +43,8 @@ export type NarrowingDetails = {
 	legacyDateFieldNames: string[];
 	nestedFieldNames: string[];
 	nestingPrefix: string | undefined;
-	/** The saved sets the server-side filter names, resolved under `getRequester`; see `setFilterResolverFor`. */
-	resolvedSets?: ResolvedSets;
+	/** The saved sets the server-side filter names, or `ENGINE_SET_LOOKUP`; see `setFilterResolverFor`. */
+	resolvedSets?: SetsSource;
 	/** The cap on the searches this check runs at once, shared by every check of one request and catalogue. */
 	searchLimit?: SearchLimit;
 	serverSideFilter: SqonNode;

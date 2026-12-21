@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { ENGINE_SET_LOOKUP } from '#sets/resolveSetFilters.js';
+
 import buildQuery from './index.js';
 
 const SET_ID = 'a3a1c0de-0000-4000-8000-000000000001';
@@ -57,9 +59,13 @@ suite('a resolved saved set compiles to its own ids, as terms, and to nothing el
 		assert.throws(() => compile('in', new Map()), /not resolved/);
 	});
 
-	test('without resolvedSets, the set compiles to the engine terms lookup as it always has', () => {
-		const query = compile('in', undefined);
+	test("given ENGINE_SET_LOOKUP, the set compiles to the search engine's own lookup", () => {
+		const query = compile('in', ENGINE_SET_LOOKUP);
 
 		assert.deepEqual(termsIn(query), [{ [FIELD]: { id: SET_ID, index: 'sets-index', path: 'ids' }, boost: 0 }]);
+	});
+
+	test('given no saved sets at all, the set is refused rather than looked up, so no compile skips the owner check', () => {
+		assert.throws(() => compile('in', undefined), /not resolved/);
 	});
 });
