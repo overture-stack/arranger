@@ -53,6 +53,16 @@ Before starting new work, do a quick staleness pass on `roadmap.md` and `tech-de
 - `.dev/tech-debt.md`: known issues found during development. Entries marked `standalone: yes` can be addressed freely. Entries marked `needs-context` or tied to roadmap items should not be fixed in isolation: read the linked roadmap entry first.
 - `.dev/sessions/`: one file per contributor per day (`YYYY-MM-DDTHHMMSS.md`), logging what was done each session, key decisions, and open threads.
 
+## Planning (CRE work only)
+
+These rules apply only to work for the Conversational Research Environment (CRE) project: in Arranger, mainly the MCP server (`apps/mcp-server`) and the access control the CRE's ICGC-ARGO deployment needs. All other work in this repository is planned as before, and none of this section applies to it.
+
+- CRE work is planned on the CRE project board (overture-stack project 34). Its tickets, issues in the private `overture-stack/admin` repository, are the source of truth for that work's scope, dates and status; read one with `gh issue view <number> -R overture-stack/admin`.
+- The specs those tickets cite are in the same repository on its `CRE` branch, folder `cre/` (not on `main`). Start with `cre/AGENTS.md`: `gh api 'repos/overture-stack/admin/contents/cre/AGENTS.md?ref=CRE' -H 'Accept: application/vnd.github.raw'`. This repository is public, so don't copy planning material from there into it.
+- A pull request for CRE work names its ticket: `Part of overture-stack/admin#<issue>`, or `Closes overture-stack/admin#<issue>` when the pull request finishes it.
+- In CRE tickets, tasks are named, not numbered: don't write task IDs such as `A1-B10`; use the ticket's task name.
+- A roadmap entry covering CRE work carries a `Tickets:` line naming the CRE ticket, and leaves that work's scope and dates to the ticket. Where an entry is only partly CRE work, the line says which part.
+
 ## Structure
 
 ```
