@@ -1118,6 +1118,7 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 | A child group holding conditions on and off the path is tested per item | `and(p)[or[p.a, b], p.c]` | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]` |
 | The same under a `not` | `not(p)[p.a, or[p.b, c]]` | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
 | A group that can be met with no item is also met where the path holds none | `and(p)[not[p.a]]` | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]` |
+| An empty group is met whether or not the path holds an item | `and(p)[or[p.a, and[]]]` | `match_all` |
 | An `all` on the path is held to the item under test | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }` |
 | Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]` | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }` |
 | Under a pivoted `and`, each condition on another nested path is tested on the document as a whole | `and(p)[p.a, r.x, r.y]` | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]` |

@@ -175,7 +175,7 @@ const SQONViewer = ({
 
 		const { bracketed, children, pivots, words } = shown;
 		const isInfix = words === 'and' || words === 'or';
-		// An empty group matches every document whatever its words, so it shows none
+		// An empty group matches every document whatever its words, so it shows none, and says so within its brackets
 		const showsWords = !isInfix && children.length > 0;
 		const joiningOp = isInfix ? SQON_DESCRIPTION_WORDS[words] : separator;
 		// The two nots a pivoted not splits into share its index, so their place tells them apart
@@ -201,7 +201,11 @@ const SQONViewer = ({
 					(
 				</SQONValueGroup>
 
-				{conditions}
+				{children.length > 0 ? (
+					conditions
+				) : (
+					<Op {...themeSQONOpProps}>{SQON_DESCRIPTION_WORDS.matchesEverything}</Op>
+				)}
 
 				<SQONValueGroup
 					className="sqon-group-end"

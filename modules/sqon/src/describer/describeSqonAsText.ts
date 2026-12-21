@@ -47,10 +47,13 @@ const pivotText = ({ metWithNoItem, path, scope }: SqonDescribedPivot, format: T
 	withPath(format.words[scope === 'same' ? 'onTheSameItem' : 'onAnyItem'], path, format) +
 	(metWithNoItem ? withPath(format.words[isNegated ? 'norWithNoItem' : 'orWithNoItem'], path, format) : '');
 
-// A word given as anything but a string, such as `undefined`, keeps the default
+// A word given as anything but text with something in it, such as `undefined` or a blank string, keeps the default,
+// so a translation never drops words that carry meaning, nor brings back an empty group's "( )"
 const withDefaults = (words: Partial<SqonDescriptionWords> | undefined): SqonDescriptionWords => ({
 	...SQON_DESCRIPTION_WORDS,
-	...Object.fromEntries(Object.entries(words ?? {}).filter(([, word]) => typeof word === 'string')),
+	...Object.fromEntries(
+		Object.entries(words ?? {}).filter(([, word]) => typeof word === 'string' && word.trim() !== ''),
+	),
 });
 
 const leafText = (
@@ -75,9 +78,10 @@ const groupText = (
 	childTexts: readonly string[],
 	format: TextFormat,
 ): string => {
-	// An empty group matches every document whatever its words, so none are shown
+	// An empty group matches every document whatever its words, so it shows these in place of them, never "( )", which
+	// would read as an empty list of values
 	if (childTexts.length === 0) {
-		return '( )';
+		return `( ${format.words.matchesEverything} )`;
 	}
 
 	if (groupWords === 'and' || groupWords === 'or') {
@@ -105,7 +109,7 @@ const descriptionText = (description: SqonDescription, format: TextFormat): stri
  * Describes a SQON as one line of plain text, worded as `describeSqon` describes it: each group's conditions within
  * brackets but the root `and` or `or`'s, commas between a `not`'s conditions, a leaf's values within brackets unless
  * it has exactly one, and each pivot after its group or leaf as "on the same <path> item" or "on any <path> item". An
- * empty group reads "( )", whatever its operator. A SQON whose root is a group with no nodes requires nothing, so it
+ * empty group reads "( matches anything )", whatever its operator. A SQON whose root is a group with no nodes requires nothing, so it
  * describes as the empty string.
  *
  * By default a string value is quoted, JSON-style, so a quote within it is escaped, while a number or a boolean shows
@@ -117,7 +121,7 @@ const descriptionText = (description: SqonDescription, format: TextFormat): stri
  * @param reading - A reading returned by `readSqon`.
  * @param options - `isFlatField` as for `describeSqon`; `fieldLabel` shows a field name, and each pivot's path;
  *   `formatValue` shows a value; `words` replaces any of `SQON_DESCRIPTION_WORDS`, and an entry given as anything
- *   but a string, such as `undefined`, keeps the default.
+ *   but a non-blank string, such as `undefined` or `''`, keeps the default.
  * @returns The description, as text.
  * @throws {TypeError} when `reading` was not returned by `readSqon`.
  */
