@@ -11,8 +11,7 @@ export type BuildSqonEnv = {
 type BuildSqonStructured = {
 	sqon: Record<string, unknown>;
 	summary: string;
-	clauseCount: number;
-	filterCount: number;
+	conditionCount: number;
 	notes?: string[];
 };
 
@@ -46,22 +45,16 @@ const getErrorText = (result: Awaited<ReturnType<Client['callTool']>>): string =
 // Dataset reference (test/assets/catalogue_a.data.json):
 //   a-001 age 34 Alive | a-002 age 51 Deceased | a-003 age 62 Alive | a-004 age 8 Unknown | a-005 age 45 Deceased
 export default ({ getClient }: BuildSqonEnv) => {
-	test('1.builds a single-clause SQON wrapped in a combination root', async () => {
+	test('1.builds a single-condition SQON as that condition alone', async () => {
 		const result = await callBuildSqon(getClient(), {
 			catalogueId: 'catalogue-a',
 			combination: 'and',
-			clauses: [{ fieldName: 'vital_status', operator: 'in', value: 'Deceased' }],
+			conditions: [{ fieldName: 'vital_status', operator: 'in', value: 'Deceased' }],
 		});
 		const structured = getStructured(result);
 
-		// The root is wrapped even for one clause: Arranger's aggregations resolver crashes on a
-		// SQON whose root is a leaf filter clause (see tech-debt), so the tool never emits one.
-		assert.deepEqual(structured.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'vital_status', value: ['Deceased'] } }],
-		});
-		assert.equal(structured.clauseCount, 1);
-		assert.equal(structured.filterCount, 1);
+		assert.deepEqual(structured.sqon, { op: 'in', content: { fieldName: 'vital_status', value: ['Deceased'] } });
+		assert.equal(structured.conditionCount, 1);
 
 		// The text content mirrors the structured content.
 		const [first] = result.content as { type: string; text?: string }[];
@@ -69,12 +62,12 @@ export default ({ getClient }: BuildSqonEnv) => {
 		assert.deepEqual(JSON.parse(first?.text ?? ''), structured);
 	});
 
-	test('2.folds a three-clause batch into one flat "and" group', async () => {
+	test('2.folds a three-condition batch into one flat "and" group', async () => {
 		const structured = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [
+				conditions: [
 					{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] },
 					{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 },
 					{ fieldName: 'analysis_id', operator: 'not-in', value: ['a-001'] },
@@ -90,8 +83,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 				{ op: 'not-in', content: { fieldName: 'analysis_id', value: ['a-001'] } },
 			],
 		});
-		assert.equal(structured.clauseCount, 3);
-		assert.equal(structured.filterCount, 3);
+		assert.equal(structured.conditionCount, 3);
 	});
 
 	test('3.folds an "or" batch into one flat group', async () => {
@@ -99,7 +91,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'or',
-				clauses: [
+				conditions: [
 					{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] },
 					{ fieldName: 'age_at_diagnosis', operator: 'lt', value: 10 },
 				],
@@ -115,12 +107,12 @@ export default ({ getClient }: BuildSqonEnv) => {
 		});
 	});
 
-	test('4.negates a range clause, since there is no "not-gt" operator', async () => {
+	test('4.negates a range condition, since there is no "not-gt" operator', async () => {
 		const structured = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40, negate: true }],
+				conditions: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40, negate: true }],
 			}),
 		);
 
@@ -135,7 +127,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [
+				conditions: [
 					{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] },
 					{ fieldName: 'age_at_diagnosis', operator: 'gte', value: 40 },
 				],
@@ -143,7 +135,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 		);
 
 		// Display names, not raw field names: the summary is read back to the researcher.
-		assert.equal(structured.summary, 'Vital Status is "Alive" AND Age at Diagnosis is at least 40');
+		assert.equal(structured.summary, 'Vital Status is "Alive" and Age at Diagnosis gte 40');
 	});
 
 	test('6.extends a SQON returned by an earlier call', async () => {
@@ -151,7 +143,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
 			}),
 		);
 
@@ -159,7 +151,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 }],
+				conditions: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 }],
 				existingSqon: first.sqon,
 			}),
 		);
@@ -171,26 +163,24 @@ export default ({ getClient }: BuildSqonEnv) => {
 				{ op: 'gt', content: { fieldName: 'age_at_diagnosis', value: 40 } },
 			],
 		});
-		assert.equal(second.clauseCount, 2);
-		assert.equal(second.filterCount, 2);
+		assert.equal(second.conditionCount, 2);
 	});
 
-	test('7.reports when equivalent clauses were merged, rather than silently returning fewer', async () => {
+	test('7.reports when equivalent conditions were merged, rather than silently returning fewer', async () => {
 		const structured = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [
+				conditions: [
 					{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 20 },
 					{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 },
 				],
 			}),
 		);
 
-		assert.equal(structured.clauseCount, 2);
-		assert.equal(structured.filterCount, 1);
-		assert.ok(structured.notes?.[0]?.includes('2 filter clauses reduced to 1'), 'expected a merge note');
-		assert.equal(structured.summary, 'Age at Diagnosis is greater than 40');
+		assert.equal(structured.conditionCount, 1);
+		assert.ok(structured.notes?.[0]?.includes('2 conditions reduced to 1'), 'expected a merge note');
+		assert.equal(structured.summary, 'Age at Diagnosis gt 40');
 	});
 
 	test('8.rejects a catalogue outside the configured allowlist without reaching Arranger', async () => {
@@ -198,7 +188,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'this-catalogue-does-not-exist',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
 			}),
 		);
 
@@ -208,12 +198,12 @@ export default ({ getClient }: BuildSqonEnv) => {
 		assert.match(text, /list_catalogues/);
 	});
 
-	test('9.reports every invalid clause in the batch, not just the first', async () => {
+	test('9.reports every invalid condition in the batch, not just the first', async () => {
 		const text = getErrorText(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [
+				conditions: [
 					{ fieldName: 'not_a_field', operator: 'in', value: ['x'] },
 					{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] },
 					{ fieldName: 'age_at_diagnosis', operator: 'gt', value: '40' },
@@ -222,9 +212,9 @@ export default ({ getClient }: BuildSqonEnv) => {
 		);
 
 		assert.match(text, /No SQON was built/);
-		assert.match(text, /clauses\[0\]: unknown field "not_a_field"/);
-		assert.match(text, /clauses\[2\]: /);
-		assert.ok(!text.includes('clauses[1]: '), 'expected the valid clause not to be reported');
+		assert.match(text, /conditions\[0\]: unknown field "not_a_field"/);
+		assert.match(text, /conditions\[2\]: /);
+		assert.ok(!text.includes('conditions[1]: '), 'expected the valid condition not to be reported');
 	});
 
 	test('10.rejects an operator the field type does not accept', async () => {
@@ -232,11 +222,11 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'gt', value: 40 }],
+				conditions: [{ fieldName: 'vital_status', operator: 'gt', value: 40 }],
 			}),
 		);
 
-		assert.match(text, /clauses\[0\]: operator "gt" is not valid for field "vital_status"/);
+		assert.match(text, /conditions\[0\]: operator "gt" is not valid for field "vital_status"/);
 	});
 
 	test("11.rejects an existing SQON built against another catalogue's fields", async () => {
@@ -244,7 +234,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-b',
 				combination: 'and',
-				clauses: [{ fieldName: 'sample_id', operator: 'in', value: ['b-001'] }],
+				conditions: [{ fieldName: 'sample_id', operator: 'in', value: ['b-001'] }],
 				existingSqon: {
 					op: 'and',
 					content: [{ op: 'in', content: { fieldName: 'vital_status', value: ['Alive'] } }],
@@ -261,7 +251,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
 				existingSqon: { op: 'in', value: ['Alive'] },
 			}),
 		);
@@ -270,28 +260,28 @@ export default ({ getClient }: BuildSqonEnv) => {
 	});
 
 	test('13.rejects an operator alias before the handler runs, naming the accepted operators', async () => {
-		// `>=` never reaches the fold, where `addFilterClause` would silently return no clause at
+		// `>=` never reaches the fold, where `addFilterClause` would silently return no condition at
 		// all. The SDK raises this as an McpError(InvalidParams) inside the request handler, but the
 		// caller sees it as an ordinary isError tool result, so a model can self-correct from it.
 		const text = getErrorText(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'age_at_diagnosis', operator: '>=', value: 40 }],
+				conditions: [{ fieldName: 'age_at_diagnosis', operator: '>=', value: 40 }],
 			}),
 		);
 
 		assert.match(text, /Invalid arguments for tool build_sqon/);
-		assert.match(text, /clauses/);
+		assert.match(text, /conditions/);
 		assert.match(text, /'gte'/, 'expected the error to name the canonical operator the alias maps to');
 	});
 
-	test('14.rejects a wildcard clause that names its field with the singular fieldName', async () => {
+	test('14.rejects a wildcard condition that names its field with the singular fieldName', async () => {
 		const text = getErrorText(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'wildcard', value: 'ali*' }],
+				conditions: [{ fieldName: 'vital_status', operator: 'wildcard', value: 'ali*' }],
 			}),
 		);
 
@@ -303,16 +293,16 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['vital_status'], operator: 'fuzzy', value: 'ali' }],
+				conditions: [{ fieldNames: ['vital_status'], operator: 'fuzzy', value: 'ali' }],
 			}),
 		);
 
 		assert.match(text, /Invalid arguments for tool build_sqon/);
 	});
 
-	test('15.rejects a batch with no clauses', async () => {
+	test('15.rejects a batch with no conditions', async () => {
 		const text = getErrorText(
-			await callBuildSqon(getClient(), { catalogueId: 'catalogue-a', combination: 'and', clauses: [] }),
+			await callBuildSqon(getClient(), { catalogueId: 'catalogue-a', combination: 'and', conditions: [] }),
 		);
 
 		assert.match(text, /Invalid arguments for tool build_sqon/);
@@ -323,7 +313,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [
+				conditions: [
 					{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] },
 					{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 },
 				],
@@ -344,14 +334,13 @@ export default ({ getClient }: BuildSqonEnv) => {
 		);
 	});
 
-	test('17.a single-clause built SQON runs through execute_query as an aggregations query', async () => {
-		// The case the root wrap exists for: `buildAggregations` throws on a leaf root, so a
-		// one-clause SQON would work for hits and fail here if the tool ever stopped wrapping.
+	test('17.a single-condition built SQON runs through execute_query as an aggregations query', async () => {
+		// A one-condition build is a lone condition at the root, which facets read as hits do.
 		const built = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 }],
+				conditions: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40 }],
 			}),
 		);
 
@@ -378,7 +367,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40, negate: true }],
+				conditions: [{ fieldName: 'age_at_diagnosis', operator: 'gt', value: 40, negate: true }],
 			}),
 		);
 
@@ -399,7 +388,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-b',
 				combination: 'and',
-				clauses: [{ fieldName: 'sample_id', operator: 'in', value: ['b-001'] }],
+				conditions: [{ fieldName: 'sample_id', operator: 'in', value: ['b-001'] }],
 			}),
 		);
 
@@ -417,14 +406,14 @@ export default ({ getClient }: BuildSqonEnv) => {
 		);
 	});
 
-	test('20.reports an unusable existingSqon and an invalid clause in the same response', async () => {
+	test('20.reports an unusable existingSqon and an invalid condition in the same response', async () => {
 		const text = getErrorText(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-b',
 				combination: 'and',
-				// Invalid for two independent reasons: the clause names a field of catalogue-a, and so
+				// Invalid for two independent reasons: the condition names a field of catalogue-a, and so
 				// does the existing SQON.
-				clauses: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'in', value: ['Alive'] }],
 				existingSqon: {
 					op: 'and',
 					content: [{ op: 'in', content: { fieldName: 'age_at_diagnosis', value: [40] } }],
@@ -433,27 +422,30 @@ export default ({ getClient }: BuildSqonEnv) => {
 		);
 
 		assert.match(text, /existingSqon references unknown field "age_at_diagnosis"/);
-		assert.match(text, /clauses\[0\]: unknown field "vital_status"/);
+		assert.match(text, /conditions\[0\]: unknown field "vital_status"/);
 		assert.ok(
-			text.indexOf('existingSqon references') < text.indexOf('clauses[0]: '),
-			'expected the existingSqon problem to be listed before the clause problems',
+			text.indexOf('existingSqon references') < text.indexOf('conditions[0]: '),
+			'expected the existingSqon problem to be listed before the condition problems',
 		);
 	});
 
-	test('21.builds a wildcard clause spanning several fields and summarizes them with "or"', async () => {
+	test('21.builds a wildcard condition spanning several fields and summarizes it by their display names', async () => {
 		const built = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*a-00*' }],
+				conditions: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*a-00*' }],
 			}),
 		);
 
 		assert.deepEqual(built.sqon, {
-			op: 'and',
-			content: [{ op: 'wildcard', content: { fieldNames: ['analysis_id', 'vital_status'], value: '*a-00*' } }],
+			op: 'wildcard',
+			content: { fieldNames: ['analysis_id', 'vital_status'], value: '*a-00*' },
 		});
-		assert.match(built.summary, / or /, 'expected the summary to join the searched fields with "or"');
+		assert.equal(built.summary, '( Analysis ID, Vital Status ) wildcard "*a-00*"');
+		assert.deepEqual(built.notes, [
+			'A text search listing several fields, such as ( Analysis ID, Vital Status ) wildcard "*a-00*", matches a document when any one of those fields matches.',
+		]);
 	});
 
 	test('22.a built wildcard SQON runs through execute_query and matches on a substring', async () => {
@@ -461,7 +453,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: '*ceas*' }],
+				conditions: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: '*ceas*' }],
 			}),
 		);
 
@@ -477,14 +469,14 @@ export default ({ getClient }: BuildSqonEnv) => {
 		assert.deepEqual((structured.hits ?? []).map((hit) => hit.analysis_id).sort(), ['a-002', 'a-005']);
 	});
 
-	test('23.a wildcard clause matches when any one of its fields matches', async () => {
+	test('23.a wildcard condition matches when any one of its fields matches', async () => {
 		const built = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				// Only analysis_id can match this pattern; vital_status never does. A clause spanning
+				// Only analysis_id can match this pattern; vital_status never does. A condition spanning
 				// both must still return the analysis_id matches rather than requiring both to match.
-				clauses: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*-004' }],
+				conditions: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*-004' }],
 			}),
 		);
 
@@ -507,7 +499,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: '*ceas*', negate: true }],
+				conditions: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: '*ceas*', negate: true }],
 			}),
 		);
 
@@ -527,7 +519,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: 'Alive' }],
+				conditions: [{ fieldNames: ['vital_status'], operator: 'wildcard', value: 'Alive' }],
 			}),
 		);
 
@@ -543,7 +535,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['age_at_diagnosis'], operator: 'wildcard', value: '*4*' }],
+				conditions: [{ fieldNames: ['age_at_diagnosis'], operator: 'wildcard', value: '*4*' }],
 			}),
 		);
 
@@ -555,7 +547,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'in', value: ['*ceas*'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'in', value: ['*ceas*'] }],
 			}),
 		);
 
@@ -563,29 +555,26 @@ export default ({ getClient }: BuildSqonEnv) => {
 		assert.match(text, /"wildcard"/);
 	});
 
-	test('28.builds "all" and "some-not-in" clauses on a keyword field', async () => {
+	test('28.builds "all" and "some-not-in" conditions on a keyword field', async () => {
 		const all = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'all', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'all', value: ['Alive'] }],
 			}),
 		);
-		assert.deepEqual(all.sqon, {
-			op: 'and',
-			content: [{ op: 'all', content: { fieldName: 'vital_status', value: ['Alive'] } }],
-		});
+		assert.deepEqual(all.sqon, { op: 'all', content: { fieldName: 'vital_status', value: ['Alive'] } });
 
 		const someNotIn = getStructured(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'some-not-in', value: ['Alive'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'some-not-in', value: ['Alive'] }],
 			}),
 		);
 		assert.deepEqual(someNotIn.sqon, {
-			op: 'and',
-			content: [{ op: 'some-not-in', content: { fieldName: 'vital_status', value: ['Alive'] } }],
+			op: 'some-not-in',
+			content: { fieldName: 'vital_status', value: ['Alive'] },
 		});
 	});
 
@@ -594,7 +583,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'all', value: ['Deceased'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'all', value: ['Deceased'] }],
 			}),
 		);
 
@@ -614,7 +603,7 @@ export default ({ getClient }: BuildSqonEnv) => {
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*a-00*' }],
+				conditions: [{ fieldNames: ['analysis_id', 'vital_status'], operator: 'wildcard', value: '*a-00*' }],
 			}),
 		);
 
@@ -639,12 +628,12 @@ export default ({ getClient }: BuildSqonEnv) => {
 	// Proves the cardinality gate is wired through the real server, not just the unit suite's
 	// mocked catalogue. The `isArray: true`/`null` branches are covered there instead, since no
 	// fixture catalogue here declares a multi-valued or undeclared field.
-	test('31.rejects an "all" clause with more than one value on a field declared single-valued', async () => {
+	test('31.rejects an "all" condition with more than one value on a field declared single-valued', async () => {
 		const text = getErrorText(
 			await callBuildSqon(getClient(), {
 				catalogueId: 'catalogue-a',
 				combination: 'and',
-				clauses: [{ fieldName: 'vital_status', operator: 'all', value: ['Alive', 'Deceased'] }],
+				conditions: [{ fieldName: 'vital_status', operator: 'all', value: ['Alive', 'Deceased'] }],
 			}),
 		);
 

@@ -57,7 +57,7 @@ export type SqonLeafDescription = Readonly<{
 
 /**
  * One group, as words: what it requires of its children, and the pivots named after them. A group with no children
- * matches every document, whatever its words, and reads "( )".
+ * matches every document, whatever its words, and reads "( matches anything )".
  */
 export type SqonGroupDescription = Readonly<{
 	/** False only for a root `and` or `or` naming no pivot, whose conditions are the whole description. */
@@ -89,12 +89,14 @@ export type SqonDescription = SqonGroupDescription | SqonLeafDescription;
  * The English words for every phrase and group that has words, keyed as `SqonLeafPhrase` and `SqonGroupWords` are,
  * and for a pivot of each scope, `onTheSameItem` and `onAnyItem`, where `{path}` stands for the pivot's path. A pivot
  * marked `metWithNoItem` adds `orWithNoItem` after an `and` or an `or`, and `norWithNoItem` after a group worded "not",
- * "none of" or "not all of".
+ * "none of" or "not all of". A group with no nodes reads `matchesEverything` within its brackets, so it never reads as
+ * an empty list of values, which matches nothing.
  */
 export type SqonDescriptionWords = Readonly<
 	Record<
 		| Exclude<SqonLeafPhrase, 'asWritten'>
 		| SqonGroupWords
+		| 'matchesEverything'
 		| 'norWithNoItem'
 		| 'onAnyItem'
 		| 'onTheSameItem'
@@ -113,7 +115,7 @@ export type SqonDescriptionOptions = Readonly<{ isFlatField?: (fieldName: string
  * Options for `describeSqonAsText`: those of `describeSqon`, and how the text shows a field's name or pivot path, a
  * value, and the words. By default a string value is quoted, JSON-style, and so is a name or path holding anything
  * but letters, digits, `_`, `.` and `-`. `words` replaces any of `SQON_DESCRIPTION_WORDS`, such as for a translation,
- * which can place `{path}` anywhere in a pivot's words; an entry that is not a string keeps the default.
+ * which can place `{path}` anywhere in a pivot's words; an entry that is not a non-blank string keeps the default.
  */
 export type SqonDescriptionTextOptions = SqonDescriptionOptions &
 	Readonly<{

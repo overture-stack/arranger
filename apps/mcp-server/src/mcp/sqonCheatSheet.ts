@@ -6,7 +6,7 @@
  *
  * Smaller LLMs pattern-match examples far more reliably than they "execute" a recursive JSON
  * Schema, so this leads with the single most common mistake (fieldName/value placed beside "op"
- * instead of inside "content"), then gives the Group/Leaf shapes, a copyable leaf template, a
+ * instead of inside "content"), then gives the Group/Condition shapes, a copyable condition template, a
  * build recipe, and natural-language-to-SQON worked examples. Keep it in sync by hand with the
  * SQON schema in `@overture-stack/sqon` (modules/sqon/src/schema): the operator names and node
  * shapes below are derived from it. Every example here is checked against `SqonSchema`.
@@ -15,12 +15,12 @@ export const SQON_CHEAT_SHEET = `SQON cheat sheet (Serializable Query Object Not
 This text is a quick reference for writing the "sqon" filter. The full machine-readable JSON Schema, operator list, and aliases are in the structuredContent of the get_sqon_schema tool.
 
 Grammar:
-  SQON  = Group | Leaf
-  Group = {"op": "and" | "or" | "not", "content": [ SQON, ... ]}      (content is an ARRAY of child nodes; combines conditions)
-  Leaf  = {"op": <field op>, "content": {"fieldName": "<dot.path>", "value": <scalar or array>}}   (content is an OBJECT; one condition)
-  Leaf template to copy and fill in:  {"op": "<field op>", "content": {"fieldName": "<field>", "value": <value>}}
+  SQON      = Group | Condition
+  Group     = {"op": "and" | "or" | "not", "content": [ SQON, ... ]}      (content is an ARRAY of child nodes; combines conditions)
+  Condition = {"op": <field op>, "content": {"fieldName": "<dot.path>", "value": <scalar or array>}}   (content is an OBJECT; one condition)
+  Condition template to copy and fill in:  {"op": "<field op>", "content": {"fieldName": "<field>", "value": <value>}}
 
-Field operators (the "op" of a Leaf):
+Field operators (the "op" of a Condition):
   in, not-in, some-not-in, all   match value(s); any field type; "value" is a scalar or array
   gt, gte, lt, lte               numeric or date fields; "value" is a single number or date string
   between                        numeric or date fields; "value" is a 2-element array, [min, max]
@@ -28,20 +28,20 @@ Field operators (the "op" of a Leaf):
 
 How to build a SQON:
   1. Find each field's path and its allowed operators with get_catalogue_fields.
-  2. Write every condition as a Leaf: {"op": <op>, "content": {"fieldName": "<field>", "value": <value>}}, except for "wildcard", where "fieldNames" is an array of field paths instead. (See operator table below.)
-  3. Wrap all the Leaves in one root Group: {"op":"and","content":[ <leaf>, <leaf>, ... ]}. Use "or" for any-of, or "not" to negate.
+  2. Write every condition as {"op": <op>, "content": {"fieldName": "<field>", "value": <value>}}, except for "wildcard", where "fieldNames" is an array of field paths instead. (See operator table below.)
+  3. Wrap all the Conditions in one root Group: {"op":"and","content":[ <condition>, <condition>, ... ]}. Use "or" for any-of, or "not" to negate.
   Always use a Group as the root, even for a single condition.
 
 THE MISTAKE TO AVOID (this is what usually fails):
-  In a LEAF, "fieldName" and "value" go TOGETHER inside "content"; "op" stays outside; the key is "fieldName", never "field".
+  In a CONDITION, "fieldName" and "value" go TOGETHER inside "content"; "op" stays outside; the key is "fieldName", never "field".
   CORRECT: {"op":"in","content":{"fieldName":"donors.gender","value":["Female"]}}
   WRONG:   {"fieldName":"donors.gender","op":"in","content":{"value":["Female"]}}   (fieldName must be INSIDE content, not beside op)
   WRONG:   {"field":"donors.gender","op":"in","value":["Female"]}                   ("field" should be "fieldName", and nothing is nested in content)
 
 Notes:
   - "value" items are strings, numbers, or booleans.
-  - Several allowed values for one field: use one "in" Leaf with an array, e.g. "value":["Female","Male"] (the array means "any of").
-  - To negate, wrap a Group {"op":"not","content":[ <leaf> ]}, or use the "not-in" operator on a Leaf.
+  - Several allowed values for one field: use one "in" Condition with an array, e.g. "value":["Female","Male"] (the array means "any of").
+  - To negate, wrap a Group {"op":"not","content":[ <condition> ]}, or use the "not-in" operator on a Condition.
   - Symbol aliases exist (>, >=, <, <= for gt, gte, lt, lte; = for in; != for not-in) but prefer the word forms.
 
 Natural language to SQON examples:

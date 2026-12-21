@@ -1,191 +1,148 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
-import { type SqonNode } from '@overture-stack/sqon';
+import { SqonReadError, type SqonNode } from '@overture-stack/sqon';
 
-import { countFilterClauses, summarizeSqon, type SummaryFields } from '#arranger/sqonSummary.js';
+import { countFilterConditions, summarizeSqon, type SummaryFields } from '#arranger/sqonSummary.js';
 
 const fields: SummaryFields = {
-	'donor.sex': { displayName: 'Biological Sex' },
-	'donor.age_at_diagnosis': { displayName: 'Age at Diagnosis' },
-	study: { displayName: 'Study' },
+	donor: { displayName: 'Donor', type: 'nested' },
+	'donor.age_at_diagnosis': { displayName: 'Age at Diagnosis', type: 'long' },
+	'donor.sex': { displayName: 'Biological Sex', type: 'keyword' },
+	'specimen.kind': { displayName: 'Specimen Kind', type: 'keyword' },
+	study: { displayName: 'Study', type: 'keyword' },
 };
 
-const leaf = (op: string, fieldName: string, value: unknown): SqonNode =>
+const condition = (op: string, fieldName: string, value: unknown): SqonNode =>
 	({ op, content: { fieldName, value } }) as unknown as SqonNode;
 
-const group = (op: 'and' | 'or' | 'not', content: SqonNode[]): SqonNode => ({ op, content }) as unknown as SqonNode;
+const group = (op: 'and' | 'or' | 'not', content: SqonNode[], pivot?: string): SqonNode =>
+	({ op, content, ...(pivot === undefined ? {} : { pivot }) }) as unknown as SqonNode;
+
+const studyA = condition('in', 'study', ['A']);
+const male = condition('in', 'donor.sex', ['Male']);
+const olderThan70 = condition('gt', 'donor.age_at_diagnosis', 70);
 
 suite('summarizeSqon', () => {
-	suite('field operators', () => {
-		test('describes "in" as an is-one-of comparison', () => {
-			const summary = summarizeSqon(leaf('in', 'study', ['A', 'B']), fields);
-			assert.equal(summary, 'Study is "A" or "B"');
+	suite('wording', () => {
+		test('words a SQON as modules/sqon describes it, so the model reads back what every consumer shows', () => {
+			const sqon = group('and', [
+				condition('in', 'study', ['A', 'B']),
+				condition('gte', 'donor.age_at_diagnosis', 40),
+			]);
+			assert.equal(summarizeSqon(sqon, fields), 'Study is one of ( "A", "B" ) and Age at Diagnosis gte 40');
 		});
 
-		test('describes "not-in" as an exclusion', () => {
-			const summary = summarizeSqon(leaf('not-in', 'study', ['A']), fields);
-			assert.equal(summary, 'Study is not "A"');
+		test('words a lone condition at the root', () => {
+			assert.equal(summarizeSqon(studyA, fields), 'Study is "A"');
 		});
 
-		test('describes "some-not-in" as an exclusion', () => {
-			const summary = summarizeSqon(leaf('some-not-in', 'study', ['A']), fields);
-			assert.equal(summary, 'Study is not "A"');
+		test('brackets a group within a group, so a mixed filter reads one way', () => {
+			const sqon = group('and', [studyA, group('or', [male, olderThan70])]);
+			assert.equal(
+				summarizeSqon(sqon, fields),
+				'Study is "A" and ( Biological Sex is "Male" or Age at Diagnosis gt 70 )',
+			);
 		});
 
-		test('describes "all" as requiring every value', () => {
-			const summary = summarizeSqon(leaf('all', 'study', ['A', 'B']), fields);
-			assert.equal(summary, 'Study includes all of "A" or "B"');
+		test('words a not over several conditions as excluding a document that meets any of them', () => {
+			assert.equal(
+				summarizeSqon(group('not', [studyA, male]), fields),
+				'none of ( Study is "A", Biological Sex is "Male" )',
+			);
 		});
 
-		test('describes each range operator with its own wording', () => {
-			const age = 'donor.age_at_diagnosis';
-			assert.equal(summarizeSqon(leaf('gt', age, 70), fields), 'Age at Diagnosis is greater than 70');
-			assert.equal(summarizeSqon(leaf('gte', age, 70), fields), 'Age at Diagnosis is at least 70');
-			assert.equal(summarizeSqon(leaf('lt', age, 70), fields), 'Age at Diagnosis is less than 70');
-			assert.equal(summarizeSqon(leaf('lte', age, 70), fields), 'Age at Diagnosis is at most 70');
+		test('quotes a string value, escaping a quote within it, and shows a number or a boolean bare', () => {
+			assert.equal(summarizeSqon(condition('in', 'study', ['a"b']), fields), 'Study is "a\\"b"');
+			assert.equal(summarizeSqon(condition('in', 'study', [1]), fields), 'Study is 1');
+			assert.equal(summarizeSqon(condition('in', 'study', [true]), fields), 'Study is true');
 		});
 
-		test('describes "between" as an inclusive range', () => {
-			const summary = summarizeSqon(leaf('between', 'donor.age_at_diagnosis', [40, 60]), fields);
-			assert.equal(summary, 'Age at Diagnosis is between 40 and 60');
-		});
-
-		// Joined with "or", not commas: a wildcard clause matches when any one of its fields matches,
-		// so a comma list would read as though every field had to match.
-		test('describes "wildcard" as a pattern match, naming every field it searches', () => {
-			const wildcard = { op: 'wildcard', content: { fieldNames: ['study', 'donor.sex'], value: '*A*' } };
-			const summary = summarizeSqon(wildcard as unknown as SqonNode, fields);
-			assert.equal(summary, 'Study or Biological Sex matches "*A*"');
-		});
-
-		test('falls back to the raw field name for a wildcard field the catalogue does not describe', () => {
-			const wildcard = { op: 'wildcard', content: { fieldNames: ['study', 'not.a.field'], value: '*A*' } };
-			const summary = summarizeSqon(wildcard as unknown as SqonNode, fields);
-			assert.equal(summary, 'Study or not.a.field matches "*A*"');
-		});
-
-		test('falls back to a literal rendering for an operator it does not know', () => {
-			const summary = summarizeSqon(leaf('made-up', 'study', ['A']), fields);
-			assert.equal(summary, 'Study made-up "A"');
-		});
-	});
-
-	suite('values', () => {
-		test('quotes string values and leaves numbers and booleans bare', () => {
-			assert.equal(summarizeSqon(leaf('in', 'study', ['A']), fields), 'Study is "A"');
-			assert.equal(summarizeSqon(leaf('in', 'study', [1]), fields), 'Study is 1');
-			assert.equal(summarizeSqon(leaf('in', 'study', [true]), fields), 'Study is true');
-		});
-
-		test('joins multiple values with "or"', () => {
-			const summary = summarizeSqon(leaf('in', 'study', ['A', 'B', 'C']), fields);
-			assert.equal(summary, 'Study is "A" or "B" or "C"');
-		});
-
-		test('renders a scalar value that was not wrapped in an array', () => {
-			const summary = summarizeSqon(leaf('in', 'study', 'A'), fields);
-			assert.equal(summary, 'Study is "A"');
+		test("refuses a SQON outside SQON's schema", () => {
+			assert.throws(() => summarizeSqon(condition('made-up', 'study', ['A']), fields), SqonReadError);
 		});
 	});
 
 	suite('field labels', () => {
-		test('prefers the catalogue display name over the field name', () => {
-			const summary = summarizeSqon(leaf('in', 'donor.sex', ['Male']), fields);
-			assert.equal(summary, 'Biological Sex is "Male"');
+		test('labels each field by its catalogue display name', () => {
+			assert.equal(summarizeSqon(male, fields), 'Biological Sex is "Male"');
 		});
 
-		test('falls back to the field name when the catalogue has no display name for it', () => {
-			const summary = summarizeSqon(leaf('in', 'donor.unknown_field', ['x']), fields);
-			assert.equal(summary, 'donor.unknown_field is "x"');
+		test('shows the field name where the catalogue does not list the field', () => {
+			assert.equal(summarizeSqon(condition('in', 'donor.unlisted', ['x']), fields), 'donor.unlisted is "x"');
 		});
 
-		test('falls back to the field name when no field metadata is supplied at all', () => {
-			const summary = summarizeSqon(leaf('in', 'study', ['A']));
-			assert.equal(summary, 'study is "A"');
+		test('shows field names when given no catalogue fields', () => {
+			assert.equal(summarizeSqon(studyA), 'study is "A"');
+		});
+
+		test('labels a pivot path by its display name', () => {
+			assert.equal(
+				summarizeSqon(group('and', [male, olderThan70], 'donor'), fields),
+				'( Biological Sex is "Male" and Age at Diagnosis gt 70 ) on the same Donor item',
+			);
 		});
 	});
 
-	suite('combinations', () => {
-		test('joins the clauses of a root "and" group without wrapping them in brackets', () => {
-			const sqon = group('and', [leaf('in', 'donor.sex', ['Male']), leaf('gte', 'donor.age_at_diagnosis', 40)]);
-			assert.equal(summarizeSqon(sqon, fields), 'Biological Sex is "Male" AND Age at Diagnosis is at least 40');
+	suite('not-in, by whether the catalogue settles that a field is flat', () => {
+		test('words not-in on a field the catalogue lists, with no nested field enclosing it', () => {
+			assert.equal(summarizeSqon(condition('not-in', 'study', ['A']), fields), 'Study is not "A"');
 		});
 
-		test('joins the clauses of a root "or" group without wrapping them in brackets', () => {
-			const sqon = group('or', [leaf('in', 'study', ['A']), leaf('in', 'study', ['B'])]);
-			assert.equal(summarizeSqon(sqon, fields), 'Study is "A" OR Study is "B"');
-		});
-
-		test('brackets a nested group so the precedence of a mixed query is unambiguous', () => {
-			const sqon = group('and', [
-				leaf('in', 'donor.sex', ['Male']),
-				group('or', [leaf('in', 'study', ['A']), leaf('in', 'study', ['B'])]),
-			]);
-			assert.equal(summarizeSqon(sqon, fields), 'Biological Sex is "Male" AND (Study is "A" OR Study is "B")');
-		});
-
-		test('describes a "not" group as a negation of everything inside it', () => {
-			const sqon = group('not', [leaf('gt', 'donor.age_at_diagnosis', 70)]);
-			assert.equal(summarizeSqon(sqon, fields), 'NOT (Age at Diagnosis is greater than 70)');
-		});
-
-		test('describes an unpivoted "not" of several clauses as excluding a document that matches any of them', () => {
-			const sqon = group('not', [leaf('in', 'study', ['A']), leaf('in', 'donor.sex', ['Male'])]);
-			assert.equal(summarizeSqon(sqon, fields), 'NOT (Study is "A" OR Biological Sex is "Male")');
-		});
-
-		test('describes a pivoted "not" as excluding a document where one nested object meets every clause', () => {
-			const sqon = {
-				...group('not', [leaf('in', 'donor.sex', ['Male']), leaf('gt', 'donor.age_at_diagnosis', 70)]),
-				pivot: 'donor',
-			} as SqonNode;
+		test('keeps not-in as written on a field within a nested field', () => {
 			assert.equal(
-				summarizeSqon(sqon, fields),
-				'NOT (Biological Sex is "Male" AND Age at Diagnosis is greater than 70)',
+				summarizeSqon(condition('not-in', 'donor.sex', ['Male']), fields),
+				'Biological Sex not-in "Male"',
 			);
 		});
 
-		test('describes a negated clause nested inside an "and" group', () => {
-			const sqon = group('and', [
-				leaf('in', 'donor.sex', ['Male']),
-				group('not', [leaf('gt', 'donor.age_at_diagnosis', 70)]),
-			]);
+		test('keeps not-in as written where the catalogue does not list a field enclosing it', () => {
 			assert.equal(
-				summarizeSqon(sqon, fields),
-				'Biological Sex is "Male" AND NOT (Age at Diagnosis is greater than 70)',
+				summarizeSqon(condition('not-in', 'specimen.kind', ['Blood']), fields),
+				'Specimen Kind not-in "Blood"',
 			);
 		});
 
-		test('describes an empty root SQON as matching everything', () => {
-			assert.equal(summarizeSqon(group('and', []), fields), 'no filters (matches every document)');
+		test('keeps not-in as written on a field the catalogue does not list', () => {
+			assert.equal(summarizeSqon(condition('not-in', 'unlisted', ['x']), fields), 'unlisted not-in "x"');
+		});
+	});
+
+	suite('groups holding nothing', () => {
+		for (const op of ['and', 'or', 'not'] as const) {
+			test(`words an empty ${op} at the root as matching every document`, () => {
+				assert.equal(summarizeSqon(group(op, []), fields), 'no filters (matches every document)');
+			});
+		}
+
+		test('words an empty group within a filter as matching anything, never as nothing', () => {
+			assert.equal(
+				summarizeSqon(group('or', [studyA, group('or', [])]), fields),
+				'Study is "A" or ( matches anything )',
+			);
 		});
 	});
 });
 
-suite('countFilterClauses', () => {
-	test('counts a bare leaf as one clause', () => {
-		assert.equal(countFilterClauses(leaf('in', 'study', ['A'])), 1);
+suite('countFilterConditions', () => {
+	test('counts a lone condition as one', () => {
+		assert.equal(countFilterConditions(studyA), 1);
 	});
 
-	test('counts an empty root SQON as no clauses', () => {
-		assert.equal(countFilterClauses(group('and', [])), 0);
+	test('counts an empty root SQON as no conditions', () => {
+		assert.equal(countFilterConditions(group('and', [])), 0);
 	});
 
-	test('counts every leaf in a flat group', () => {
-		const sqon = group('and', [leaf('in', 'study', ['A']), leaf('in', 'donor.sex', ['Male'])]);
-		assert.equal(countFilterClauses(sqon), 2);
+	test('counts every condition in a flat group', () => {
+		assert.equal(countFilterConditions(group('and', [studyA, male])), 2);
 	});
 
-	test('counts leaves nested at any depth', () => {
-		const sqon = group('and', [
-			leaf('in', 'study', ['A']),
-			group('or', [leaf('in', 'donor.sex', ['Male']), group('not', [leaf('gt', 'donor.age_at_diagnosis', 70)])]),
-		]);
-		assert.equal(countFilterClauses(sqon), 3);
+	test('counts conditions nested at any depth', () => {
+		const sqon = group('and', [studyA, group('or', [male, group('not', [olderThan70])])]);
+		assert.equal(countFilterConditions(sqon), 3);
 	});
 
-	test('counts a negated clause once, not twice for its "not" wrapper', () => {
-		assert.equal(countFilterClauses(group('not', [leaf('gt', 'donor.age_at_diagnosis', 70)])), 1);
+	test('counts a negated condition once, not twice for its "not" wrapper', () => {
+		assert.equal(countFilterConditions(group('not', [olderThan70])), 1);
 	});
 });

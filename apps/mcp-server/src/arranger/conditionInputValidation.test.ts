@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
-import { validateClauses, type SqonClauseInput } from '#arranger/clauseValidation.js';
+import { validateConditionInputs, type SqonConditionInput } from '#arranger/conditionInputValidation.js';
 import { type CatalogueQueryContext } from '#arranger/queryValidation.js';
 
 const context: CatalogueQueryContext = {
@@ -25,11 +25,11 @@ const context: CatalogueQueryContext = {
 	},
 };
 
-const validate = (clause: SqonClauseInput): string[] => validateClauses([clause], context);
+const validate = (condition: SqonConditionInput): string[] => validateConditionInputs([condition], context);
 
-suite('validateClauses', () => {
-	suite('valid clauses', () => {
-		test('accepts an "in" clause on a keyword field', () => {
+suite('validateConditionInputs', () => {
+	suite('valid conditions', () => {
+		test('accepts an "in" condition on a keyword field', () => {
 			assert.deepEqual(validate({ fieldName: 'donor.sex', operator: 'in', value: ['Male'] }), []);
 		});
 
@@ -60,8 +60,8 @@ suite('validateClauses', () => {
 			assert.deepEqual(validate({ fieldName: 'donor.notes', operator: 'in', value: ['anything'] }), []);
 		});
 
-		test('returns no errors for a batch in which every clause is valid', () => {
-			const errors = validateClauses(
+		test('returns no errors for a batch in which every condition is valid', () => {
+			const errors = validateConditionInputs(
 				[
 					{ fieldName: 'donor.sex', operator: 'in', value: ['Male'] },
 					{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 40 },
@@ -85,7 +85,7 @@ suite('validateClauses', () => {
 			assert.ok(errors[0].includes('double negative'));
 		});
 
-		test('reports the double negative ahead of any other problem with the same clause', () => {
+		test('reports the double negative ahead of any other problem with the same condition', () => {
 			const errors = validate({ fieldName: 'not.a.field', operator: 'not-in', value: ['A'], negate: true });
 			assert.equal(errors.length, 1);
 			assert.ok(errors[0].includes('double negative'));
@@ -96,14 +96,14 @@ suite('validateClauses', () => {
 		test('rejects a field the catalogue does not have, and points at get_catalogue_fields', () => {
 			const errors = validate({ fieldName: 'not.a.field', operator: 'in', value: ['A'] });
 			assert.equal(errors.length, 1);
-			assert.ok(errors[0].includes('clauses[0]: unknown field "not.a.field"'));
+			assert.ok(errors[0].includes('conditions[0]: unknown field "not.a.field"'));
 			assert.ok(errors[0].includes('get_catalogue_fields'));
 		});
 
 		test('reports only the unknown field when the operator is also wrong for it', () => {
 			const errors = validate({ fieldName: 'not.a.field', operator: 'gt', value: 'not-a-number' });
 			assert.equal(errors.length, 1);
-			assert.ok(errors[0].includes('clauses[0]: unknown field'));
+			assert.ok(errors[0].includes('conditions[0]: unknown field'));
 		});
 	});
 
@@ -112,7 +112,7 @@ suite('validateClauses', () => {
 			const errors = validate({ fieldName: 'donor.sex', operator: 'gt', value: 40 });
 			assert.equal(errors.length, 1);
 			assert.ok(
-				errors[0].includes('clauses[0]: operator "gt" is not valid for field "donor.sex" (type "keyword")'),
+				errors[0].includes('conditions[0]: operator "gt" is not valid for field "donor.sex" (type "keyword")'),
 			);
 			assert.ok(errors[0].includes('in, not-in, some-not-in, all, wildcard'));
 		});
@@ -159,7 +159,7 @@ suite('validateClauses', () => {
 				const errors = validate({
 					fieldName: 'donor.enrolled_on',
 					operator,
-					value: value as SqonClauseInput['value'],
+					value: value as SqonConditionInput['value'],
 				});
 				assert.equal(errors.length, 1);
 				assert.ok(errors[0].includes('needs a date for every bound, not an empty string'));
@@ -177,8 +177,8 @@ suite('validateClauses', () => {
 	});
 
 	suite('batches', () => {
-		test('reports every invalid clause rather than stopping at the first', () => {
-			const errors = validateClauses(
+		test('reports every invalid condition rather than stopping at the first', () => {
+			const errors = validateConditionInputs(
 				[
 					{ fieldName: 'not.a.field', operator: 'in', value: ['A'] },
 					{ fieldName: 'donor.sex', operator: 'in', value: ['Male'] },
@@ -187,12 +187,12 @@ suite('validateClauses', () => {
 				context,
 			);
 			assert.equal(errors.length, 2);
-			assert.ok(errors[0].startsWith('clauses[0]: '));
-			assert.ok(errors[1].startsWith('clauses[2]: '));
+			assert.ok(errors[0].startsWith('conditions[0]: '));
+			assert.ok(errors[1].startsWith('conditions[2]: '));
 		});
 
 		test('indexes errors by position in the submitted batch', () => {
-			const errors = validateClauses(
+			const errors = validateConditionInputs(
 				[
 					{ fieldName: 'donor.sex', operator: 'in', value: ['Male'] },
 					{ fieldName: 'not.a.field', operator: 'in', value: ['A'] },
@@ -200,15 +200,15 @@ suite('validateClauses', () => {
 				context,
 			);
 			assert.deepEqual(errors.length, 1);
-			assert.ok(errors[0].startsWith('clauses[1]: '));
+			assert.ok(errors[0].startsWith('conditions[1]: '));
 		});
 
 		test('returns no errors for an empty batch', () => {
-			assert.deepEqual(validateClauses([], context), []);
+			assert.deepEqual(validateConditionInputs([], context), []);
 		});
 	});
 
-	suite('text-search clauses', () => {
+	suite('text-search conditions', () => {
 		test('accepts a wildcard across fields whose types advertise it', () => {
 			assert.deepEqual(validate({ fieldNames: ['study', 'file.name'], operator: 'wildcard', value: '*A*' }), []);
 		});
@@ -231,16 +231,16 @@ suite('validateClauses', () => {
 			assert.ok(!errors[0].includes('"study"'), 'a valid field should not be named as a problem');
 		});
 
-		// One clause is one condition, however many fields it spans, so every bad field is reported
-		// in that clause's single message rather than as several broken clauses.
-		test('reports every invalid field in one clause as one message', () => {
+		// A text-search condition is one condition, however many fields it spans, so every bad field is reported
+		// in that condition's single message rather than as several broken conditions.
+		test('reports every invalid field in one condition as one message', () => {
 			const errors = validate({
 				fieldNames: ['not.a.field', 'donor.age_at_diagnosis', 'study'],
 				operator: 'wildcard',
 				value: '*A*',
 			});
 			assert.equal(errors.length, 1);
-			assert.ok(errors[0].startsWith('clauses[0]: '));
+			assert.ok(errors[0].startsWith('conditions[0]: '));
 			assert.ok(errors[0].includes('unknown field "not.a.field"'));
 			assert.ok(errors[0].includes('operator "wildcard" is not valid for field "donor.age_at_diagnosis"'));
 		});

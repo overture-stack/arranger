@@ -3,9 +3,9 @@ import { normalizeSqonOp, type SqonAcceptedOp } from '@overture-stack/sqon';
 import { checkFieldOperator, type CatalogueQueryContext } from './queryValidation.js';
 
 /**
- * A `build_sqon` clause naming one field, after Zod parsing and before it is folded into a SQON.
+ * A `build_sqon` condition naming one field, after Zod parsing and before it is folded into a SQON.
  */
-export type SqonScalarClauseInput = {
+export type SqonScalarConditionInput = {
 	fieldName: string;
 	operator: string;
 	value: unknown;
@@ -13,18 +13,18 @@ export type SqonScalarClauseInput = {
 };
 
 /**
- * A `build_sqon` text-search clause, which names several fields at once and matches a document when
- * any one of them matches. `fieldNames` (plural) is what distinguishes it from a scalar clause, in
- * the tool input and in the SQON leaf it becomes.
+ * A `build_sqon` text-search condition, which names several fields at once and matches a document when
+ * any one of them matches. `fieldNames` (plural) is what distinguishes it from a scalar condition, in
+ * the tool input and in the SQON condition it becomes.
  */
-export type SqonTextClauseInput = {
+export type SqonTextConditionInput = {
 	fieldNames: string[];
 	operator: string;
 	value: unknown;
 	negate?: boolean;
 };
 
-export type SqonClauseInput = SqonScalarClauseInput | SqonTextClauseInput;
+export type SqonConditionInput = SqonScalarConditionInput | SqonTextConditionInput;
 
 /**
  * Operators that already express exclusion, so `negate: true` on them is a double negative.
@@ -42,14 +42,15 @@ const RANGE_OPERATORS = new Set(['gt', 'gte', 'lt', 'lte', 'between']);
  */
 const TERM_MATCHING_OPERATORS = new Set(['in', 'not-in', 'some-not-in', 'all']);
 
-const isTextClause = (clause: SqonClauseInput): clause is SqonTextClauseInput => 'fieldNames' in clause;
+const isTextCondition = (condition: SqonConditionInput): condition is SqonTextConditionInput =>
+	'fieldNames' in condition;
 
 /**
- * Validates the fields a text-search clause names, reporting every one that fails rather than the
- * first. A text clause is one condition spanning several fields, so a single message listing each
- * failure keeps the batch readable: one broken clause reads as one broken clause, however many of
- * its fields are at fault.
- * @param fieldNames - The fields the clause searches across.
+ * Validates the fields a text-search condition names, reporting every one that fails rather than the
+ * first. A text-search condition spans several fields but is still one condition, so a single message
+ * listing each failure keeps the batch readable: one broken condition reads as one broken condition,
+ * however many of its fields are at fault.
+ * @param fieldNames - The fields the condition searches across.
  * @param operator - The operator as submitted, used in the message so it matches what was written.
  * @param canonicalOperator - The same operator, normalized, for checking against the catalogue.
  * @param context - Catalogue fields and per-type operator rules from introspection.
@@ -82,29 +83,29 @@ const validateFieldNames = (
 };
 
 /**
- * Validates one clause against the catalogue, returning the first problem found or `undefined`
- * when the clause is valid. Ordered cheapest-first, and stops at the first failure: a clause with
+ * Validates one condition against the catalogue, returning the first problem found or `undefined`
+ * when the condition is valid. Ordered cheapest-first, and stops at the first failure: a condition with
  * two problems is fixed by re-reading the same field metadata either way, and two messages for one
- * clause reads as two broken clauses.
- * @remarks Every message returned here is a sentence fragment completing the `clauses[i]: ` prefix
- * added by `validateClauses`, so none of them capitalize their first word.
- * @param clause - `build_sqon` clause to be validated
+ * condition reads as two broken conditions.
+ * @remarks Every message returned here is a sentence fragment completing the `conditions[i]: ` prefix
+ * added by `validateConditionInputs`, so none of them capitalize their first word.
+ * @param condition - `build_sqon` condition to be validated
  * @param context - the relevant catalogue's fields, including their types and valid SQON operators
- * @returns The first validation error found, or undefined if the clause is valid.
+ * @returns The first validation error found, or undefined if the condition is valid.
  */
-const validateClause = (clause: SqonClauseInput, context: CatalogueQueryContext): string | undefined => {
-	const { negate, operator, value } = clause;
+const validateConditionInput = (condition: SqonConditionInput, context: CatalogueQueryContext): string | undefined => {
+	const { negate, operator, value } = condition;
 
 	if (negate === true && SELF_NEGATING_OPERATORS.has(operator)) {
 		return `"${operator}" already means "not equal to", so combining it with negate: true is a double negative. Drop negate, or switch to "in" if you meant to include these values rather than exclude them.`;
 	}
 
-	// Normalizing both sides matches validateFilterClause in queryValidation.ts. The input enum is
-	// canonical-only, so the clause operator is already canonical; the introspected list is not,
-	// because graphql-router still advertises the legacy `filter` name (tracked tech-debt).
+	// Normalizing both sides matches validateCondition in queryValidation.ts. The input enum is
+	// canonical-only, so the condition operator is already canonical; the introspected list is not,
+	// because the GraphQL router still advertises the legacy `filter` name (tracked tech-debt).
 	const canonicalOperator = normalizeSqonOp(operator as SqonAcceptedOp);
 
-	// An asterisk in a term-matched value is not matched literally: graphql-router routes such a
+	// An asterisk in a term-matched value is not matched literally: the GraphQL router routes such a
 	// value to a regex query instead of a terms query, so the model gets substring behaviour it did
 	// not ask for and cannot see. `wildcard` is the operator that expresses this deliberately.
 	if (TERM_MATCHING_OPERATORS.has(canonicalOperator)) {
@@ -115,11 +116,11 @@ const validateClause = (clause: SqonClauseInput, context: CatalogueQueryContext)
 		}
 	}
 
-	if (isTextClause(clause)) {
-		return validateFieldNames(clause.fieldNames, operator, canonicalOperator, context);
+	if (isTextCondition(condition)) {
+		return validateFieldNames(condition.fieldNames, operator, canonicalOperator, context);
 	}
 
-	const { fieldName } = clause;
+	const { fieldName } = condition;
 	const problem = checkFieldOperator(fieldName, canonicalOperator, context);
 	if (problem?.kind === 'unknown-field') {
 		return `unknown field "${fieldName}". Use get_catalogue_fields to list valid field names; do not guess.`;
@@ -141,7 +142,7 @@ const validateClause = (clause: SqonClauseInput, context: CatalogueQueryContext)
 	}
 
 	// An empty string bounds nothing, and the SQON builder refuses it, so it is reported here with the
-	// clause it belongs to.
+	// condition it belongs to.
 	if (RANGE_OPERATORS.has(canonicalOperator) && fieldType === 'date') {
 		const bounds = Array.isArray(value) ? value : [value];
 		if (bounds.some((bound) => bound === '')) {
@@ -160,14 +161,14 @@ const validateClause = (clause: SqonClauseInput, context: CatalogueQueryContext)
 };
 
 /**
- * Validates every clause in a `build_sqon` batch, reporting one error per invalid clause rather
+ * Validates every condition in a `build_sqon` batch, reporting one error per invalid condition rather
  * than stopping at the first.
- * @param clauses - Parsed clauses, in the order supplied.
+ * @param conditions - Parsed conditions, in the order supplied.
  * @param context - Catalogue fields and per-type operator rules from introspection.
- * @returns One `clauses[i]: ...` message per invalid clause; empty when the batch is valid.
+ * @returns One `conditions[i]: ...` message per invalid condition; empty when the batch is valid.
  */
-export const validateClauses = (clauses: SqonClauseInput[], context: CatalogueQueryContext): string[] =>
-	clauses.flatMap((clause, index) => {
-		const error = validateClause(clause, context);
-		return error ? [`clauses[${index}]: ${error}`] : [];
+export const validateConditionInputs = (conditions: SqonConditionInput[], context: CatalogueQueryContext): string[] =>
+	conditions.flatMap((condition, index) => {
+		const error = validateConditionInput(condition, context);
+		return error ? [`conditions[${index}]: ${error}`] : [];
 	});

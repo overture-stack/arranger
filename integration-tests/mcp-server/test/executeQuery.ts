@@ -103,7 +103,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		assert.deepEqual(JSON.parse(first?.text ?? ''), structured);
 	});
 
-	test("2.hits query with an 'in' filter clause returns only matching documents", async () => {
+	test("2.hits query with an 'in' condition returns only matching documents", async () => {
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-a',
 			sqon: { op: 'in', content: { fieldName: 'vital_status', value: ['Deceased'] } },
@@ -116,7 +116,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		assert.deepEqual(ids, ['a-002', 'a-005']);
 	});
 
-	test('3.hits query with a combination SQON applies all filter clauses', async () => {
+	test('3.hits query with a group SQON applies all its conditions', async () => {
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-a',
 			sqon: {
@@ -193,8 +193,6 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 	});
 
 	test("7.queryType 'both' returns hits and aggregations narrowed by the same SQON", async () => {
-		// The filter is wrapped in a combination root: Arranger's aggregations resolver
-		// crashes on a SQON whose root is a leaf filter clause (see tech-debt).
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-a',
 			sqon: { op: 'and', content: [{ op: 'gt', content: { fieldName: 'age_at_diagnosis', value: 40 } }] },
@@ -338,7 +336,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		}
 	});
 
-	test('16.hits query with a canonical wildcard clause matches case-insensitively', async () => {
+	test('16.hits query with a canonical wildcard condition matches case-insensitively', async () => {
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-a',
 			sqon: { op: 'wildcard', content: { fieldNames: ['vital_status'], value: 'ali*' } },
@@ -351,7 +349,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		assert.deepEqual(ids, ['a-001', 'a-003']);
 	});
 
-	test("17.hits query with the legacy 'filter' alias behaves as a wildcard clause", async () => {
+	test("17.hits query with the legacy 'filter' alias behaves as a wildcard condition", async () => {
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-a',
 			sqon: { op: 'filter', content: { fieldNames: ['vital_status'], value: 'ali*' } },
@@ -407,7 +405,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		const structured = getStructured(result);
 
 		assert.equal(structured.total, 2);
-		// The container segment is sanitized too, not just the leaf: the selection set has to nest
+		// The container segment is sanitized too, not just the scalar field: the selection set has to nest
 		// `age_at_diagnosis` under `donor_info` for the schema to accept the query at all, and the
 		// object nesting has to survive into the compacted hit.
 		assert.deepEqual(structured.hits, [
@@ -462,7 +460,7 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 	// A SQON travels as a GraphQL variable, never inside the query document, so its field names are
 	// never parsed as GraphQL identifiers and stay raw. This is the asymmetry with the sanitized
 	// `fields`/`aggregationFields` above, and the reason build_sqon needed no change.
-	test('21.SQON filter clauses keep the raw field name a sanitized selection cannot use', async () => {
+	test('21.SQON conditions keep the raw field name a sanitized selection cannot use', async () => {
 		const result = await callExecuteQuery(getClient(), {
 			catalogueId: 'catalogue-b',
 			sqon: { op: 'gt', content: { fieldName: 'ca19-9_level', value: 20 } },
@@ -473,6 +471,38 @@ export default ({ getClient, getServerUrl }: ExecuteQueryEnv) => {
 		// b-001 is 12.5 and b-002 is 37.5, so filtering on the raw hyphenated name selects b-002.
 		assert.equal(structured.total, 1);
 		assert.deepEqual(structured.hits, [{ sample_id: 'b-002', ca19_9_level: 37.5 }]);
+	});
+
+	test('23.aggregations query with a lone condition at the root counts within that condition', async () => {
+		// Ages are 34, 51, 62, 8, 45, so three documents are over 40: one Alive, two Deceased.
+		const result = await callExecuteQuery(getClient(), {
+			catalogueId: 'catalogue-a',
+			sqon: { op: 'gt', content: { fieldName: 'age_at_diagnosis', value: 40 } },
+			queryType: 'aggregations',
+			aggregationFields: ['vital_status'],
+		});
+		const structured = getStructured(result);
+
+		const vitalStatus = structured.aggregations?.vital_status;
+		assert.ok(vitalStatus?.buckets, 'expected buckets for vital_status');
+		const docCountsByKey = Object.fromEntries(vitalStatus.buckets.map((bucket) => [bucket.key, bucket.doc_count]));
+		assert.deepEqual(docCountsByKey, { Alive: 1, Deceased: 2 });
+	});
+
+	test('24.aggregations query with a lone condition on the aggregated field counts every document', async () => {
+		// A facet does not filter itself by default, so a lone condition on its own field is lifted whole.
+		const result = await callExecuteQuery(getClient(), {
+			catalogueId: 'catalogue-a',
+			sqon: { op: 'in', content: { fieldName: 'vital_status', value: ['Deceased'] } },
+			queryType: 'aggregations',
+			aggregationFields: ['vital_status'],
+		});
+		const structured = getStructured(result);
+
+		const vitalStatus = structured.aggregations?.vital_status;
+		assert.ok(vitalStatus?.buckets, 'expected buckets for vital_status');
+		const docCountsByKey = Object.fromEntries(vitalStatus.buckets.map((bucket) => [bucket.key, bucket.doc_count]));
+		assert.deepEqual(docCountsByKey, { Alive: 2, Deceased: 2, Unknown: 1 });
 	});
 
 	// With 2025-era serving gone, a client that cannot elicit is the only remaining route to running

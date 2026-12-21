@@ -129,7 +129,7 @@ const inputSchema = zod.object({
 		.boolean()
 		.optional()
 		.describe(
-			'Whether an aggregation is narrowed by filters on its own field (default false, matching multi-select facet behaviour).',
+			'Whether an aggregation is narrowed by conditions on its own field (default false, matching multi-select facet behaviour).',
 		),
 });
 

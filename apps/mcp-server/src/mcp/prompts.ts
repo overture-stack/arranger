@@ -72,7 +72,7 @@ Build the SQON. Present a plain-language confirmation summary using each field's
 the researcher can judge whether their filter values are sensible. Name the catalogue. \
 Wait for explicit confirmation before executing. Format:
 
-  I'll [search for records / show the distribution of X] where:
+  I'll [search for documents / show the distribution of X] where:
   - [Field display name] is "[value]"
   - [Field display name] is between [min] and [max] (range: [stats.min]-[stats.max] in this dataset)
 

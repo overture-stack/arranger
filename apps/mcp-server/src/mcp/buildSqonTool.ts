@@ -14,10 +14,10 @@ import {
 } from '@overture-stack/sqon';
 import { z as zod } from 'zod';
 
-import { validateClauses } from '#arranger/clauseValidation.js';
 import { type ArrangerClient, ArrangerRequestError } from '#arranger/client.js';
+import { validateConditionInputs } from '#arranger/conditionInputValidation.js';
 import { validateSqon, validateSqonFields, type CatalogueQueryContext } from '#arranger/queryValidation.js';
-import { countFilterClauses, summarizeSqon } from '#arranger/sqonSummary.js';
+import { countFilterConditions, summarizeSqon } from '#arranger/sqonSummary.js';
 import { catalogueIntrospectionSchema, type ArrangerCatalogueIntrospection } from '#arranger/types.js';
 import { type McpServerDeps } from '#server.js';
 import { type ArrangerMcpConfig } from '#utils/config.js';
@@ -27,11 +27,11 @@ import { type ArrangerMcpConfig } from '#utils/config.js';
  * bound, between takes two, all takes an array only, wildcard takes one string with `fieldNames`
  * instead of `fieldName`.
  *
- * Canonical names only, no aliases: an alias would silently drop the clause instead of building
+ * Canonical names only, no aliases: an alias would silently drop the condition instead of building
  * an equivalent one.
  *
  * `fuzzy` is excluded: it has no implementation in `modules/sqon` and would silently build a
- * `wildcard` clause instead of erroring.
+ * `wildcard` condition instead of erroring.
  */
 const IN_LIKE_OPERATORS = ['in', 'not-in', 'some-not-in'] as const;
 const RANGE_OPERATORS = ['gt', 'gte', 'lt', 'lte'] as const;
@@ -49,7 +49,7 @@ export const BUILD_SQON_OPERATORS = [
 ] as const;
 
 /**
- * Describes the operators accepted by one clause-shape branch of the schema.
+ * Describes the operators accepted by one condition-shape branch of the schema.
  *
  * Says nothing about field types for an operator `modules/sqon` calls unrestricted (`all`,
  * `wildcard`, `some-not-in`): the catalogue restricts these further, and claiming "any field
@@ -68,7 +68,7 @@ export const describeOperators = (operators: readonly string[]): string => {
 		});
 
 	return [
-		'The comparison this clause applies. Accepted operators for this clause shape:',
+		'The comparison this condition applies. Accepted operators for this condition shape:',
 		...operatorDescriptions,
 	].join('\n');
 };
@@ -80,7 +80,7 @@ const scalarValue = () => zod.union([zod.string(), zod.number(), zod.boolean()])
 // A number for numeric fields, or a string for a date field
 const rangeValue = () => zod.union([zod.number(), zod.string()]);
 
-const clauseBase = () => ({
+const conditionBase = () => ({
 	fieldName: zod
 		.string()
 		.min(1)
@@ -89,11 +89,11 @@ const clauseBase = () => ({
 		.boolean()
 		.optional()
 		.describe(
-			'Wrap this one clause in a "not". Use it to negate a range, since there is no "not-gt" operator. Do not combine it with "not-in", which is already negative.',
+			'Wrap this one condition in a "not". Use it to negate a range, since there is no "not-gt" operator. Do not combine it with "not-in", which is already negative.',
 		),
 });
 
-const textClauseBase = () => ({
+const textConditionBase = () => ({
 	fieldNames: zod
 		.array(zod.string().min(1))
 		.min(1)
@@ -103,23 +103,23 @@ const textClauseBase = () => ({
 	negate: zod
 		.boolean()
 		.optional()
-		.describe('Wrap this one clause in a "not". This is how to express "does not contain".'),
+		.describe('Wrap this one condition in a "not". This is how to express "does not contain".'),
 });
 
-const clauseSchema = () =>
+const conditionSchema = () =>
 	zod.discriminatedUnion('operator', [
 		zod.object({
-			...clauseBase(),
+			...conditionBase(),
 			operator: zod.enum(IN_LIKE_OPERATORS).describe(describeOperators(IN_LIKE_OPERATORS)),
 			value: zod.union([scalarValue(), zod.array(scalarValue()).min(1)]),
 		}),
 		zod.object({
-			...clauseBase(),
+			...conditionBase(),
 			operator: zod.enum(RANGE_OPERATORS).describe(describeOperators(RANGE_OPERATORS)),
 			value: rangeValue(),
 		}),
 		zod.object({
-			...clauseBase(),
+			...conditionBase(),
 			operator: zod.literal(BETWEEN_OPERATOR).describe(describeOperators([BETWEEN_OPERATOR])),
 			value: zod
 				.array(rangeValue())
@@ -127,7 +127,7 @@ const clauseSchema = () =>
 				.describe('Exactly two bounds, [min, max], ascending and inclusive at both ends.'),
 		}),
 		zod.object({
-			...clauseBase(),
+			...conditionBase(),
 			operator: zod.literal(ALL_OPERATOR).describe(describeOperators([ALL_OPERATOR])),
 			value: zod
 				.array(scalarValue())
@@ -135,7 +135,7 @@ const clauseSchema = () =>
 				.describe('Every value the field must contain. An array even for one value, never a bare scalar.'),
 		}),
 		zod.object({
-			...textClauseBase(),
+			...textConditionBase(),
 			operator: zod.literal(WILDCARD_OPERATOR).describe(describeOperators([WILDCARD_OPERATOR])),
 			value: zod
 				.string()
@@ -154,9 +154,9 @@ const inputSchema = zod.object({
 	combination: zod
 		.enum(['and', 'or'])
 		.describe(
-			'How to join every clause in this call, and the existingSqon when one is given. One combinator per call: a query mixing AND and OR is not yet supported.',
+			'How to join every condition in this call, and the existingSqon when one is given. One combinator per call: a query mixing AND and OR is not yet supported.',
 		),
-	clauses: zod.array(clauseSchema()).min(1).describe(
+	conditions: zod.array(conditionSchema()).min(1).describe(
 		// Lives here once, not per-operator branch, to avoid repeating in the emitted schema.
 		[
 			'One entry per condition. Submit all conditions in a single call rather than one call each.',
@@ -178,10 +178,9 @@ const outputSchema = zod.object({
 		.record(zod.string(), zod.unknown())
 		.describe('The built SQON. Pass this to execute_query as "sqon" without editing it.'),
 	summary: zod.string().describe('Plain-English description of the built SQON. Read this back to the user.'),
-	clauseCount: zod.number().describe('Number of filter clauses submitted, including any inside existingSqon.'),
-	filterCount: zod
+	conditionCount: zod
 		.number()
-		.describe('Number of filter clauses in the built SQON, after equivalent clauses were merged.'),
+		.describe('Number of conditions in the built SQON, after equivalent conditions were merged.'),
 	notes: zod.array(zod.string()).optional().describe('Anything the caller should tell the user about the result.'),
 });
 
@@ -261,7 +260,7 @@ const resolveCatalogue = async (
 	return { introspection: catalogueIntrospectionSchema.parse(raw) };
 };
 
-type BuildSqonClause = zod.infer<ReturnType<typeof clauseSchema>>;
+type BuildSqonCondition = zod.infer<ReturnType<typeof conditionSchema>>;
 
 /** Wraps a single value in an array; passes through arrays unchanged. Not exported by `@overture-stack/sqon`. */
 const asArray = <T>(value: T | T[]): T[] => (Array.isArray(value) ? value : [value]);
@@ -270,30 +269,30 @@ const asArray = <T>(value: T | T[]): T[] => (Array.isArray(value) ? value : [val
 type FieldCardinality = { isArray: boolean | null | undefined };
 
 /**
- * Finds a same-field "in" collision, in `clauses` or against `existingSqon`, on a field not
- * declared single-valued. An ambiguous "and" between two "in" clauses is refused instead of
+ * Finds a same-field "in" collision, in `conditions` or against `existingSqon`, on a field not
+ * declared single-valued. An ambiguous "and" between two "in" conditions is refused instead of
  * silently merged.
  *
  * `isArray: false` is the only safe value: `true` and undeclared (`null`) both leave "matches
  * both" a real possibility.
  *
- * @returns One message per colliding field, not one per extra clause.
+ * @returns One message per colliding field, not one per extra condition.
  */
-const findInClauseCardinalityConflicts = (
-	clauses: BuildSqonClause[],
+const findInConditionCardinalityConflicts = (
+	conditions: BuildSqonCondition[],
 	existingSqon: SqonNode | undefined,
 	fields: Record<string, FieldCardinality>,
 ): string[] => {
-	const isUnpivotedInLeaf = (node: SqonNode): node is SqonFieldFilter =>
+	const isUnpivotedInCondition = (node: SqonNode): node is SqonFieldFilter =>
 		isFieldFilter(node) && node.op === 'in' && (node.pivot === undefined || node.pivot === null);
 
 	const existingInFieldNames = new Set<string>();
 	if (existingSqon !== undefined) {
-		const topLevelLeaves =
+		const topLevelNodes =
 			isGroupNode(existingSqon) && existingSqon.op !== 'not' ? existingSqon.content : [existingSqon];
-		for (const leaf of topLevelLeaves) {
-			if (isUnpivotedInLeaf(leaf)) {
-				existingInFieldNames.add(leaf.content.fieldName);
+		for (const node of topLevelNodes) {
+			if (isUnpivotedInCondition(node)) {
+				existingInFieldNames.add(node.content.fieldName);
 			}
 		}
 	}
@@ -302,37 +301,37 @@ const findInClauseCardinalityConflicts = (
 	const seenInFieldNames = new Set<string>();
 	const reportedFieldNames = new Set<string>();
 
-	for (const clause of clauses) {
-		if (clause.operator !== 'in' || clause.negate === true) {
+	for (const condition of conditions) {
+		if (condition.operator !== 'in' || condition.negate === true) {
 			continue;
 		}
 
-		const collides = seenInFieldNames.has(clause.fieldName) || existingInFieldNames.has(clause.fieldName);
-		seenInFieldNames.add(clause.fieldName);
+		const collides = seenInFieldNames.has(condition.fieldName) || existingInFieldNames.has(condition.fieldName);
+		seenInFieldNames.add(condition.fieldName);
 
-		if (!collides || reportedFieldNames.has(clause.fieldName)) {
+		if (!collides || reportedFieldNames.has(condition.fieldName)) {
 			continue;
 		}
-		reportedFieldNames.add(clause.fieldName);
+		reportedFieldNames.add(condition.fieldName);
 
-		const isArrayValue = fields[clause.fieldName]?.isArray;
+		const isArrayValue = fields[condition.fieldName]?.isArray;
 
 		// `all` is only safe to recommend when the field is confirmed multi-valued.
 		if (isArrayValue === true) {
 			conflicts.push(
-				`Field "${clause.fieldName}" can hold more than one value at once, so combining two "in" clauses on it ` +
+				`Field "${condition.fieldName}" can hold more than one value at once, so combining two "in" conditions on it ` +
 					`under "and" is ambiguous: it could mean "matches either" or "matches both". If you meant either, ` +
-					`resubmit as one "in" clause carrying every value. If you meant both, use the "all" operator instead of "in".`,
+					`resubmit as one "in" condition carrying every value. If you meant both, use the "all" operator instead of "in".`,
 			);
 			continue;
 		}
 
 		if (isArrayValue !== false) {
 			conflicts.push(
-				`Field "${clause.fieldName}"'s cardinality is not declared, so it is not known whether it can hold more ` +
-					`than one value at once. Combining two "in" clauses on it under "and" is ambiguous: it could mean ` +
+				`Field "${condition.fieldName}"'s cardinality is not declared, so it is not known whether it can hold more ` +
+					`than one value at once. Combining two "in" conditions on it under "and" is ambiguous: it could mean ` +
 					`"matches either" or "matches both", and neither is safe to assume. If you meant either, resubmit as one ` +
-					`"in" clause carrying every value. If you meant both, confirm with the data owner that the field can ` +
+					`"in" condition carrying every value. If you meant both, confirm with the data owner that the field can ` +
 					`hold multiple values before using "all": on a single-valued field, "all" with more than one value ` +
 					`will not match either.`,
 			);
@@ -343,22 +342,22 @@ const findInClauseCardinalityConflicts = (
 };
 
 /**
- * Finds a field whose combined `all` value count, across every non-negated `all` clause and any
- * existing `all` leaf, exceeds one while the field isn't confirmed multi-valued. `all` needs
+ * Finds a field whose combined `all` value count, across every non-negated `all` condition and any
+ * existing `all` condition, exceeds one while the field isn't confirmed multi-valued. `all` needs
  * every listed value present at once, which only a multi-valued field can satisfy.
  *
- * Checked as a combined total, not per clause: two single-value `all` clauses on the same field
+ * Checked as a combined total, not per condition: two single-value `all` conditions on the same field
  * fold into one multi-value `all` under "and", the shape this check exists to catch. Values are
  * deduplicated, so repeating the same value isn't mistaken for naming two different ones.
  *
  * @returns One message per offending field.
  */
-const findAllClauseCardinalityConflicts = (
-	clauses: BuildSqonClause[],
+const findAllConditionCardinalityConflicts = (
+	conditions: BuildSqonCondition[],
 	existingSqon: SqonNode | undefined,
 	fields: Record<string, FieldCardinality>,
 ): string[] => {
-	const isUnpivotedAllLeaf = (node: SqonNode): node is SqonFieldFilter =>
+	const isUnpivotedAllCondition = (node: SqonNode): node is SqonFieldFilter =>
 		isFieldFilter(node) && node.op === 'all' && (node.pivot === undefined || node.pivot === null);
 
 	const valuesByField = new Map<string, Set<string | number | boolean>>();
@@ -371,20 +370,20 @@ const findAllClauseCardinalityConflicts = (
 	};
 
 	if (existingSqon !== undefined) {
-		const topLevelLeaves =
+		const topLevelNodes =
 			isGroupNode(existingSqon) && existingSqon.op !== 'not' ? existingSqon.content : [existingSqon];
-		for (const leaf of topLevelLeaves) {
-			if (isUnpivotedAllLeaf(leaf)) {
-				addValues(leaf.content.fieldName, asArray(leaf.content.value as (string | number | boolean)[]));
+		for (const node of topLevelNodes) {
+			if (isUnpivotedAllCondition(node)) {
+				addValues(node.content.fieldName, asArray(node.content.value as (string | number | boolean)[]));
 			}
 		}
 	}
 
-	for (const clause of clauses) {
-		if (clause.operator !== 'all' || clause.negate === true) {
+	for (const condition of conditions) {
+		if (condition.operator !== 'all' || condition.negate === true) {
 			continue;
 		}
-		addValues(clause.fieldName, clause.value);
+		addValues(condition.fieldName, condition.value);
 	}
 
 	const conflicts: string[] = [];
@@ -401,7 +400,7 @@ const findAllClauseCardinalityConflicts = (
 		if (isArrayValue === false) {
 			conflicts.push(
 				`Field "${fieldName}" is declared single-valued, so requiring it to contain more than one value at ` +
-					`once, whether from one "all" clause or combined across more than one, can never match: a single ` +
+					`once, whether from one "all" condition or combined across more than one, can never match: a single ` +
 					`value cannot equal every listed value at once. Use "in" instead if you meant "matches either".`,
 			);
 			continue;
@@ -409,7 +408,7 @@ const findAllClauseCardinalityConflicts = (
 
 		conflicts.push(
 			`Field "${fieldName}"'s cardinality is not declared, so it is not confirmed that it can hold more than ` +
-				`one value at once. Requiring it to contain more than one value at once, whether from one "all" clause ` +
+				`one value at once. Requiring it to contain more than one value at once, whether from one "all" condition ` +
 				`or combined across more than one, will never match on a single-valued field. Confirm with the data ` +
 				`owner that the field can hold multiple values before resubmitting, or use "in" instead if you meant ` +
 				`"matches either".`,
@@ -427,8 +426,8 @@ type ExistingSqonResolution = {
 	catalogueMismatch: boolean;
 	errors: string[];
 	sqon?: SqonNode;
-	/** Filter-clause count before reduction: what the caller actually submitted. */
-	submittedFilterCount: number;
+	/** Condition count before reduction: what the caller actually submitted. */
+	submittedConditionCount: number;
 };
 
 /**
@@ -436,7 +435,7 @@ type ExistingSqonResolution = {
  *
  * Checked before the fold, not on the folded result: a fold never invents a field name, so
  * checking both inputs separately catches a catalogue mismatch one round-trip earlier instead of
- * hiding it behind a clause-only error.
+ * hiding it behind an error about the new conditions alone.
  *
  * @param raw - The unvalidated `existingSqon` argument, or undefined.
  * @param context - The target catalogue's fields and operators.
@@ -444,7 +443,7 @@ type ExistingSqonResolution = {
  */
 const resolveExistingSqon = (raw: unknown, context: CatalogueQueryContext): ExistingSqonResolution => {
 	if (raw === undefined) {
-		return { catalogueMismatch: false, errors: [], submittedFilterCount: 0 };
+		return { catalogueMismatch: false, errors: [], submittedConditionCount: 0 };
 	}
 
 	const parsed = SqonSchema.safeParse(raw);
@@ -455,13 +454,13 @@ const resolveExistingSqon = (raw: unknown, context: CatalogueQueryContext): Exis
 			errors: [
 				`existingSqon is not a valid SQON. Pass the "sqon" value from an earlier build_sqon response unchanged, or omit existingSqon to start a new query.\n${issues.join('\n')}`,
 			],
-			submittedFilterCount: 0,
+			submittedConditionCount: 0,
 		};
 	}
 
-	// Counted before reduction: reduction can merge same-field clauses within existingSqon on its
+	// Counted before reduction: reduction can merge same-field conditions within existingSqon on its
 	// own, which would otherwise hide from the "reduced to" note.
-	const submittedFilterCount = countFilterClauses(parsed.data);
+	const submittedConditionCount = countFilterConditions(parsed.data);
 
 	// Reduced up front so the cardinality gate sees the same shape addFilterClause folds onto;
 	// scanning the unreduced shape let a same-field collision hide inside a nested group.
@@ -469,8 +468,8 @@ const resolveExistingSqon = (raw: unknown, context: CatalogueQueryContext): Exis
 	const errors = validateSqonFields(sqon, context, { subject: 'existingSqon' });
 
 	return errors.length > 0
-		? { catalogueMismatch: true, errors, submittedFilterCount }
-		: { catalogueMismatch: false, sqon, errors, submittedFilterCount };
+		? { catalogueMismatch: true, errors, submittedConditionCount }
+		: { catalogueMismatch: false, sqon, errors, submittedConditionCount };
 };
 
 /**
@@ -499,25 +498,25 @@ const composeValidationError = ({
 };
 
 /**
- * Unions `value` into an existing unpivoted, non-negated "in" leaf on `fieldName`, if `sqon` is that
- * leaf, or holds it at the top level of a group combining its children with `combination`. Returns
+ * Unions `value` into an existing unpivoted, non-negated "in" condition on `fieldName`, if `sqon` is that
+ * condition, or holds it at the top level of a group combining its children with `combination`. Returns
  * `undefined` otherwise, so the caller folds normally.
  *
  * `reduceSqon` deliberately doesn't merge "in" under "and" (that would intersect, not widen), so
  * "same field, and, means either" is a caller-intent decision made here instead. A group combining
- * its children another way is left whole, since the new clause applies to all of it: widening one
+ * its children another way is left whole, since the new condition applies to all of it: widening one
  * branch of an "or" for an "and" call would widen the filter instead of narrowing it.
  *
  * @param sqon - The SQON built so far.
- * @param fieldName - The incoming clause's field.
- * @param value - The incoming clause's value.
- * @param combination - How this call combines its clauses with `sqon`.
- * @returns The merged SQON, or `undefined` when no leaf can take the value.
+ * @param fieldName - The incoming condition's field.
+ * @param value - The incoming condition's value.
+ * @param combination - How this call combines its conditions with `sqon`.
+ * @returns The merged SQON, or `undefined` when no condition can take the value.
  */
-const mergeIntoExistingInClause = (
+const mergeIntoExistingInCondition = (
 	sqon: SqonNode,
 	fieldName: string,
-	value: BuildSqonClause['value'],
+	value: BuildSqonCondition['value'],
 	combination: 'and' | 'or',
 ): SqonNode | undefined => {
 	const isMergeTarget = (node: SqonNode): node is SqonFieldFilter =>
@@ -549,79 +548,89 @@ const mergeIntoExistingInClause = (
 };
 
 /**
- * Folds every clause into one SQON. A plain "in" clause matching an existing field merges into
- * it instead (see `mergeIntoExistingInClause`); everything else goes through `addFilterClause`.
+ * Folds every condition into one SQON. A plain "in" condition matching an existing field merges into
+ * it instead (see `mergeIntoExistingInCondition`); everything else goes through `addFilterClause`.
  *
- * @param input.clauses - Clauses provided to `build_sqon`.
  * @param input.combination - Combination operator provided to `build_sqon`.
+ * @param input.conditions - Conditions provided to `build_sqon`.
  * @param input.existingSqon - Existing SQON provided to `build_sqon`.
  * @returns The combined SQON.
  */
-const foldClauses = ({
-	clauses,
+const foldConditions = ({
 	combination,
+	conditions,
 	existingSqon,
 }: {
-	clauses: BuildSqonClause[];
 	combination: 'and' | 'or';
+	conditions: BuildSqonCondition[];
 	existingSqon?: SqonNode;
 }): SqonNode => {
 	let sqon = existingSqon;
 
-	for (const [index, clause] of clauses.entries()) {
-		if (clause.operator === 'in' && !clause.negate && sqon !== undefined) {
-			const merged = mergeIntoExistingInClause(sqon, clause.fieldName, clause.value, combination);
+	for (const [index, condition] of conditions.entries()) {
+		if (condition.operator === 'in' && !condition.negate && sqon !== undefined) {
+			const merged = mergeIntoExistingInCondition(sqon, condition.fieldName, condition.value, combination);
 			if (merged !== undefined) {
 				sqon = merged;
 				continue;
 			}
 		}
 
-		const shared = { combination, existing: sqon, negate: clause.negate ?? false };
+		const shared = { combination, existing: sqon, negate: condition.negate ?? false };
 
 		// Two calls, not one on a union type: addFilterClause is overloaded and won't accept
 		// ScalarFilter | TextFilter together.
 		const next =
-			clause.operator === WILDCARD_OPERATOR
+			condition.operator === WILDCARD_OPERATOR
 				? addFilterClause({
 						...shared,
-						fieldNames: clause.fieldNames,
-						operator: clause.operator,
-						value: clause.value,
+						fieldNames: condition.fieldNames,
+						operator: condition.operator,
+						value: condition.value,
 					} satisfies TextFilter)
 				: addFilterClause({
 						...shared,
-						fieldName: clause.fieldName,
-						operator: clause.operator,
-						value: clause.value,
+						fieldName: condition.fieldName,
+						operator: condition.operator,
+						value: condition.value,
 					} satisfies ScalarFilter);
 		if (next === undefined) {
-			throw new Error(`clauses[${index}]: operator "${clause.operator}" produced no filter clause.`);
+			throw new Error(`conditions[${index}]: operator "${condition.operator}" produced no condition.`);
 		}
 
 		sqon = next;
 	}
 
 	if (sqon === undefined) {
-		throw new Error('build_sqon needs at least one clause.');
+		throw new Error('build_sqon needs at least one condition.');
 	}
 
 	return sqon;
 };
 
 /**
- * Wraps a root-level leaf in an `and` group. `reduceSqon` unwraps a single-item group, so a
- * one-clause build reduces to a bare leaf, which `buildAggregations` throws on.
+ * Finds the first text search listing more than one field. The summary writes one as
+ * `( Study, Biological Sex ) wildcard "*A*"`, which a model can read as requiring every field.
  *
- * TODO: delete once `buildAggregations` handles a leaf root.
- *
- * @param sqon - The SQON to normalize.
- * @returns A group-node SQON.
+ * @param sqon - The built SQON.
+ * @returns The first such condition in the order the summary reads, or undefined when there is none.
  */
-const normalizeRoot = (sqon: SqonNode): SqonNode => (isGroupNode(sqon) ? sqon : { op: 'and', content: [sqon] });
+const findSeveralFieldTextSearch = (sqon: SqonNode): SqonNode | undefined => {
+	if (isGroupNode(sqon)) {
+		return sqon.content.reduce<SqonNode | undefined>(
+			(found, child) => found ?? findSeveralFieldTextSearch(child),
+			undefined,
+		);
+	}
+
+	const { content } = sqon;
+	return 'fieldNames' in content && Array.isArray(content.fieldNames) && content.fieldNames.length > 1
+		? sqon
+		: undefined;
+};
 
 /**
- * Registers the `build_sqon` tool: validates provided clauses and existingSqon against the
+ * Registers the `build_sqon` tool: validates provided conditions and existingSqon against the
  * specified catalogueId, then builds a validated and normalized SQON filter that can be used
  * in the `execute_query` tool.
  */
@@ -634,14 +643,14 @@ export const registerBuildSqonTool = (server: McpServer, { client, config }: Mcp
 				'Build a validated SQON filter from plain field, operator, and value inputs against a specified catalogue. ' +
 				'Before calling this tool you MUST call get_catalogue_fields for the catalogue, to get valid field names and the operators each field type accepts. ' +
 				'State your understanding of the query in plain English and confirm it with the user before calling: this tool does not ask them to confirm. ' +
-				'Submit every condition as one call with multiple clauses, not one call per condition. ' +
+				'Submit every condition in one call, not one call per condition. ' +
 				'For substring or text search across one or more fields, use the "wildcard" operator with fieldNames (plural) rather than putting "*" in a value. ' +
 				'This tool only builds a filter. Pass the returned "sqon" to execute_query, unchanged, to run it.' +
 				'For an unfiltered query (i.e. "show me all data"), skip this tool and pass {"op":"and","content":[]} to execute_query.',
 			inputSchema,
 			outputSchema,
 		},
-		async ({ catalogueId, clauses, combination, existingSqon: rawExistingSqon }) => {
+		async ({ catalogueId, combination, conditions, existingSqon: rawExistingSqon }) => {
 			try {
 				const resolution = await resolveCatalogue(client, config, catalogueId);
 				if ('error' in resolution) {
@@ -656,9 +665,9 @@ export const registerBuildSqonTool = (server: McpServer, { client, config }: Mcp
 				const cardinalityFields = fields as unknown as Record<string, FieldCardinality>;
 				const errors = [
 					...existing.errors,
-					...validateClauses(clauses, context),
-					...findInClauseCardinalityConflicts(clauses, existing.sqon, cardinalityFields),
-					...findAllClauseCardinalityConflicts(clauses, existing.sqon, cardinalityFields),
+					...validateConditionInputs(conditions, context),
+					...findInConditionCardinalityConflicts(conditions, existing.sqon, cardinalityFields),
+					...findAllConditionCardinalityConflicts(conditions, existing.sqon, cardinalityFields),
 				];
 				if (errors.length > 0) {
 					return errorResult(
@@ -670,7 +679,7 @@ export const registerBuildSqonTool = (server: McpServer, { client, config }: Mcp
 					);
 				}
 
-				const sqon = normalizeRoot(foldClauses({ clauses, combination, existingSqon: existing.sqon }));
+				const sqon = foldConditions({ combination, conditions, existingSqon: existing.sqon });
 
 				// A failsafe: every name here was already validated, so a failure means the fold itself is broken.
 				const validation = validateSqon(sqon, context);
@@ -680,32 +689,38 @@ export const registerBuildSqonTool = (server: McpServer, { client, config }: Mcp
 					);
 				}
 
-				const submittedCount = clauses.length + existing.submittedFilterCount;
-				const filterCount = countFilterClauses(sqon);
+				const submittedCount = conditions.length + existing.submittedConditionCount;
+				const conditionCount = countFilterConditions(sqon);
 				const notes: string[] = [];
 
-				if (filterCount < submittedCount) {
+				if (conditionCount < submittedCount) {
 					notes.push(
-						`${submittedCount} filter clauses reduced to ${filterCount}: clauses on the same field and operator were merged into one. The summary describes the merged query.`,
+						`${submittedCount} conditions reduced to ${conditionCount}: conditions on the same field and operator were merged into one. The summary describes the merged query.`,
 					);
 				}
 
 				// A wildcard value with no "*" matches the whole field, not a substring: worth noting, not rejecting.
-				const exactTermSearches = clauses.filter(
-					(clause) => clause.operator === WILDCARD_OPERATOR && !/[*?]/.test(clause.value),
+				const exactTermSearches = conditions.filter(
+					(condition) => condition.operator === WILDCARD_OPERATOR && !/[*?]/.test(condition.value),
 				);
 				if (exactTermSearches.length > 0) {
-					const values = exactTermSearches.map((clause) => `"${clause.value}"`).join(', ');
+					const values = exactTermSearches.map((condition) => `"${condition.value}"`).join(', ');
 					notes.push(
 						`Wildcard ${exactTermSearches.length === 1 ? 'value' : 'values'} ${values} contain no "*", so ${exactTermSearches.length === 1 ? 'it matches' : 'they match'} only a field equal to the whole string, not one containing it. Rebuild with "*" around the term if a substring search was meant.`,
+					);
+				}
+
+				const severalFieldTextSearch = findSeveralFieldTextSearch(sqon);
+				if (severalFieldTextSearch) {
+					notes.push(
+						`A text search listing several fields, such as ${summarizeSqon(severalFieldTextSearch, fields)}, matches a document when any one of those fields matches.`,
 					);
 				}
 
 				return successResult({
 					sqon,
 					summary: summarizeSqon(sqon, fields),
-					clauseCount: submittedCount,
-					filterCount,
+					conditionCount,
 					...(notes.length > 0 ? { notes } : {}),
 				});
 			} catch (error) {

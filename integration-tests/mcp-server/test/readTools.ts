@@ -37,7 +37,7 @@ export default ({ getClient, configuredCatalogues, expectedFieldsByCatalogue }: 
 		const result = await getClient().callTool({ name: 'get_sqon_schema' });
 
 		// The text content is a human/LLM-oriented quick reference, not JSON. It must steer
-		// callers toward the correct leaf shape (the "fieldName not field" pitfall).
+		// callers toward the correct condition shape (the "fieldName not field" pitfall).
 		const text = getTextContent(result);
 		assert.ok(text.includes('SQON'), `expected a SQON cheat sheet, got: ${text}`);
 		assert.ok(text.includes('fieldName'), 'expected the cheat sheet to mention "fieldName"');

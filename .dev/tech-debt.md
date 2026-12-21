@@ -411,21 +411,21 @@ Exchanging the token for the search server's (shape (i)) comes next, with the Us
 **Fix:** Lift `resolveCatalogue` from `apps/mcp-server/src/mcp/buildSqonTool.ts` into a shared module (`arranger/` is the right home, as it takes a client and a config and no MCP surface) and call it first in all three tools, before any request, including `execute_query`'s server introspection call. In `client.ts`, encode the identifier with `encodeURIComponent` when building the introspection URL, so a caller that skips the check still sends a single path segment. Test that an identifier outside the configured list makes no HTTP request at all.
 **Standalone:** yes; extracting one existing function and calling it from two more handlers, plus one encoding change in `client.ts`; no new dependencies
 
-### `build_sqon` must compose a new same-field `in` clause under the requested `combination`
+### `build_sqon` must compose a new same-field `in` condition under the requested `combination`
 
-**File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (`mergeIntoExistingInClause`)
+**File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (`mergeIntoExistingInCondition`)
 **Severity:** high (results must match the call's requested composition)
 **Kind:** correctness defect
-**Issue:** When `existingSqon` reduces to a group whose `op` differs from the call's `combination`, a new same-field `in` clause must be composed under `combination` beside that group, never merged into the group's existing clause.
-**Fix:** `mergeIntoExistingInClause` merges only into a group whose `op` equals the caller's `combination`. Add a test with an `existingSqon` of `and` wrapping one `or`, plus a same-field `in` clause under `and`, expecting both conditions to apply.
+**Issue:** When `existingSqon` reduces to a group whose `op` differs from the call's `combination`, a new same-field `in` condition must be composed under `combination` beside that group, never merged into the group's existing condition.
+**Fix:** `mergeIntoExistingInCondition` merges only into a group whose `op` equals the caller's `combination`. Add a test with an `existingSqon` of `and` wrapping one `or`, plus a same-field `in` condition under `and`, expecting both conditions to apply.
 **Standalone:** yes; one added equality check in one function
 
 ### `build_sqon`'s cardinality gate refuses safe `or`-combined `in` calls
 
-**File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (`findInClauseCardinalityConflicts`)
+**File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (`findInConditionCardinalityConflicts`)
 **Severity:** medium (false positive: a legitimate, unambiguous call is refused)
 **Kind:** correctness defect
-**Issue:** `findInClauseCardinalityConflicts` takes `clauses`, `existingSqon`, and `fields`, with no `combination` parameter, so it can't distinguish an `and`-combined call from an `or`-combined one. Two same-field `in` clauses are genuinely ambiguous under `and` (the field's cardinality decides whether "matches either" or "matches both" is intended), which is what this gate exists to catch. Under `or`, there is no competing "matches both" reading to be ambiguous with, so refusing there is a false positive against a caller who did nothing wrong.
+**Issue:** `findInConditionCardinalityConflicts` takes `conditions`, `existingSqon`, and `fields`, with no `combination` parameter, so it can't distinguish an `and`-combined call from an `or`-combined one. Two same-field `in` conditions are genuinely ambiguous under `and` (the field's cardinality decides whether "matches either" or "matches both" is intended), which is what this gate exists to catch. Under `or`, there is no competing "matches both" reading to be ambiguous with, so refusing there is a false positive against a caller who did nothing wrong.
 **Fix:** Pass `combination` into the gate and skip the same-field `in` check when `combination === 'or'`.
 **Standalone:** yes; one added parameter and one early-return check
 
@@ -434,8 +434,8 @@ Exchanging the token for the search server's (shape (i)) comes next, with the Us
 **File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (filter-count reporting); `modules/sqon/src/builder/reduce.ts` (the reducer's range-bound merge)
 **Severity:** low (correctness of a reported count; the filter's meaning is unaffected)
 **Kind:** correctness defect
-**Issue:** The reducer merges a range bound only into the first clause it finds with the same field and operator (`findIndex`, not a scan of every candidate). When that first clause can't take the merge, a later pair of bounds that could have merged with each other instead stays as two separate clauses. `build_sqon`'s filter count can therefore exceed the true minimum depending on the order bounds arrive in, even though the built filter matches exactly the same documents either way.
-**Fix:** Either count meaningful constraints rather than emitted clauses on the `build_sqon` side, or have the reducer merge each bound into any compatible clause rather than only the first. The second is `modules/sqon`'s call if taken.
+**Issue:** The reducer merges a range bound only into the first condition it finds with the same field and operator (`findIndex`, not a scan of every candidate). When that first condition can't take the merge, a later pair of bounds that could have merged with each other instead stays as two separate conditions. `build_sqon`'s filter count can therefore exceed the true minimum depending on the order bounds arrive in, even though the built filter matches exactly the same documents either way.
+**Fix:** Either count meaningful constraints rather than emitted conditions on the `build_sqon` side, or have the reducer merge each bound into any compatible condition rather than only the first. The second is `modules/sqon`'s call if taken.
 **Standalone:** yes
 
 ### `integration-tests/mcp-server` is never typechecked
@@ -565,12 +565,12 @@ Either way, an LLM using either surface has no way to know a listed catalogue is
 **Fix:** Declare `sqon` an object, so a string fails schema validation. Make the SQON error name both observed mistakes: a string, and the whole `build_sqon` result instead of its `sqon` field. Fix the space. Measure wording changes with the evaluation harness once it exists, since the text is model-facing.
 **Standalone:** yes
 
-### `build_sqon` requires `combination` even for one clause
+### `build_sqon` requires `combination` even for one condition
 
 **File:** `apps/mcp-server/src/mcp/buildSqonTool.ts` (input schema)
 **Severity:** low (one rejected call, then the model resends; costs a round trip)
 **Kind:** model-facing friction
-**Issue:** `combination` is required even with one clause and no `existingSqon`, where it joins nothing. In Phase 0, `gemma4:12b` and `qwen3:14b` both omitted it there and were refused ([results](docs/mcp-host/phase0-results.md#do-models-call-the-tools-correctly)).
+**Issue:** `combination` is required even with one condition and no `existingSqon`, where it joins nothing. In Phase 0, `gemma4:12b` and `qwen3:14b` both omitted it there and were refused ([results](docs/mcp-host/phase0-results.md#do-models-call-the-tools-correctly)).
 **Fix:** Default it to `and` in that case; keep it required otherwise.
 **Standalone:** yes
 
@@ -819,7 +819,7 @@ Compounding, separately tracked: even when `enableAdmin` is truthy, `router.ts` 
 **File:** `integration-tests/mcp-server/tsconfig.json`, against `apps/mcp-server/src/mcp/buildSqonTool.ts` and `apps/mcp-server/src/mcp/executeQueryTool.ts`
 **Severity:** low (no runtime effect; the tests pass and the app's own typecheck is clean)
 **Kind:** build configuration
-**Issue:** `npx tsc --noEmit -p integration-tests/mcp-server` reports errors in `apps/mcp-server` sources that `npx tsc --noEmit -p apps/mcp-server` does not, because the two projects resolve different compiler options over the same files. Confirmed 2026-08-25: it reports a `catalogIntrospectionSchema` optional-property mismatch and a `clauses` argument mismatch in `buildSqonTool.ts`, plus four in `executeQueryTool.ts` (`SqonValidationResult.errors`, a `fields` record, and two `ArrangerSort` arrays). All of them are the same shape of complaint, an inferred-from-Zod type with optional properties assigned to a type requiring them, so the likely cause is a single differing option rather than seven separate defects. Nobody typechecks that project directly today (its `test` script runs `tsx`), so the errors are invisible in normal use and were only noticed while verifying that a change had introduced none of its own.
+**Issue:** `npx tsc --noEmit -p integration-tests/mcp-server` reports errors in `apps/mcp-server` sources that `npx tsc --noEmit -p apps/mcp-server` does not, because the two projects resolve different compiler options over the same files. Confirmed 2026-08-25: it reports a `catalogIntrospectionSchema` optional-property mismatch and a `conditions` argument mismatch in `buildSqonTool.ts`, plus four in `executeQueryTool.ts` (`SqonValidationResult.errors`, a `fields` record, and two `ArrangerSort` arrays). All of them are the same shape of complaint, an inferred-from-Zod type with optional properties assigned to a type requiring them, so the likely cause is a single differing option rather than seven separate defects. Nobody typechecks that project directly today (its `test` script runs `tsx`), so the errors are invisible in normal use and were only noticed while verifying that a change had introduced none of its own.
 **Fix:** Diff the two tsconfigs, align the option that differs, and either fix the resulting handful of genuine type errors or stop including app sources in that project's program. Worth doing before anything starts running `tsc` over it in CI, because the noise makes a real regression unfindable.
 **Standalone:** yes.
 
@@ -1118,6 +1118,7 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 | A child group holding conditions on and off the path is tested per item | `and(p)[or[p.a, b], p.c]` | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]` |
 | The same under a `not` | `not(p)[p.a, or[p.b, c]]` | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
 | A group that can be met with no item is also met where the path holds none | `and(p)[not[p.a]]` | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]` |
+| An empty group is met whether or not the path holds an item | `and(p)[or[p.a, and[]]]` | `match_all` |
 | An `all` on the path is held to the item under test | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }` |
 | Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]` | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }` |
 | Under a pivoted `and`, each condition on another nested path is tested on the document as a whole | `and(p)[p.a, r.x, r.y]` | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]` |

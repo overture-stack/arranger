@@ -128,7 +128,7 @@ const expectError = async (input: Record<string, unknown>, client: ArrangerClien
 	return result.content[0]?.text ?? '';
 };
 
-const inClause = (fieldName: string, value: unknown) => ({ fieldName, operator: 'in', value });
+const inCondition = (fieldName: string, value: unknown) => ({ fieldName, operator: 'in', value });
 
 suite('BUILD_SQON_OPERATORS', () => {
 	test('offers every operator modules/sqon implements except the text operator it cannot build', () => {
@@ -139,7 +139,7 @@ suite('BUILD_SQON_OPERATORS', () => {
 	});
 
 	// `fuzzy` has no implementation in modules/sqon, and addFilterClause's text branch ignores
-	// `operator` and builds a wildcard clause regardless, so offering it would silently run a
+	// `operator` and builds a wildcard condition regardless, so offering it would silently run a
 	// different query than the one asked for.
 	test('excludes the text operator that has no implementation', () => {
 		assert.ok(!BUILD_SQON_OPERATORS.includes('fuzzy' as never));
@@ -163,7 +163,7 @@ suite('describeOperators', () => {
 	test('describes each requested operator on its own line, under one lead sentence', () => {
 		const lines = describeOperators(['gt', 'lt']).split('\n');
 		assert.equal(lines.length, 3);
-		assert.ok(lines[0].startsWith('The comparison this clause applies.'));
+		assert.ok(lines[0].startsWith('The comparison this condition applies.'));
 		assert.ok(lines[1].startsWith('- "gt": '));
 		assert.ok(lines[2].startsWith('- "lt": '));
 	});
@@ -183,9 +183,9 @@ suite('describeOperators', () => {
 	});
 
 	// modules/sqon reports these operators as applying to every field type, but a catalogue
-	// withholds them from some types, and `validateClauses` enforces the catalogue. Claiming "any
-	// field type" here would advertise a clause the tool then rejects, so the description says
-	// nothing about field types and lets the `clauses` array description name the catalogue instead.
+	// withholds them from some types, and `validateConditionInputs` enforces the catalogue. Claiming "any
+	// field type" here would advertise a condition the tool then rejects, so the description says
+	// nothing about field types and lets the `conditions` array description name the catalogue instead.
 	test('claims no field types for an operator modules/sqon does not restrict', () => {
 		for (const operator of ['in', 'wildcard', 'all', 'some-not-in']) {
 			const description = describeOperators([operator]);
@@ -233,106 +233,113 @@ suite('build_sqon registration', () => {
 suite('build_sqon input schema', () => {
 	const schema = captureTool(healthyClient).config.inputSchema;
 	const parse = (input: Record<string, unknown>) => schema.safeParse(input);
-	const oneClause = (clause: Record<string, unknown>) => ({
+	const oneCondition = (condition: Record<string, unknown>) => ({
 		catalogueId: 'participants',
 		combination: 'and',
-		clauses: [clause],
+		conditions: [condition],
 	});
 
 	test('accepts a scalar value for an in-like operator', () => {
-		assert.equal(parse(oneClause(inClause('study', 'A'))).success, true);
+		assert.equal(parse(oneCondition(inCondition('study', 'A'))).success, true);
 	});
 
 	test('accepts an array of values for an in-like operator', () => {
-		assert.equal(parse(oneClause(inClause('study', ['A', 'B']))).success, true);
+		assert.equal(parse(oneCondition(inCondition('study', ['A', 'B']))).success, true);
 	});
 
 	test('rejects an empty value array, which would filter on nothing', () => {
-		assert.equal(parse(oneClause(inClause('study', []))).success, false);
+		assert.equal(parse(oneCondition(inCondition('study', []))).success, false);
 	});
 
 	test('accepts a number or a date string as a range bound', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'gte', value: 40 })).success, true);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'gte', value: '2020-01-01' })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'gte', value: 40 })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'gte', value: '2020-01-01' })).success, true);
 	});
 
-	test('rejects an operator alias, which would silently drop the clause when folded', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: '>=', value: 40 })).success, false);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: '=', value: 'A' })).success, false);
+	test('rejects an operator alias, which would silently drop the condition when folded', () => {
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: '>=', value: 40 })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: '=', value: 'A' })).success, false);
 	});
 
-	test('accepts a wildcard clause naming its fields with fieldNames', () => {
-		assert.equal(parse(oneClause({ fieldNames: ['a', 'b'], operator: 'wildcard', value: '*A*' })).success, true);
-		assert.equal(parse(oneClause({ fieldNames: ['a'], operator: 'wildcard', value: '*A*' })).success, true);
+	test('accepts a wildcard condition naming its fields with fieldNames', () => {
+		assert.equal(parse(oneCondition({ fieldNames: ['a', 'b'], operator: 'wildcard', value: '*A*' })).success, true);
+		assert.equal(parse(oneCondition({ fieldNames: ['a'], operator: 'wildcard', value: '*A*' })).success, true);
 	});
 
 	// The union discriminates on `operator`, so each branch carries only the field property its own
 	// operator takes. That enforces the fieldName/fieldNames split structurally, with no refinement.
-	test('rejects a wildcard clause that names its field with the singular fieldName', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'wildcard', value: '*A*' })).success, false);
+	test('rejects a wildcard condition that names its field with the singular fieldName', () => {
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'wildcard', value: '*A*' })).success, false);
 	});
 
-	test('rejects a scalar clause that names its fields with the plural fieldNames', () => {
-		assert.equal(parse(oneClause({ fieldNames: ['a'], operator: 'in', value: 'A' })).success, false);
+	test('rejects a scalar condition that names its fields with the plural fieldNames', () => {
+		assert.equal(parse(oneCondition({ fieldNames: ['a'], operator: 'in', value: 'A' })).success, false);
 	});
 
 	test('rejects an empty fieldNames array, and an empty name within it', () => {
-		assert.equal(parse(oneClause({ fieldNames: [], operator: 'wildcard', value: '*A*' })).success, false);
-		assert.equal(parse(oneClause({ fieldNames: [''], operator: 'wildcard', value: '*A*' })).success, false);
+		assert.equal(parse(oneCondition({ fieldNames: [], operator: 'wildcard', value: '*A*' })).success, false);
+		assert.equal(parse(oneCondition({ fieldNames: [''], operator: 'wildcard', value: '*A*' })).success, false);
 	});
 
 	test('rejects a non-string or empty wildcard value', () => {
-		assert.equal(parse(oneClause({ fieldNames: ['a'], operator: 'wildcard', value: 40 })).success, false);
-		assert.equal(parse(oneClause({ fieldNames: ['a'], operator: 'wildcard', value: '' })).success, false);
+		assert.equal(parse(oneCondition({ fieldNames: ['a'], operator: 'wildcard', value: 40 })).success, false);
+		assert.equal(parse(oneCondition({ fieldNames: ['a'], operator: 'wildcard', value: '' })).success, false);
 	});
 
 	test('rejects "fuzzy", which has no implementation to build', () => {
-		assert.equal(parse(oneClause({ fieldNames: ['a'], operator: 'fuzzy', value: 'jon' })).success, false);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'fuzzy', value: 'jon' })).success, false);
+		assert.equal(parse(oneCondition({ fieldNames: ['a'], operator: 'fuzzy', value: 'jon' })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'fuzzy', value: 'jon' })).success, false);
 	});
 
 	test('requires an array value for "all", which cannot take a bare scalar', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'all', value: ['A', 'B'] })).success, true);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'all', value: 'A' })).success, false);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'all', value: [] })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'all', value: ['A', 'B'] })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'all', value: 'A' })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'all', value: [] })).success, false);
 	});
 
 	test('accepts "some-not-in" on the in-like branch', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'some-not-in', value: ['A'] })).success, true);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'some-not-in', value: 'A' })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'some-not-in', value: ['A'] })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'some-not-in', value: 'A' })).success, true);
 	});
 
 	test('requires exactly two bounds for "between"', () => {
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'between', value: [40, 60] })).success, true);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'between', value: [40] })).success, false);
-		assert.equal(parse(oneClause({ fieldName: 'a', operator: 'between', value: [40, 60, 80] })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'between', value: [40, 60] })).success, true);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'between', value: [40] })).success, false);
+		assert.equal(parse(oneCondition({ fieldName: 'a', operator: 'between', value: [40, 60, 80] })).success, false);
 	});
 
 	test('accepts an optional negate flag', () => {
-		assert.equal(parse(oneClause({ ...inClause('study', 'A'), negate: true })).success, true);
+		assert.equal(parse(oneCondition({ ...inCondition('study', 'A'), negate: true })).success, true);
 	});
 
-	test('rejects a batch with no clauses', () => {
-		assert.equal(parse({ catalogueId: 'participants', combination: 'and', clauses: [] }).success, false);
+	test('rejects a batch with no conditions', () => {
+		assert.equal(parse({ catalogueId: 'participants', combination: 'and', conditions: [] }).success, false);
 	});
 
 	test('rejects an empty catalogueId or fieldName', () => {
-		assert.equal(parse({ catalogueId: '', combination: 'and', clauses: [inClause('a', 'A')] }).success, false);
-		assert.equal(parse(oneClause(inClause('', 'A'))).success, false);
+		assert.equal(
+			parse({ catalogueId: '', combination: 'and', conditions: [inCondition('a', 'A')] }).success,
+			false,
+		);
+		assert.equal(parse(oneCondition(inCondition('', 'A'))).success, false);
 	});
 
 	test('rejects a combination other than and/or', () => {
 		assert.equal(
-			parse({ catalogueId: 'participants', combination: 'xor', clauses: [inClause('a', 'A')] }).success,
+			parse({ catalogueId: 'participants', combination: 'xor', conditions: [inCondition('a', 'A')] }).success,
 			false,
 		);
 	});
 
-	test('reports every invalid clause in a batch, not just the first', () => {
+	test('reports every invalid condition in a batch, not just the first', () => {
 		const result = parse({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('a', 'A'), { fieldName: 'b', operator: 'between', value: [1] }, inClause('c', [])],
+			conditions: [
+				inCondition('a', 'A'),
+				{ fieldName: 'b', operator: 'between', value: [1] },
+				inCondition('c', []),
+			],
 		});
 		assert.equal(result.success, false);
 		const failedIndexes = new Set(!result.success ? result.error.issues.map((issue) => issue.path[1]) : []);
@@ -346,7 +353,7 @@ suite('build_sqon catalogue resolution', () => {
 			throw new Error('the allowlist must be checked before any request');
 		});
 		const message = await expectError(
-			{ catalogueId: 'secret', combination: 'and', clauses: [inClause('a', 'A')] },
+			{ catalogueId: 'secret', combination: 'and', conditions: [inCondition('a', 'A')] },
 			client,
 		);
 		assert.ok(message.includes('is not configured on this server'));
@@ -365,7 +372,7 @@ suite('build_sqon catalogue resolution', () => {
 			),
 		);
 		const message = await expectError(
-			{ catalogueId: 'files', combination: 'and', clauses: [inClause('a', 'A')] },
+			{ catalogueId: 'files', combination: 'and', conditions: [inCondition('a', 'A')] },
 			client,
 		);
 		assert.ok(message.includes('the Arranger server does not have it'));
@@ -382,7 +389,7 @@ suite('build_sqon catalogue resolution', () => {
 			}),
 		);
 		const message = await expectError(
-			{ catalogueId: 'participants', combination: 'and', clauses: [inClause('study', 'A')] },
+			{ catalogueId: 'participants', combination: 'and', conditions: [inCondition('study', 'A')] },
 			client,
 		);
 		assert.ok(message.includes('is not currently available'));
@@ -396,7 +403,7 @@ suite('build_sqon catalogue resolution', () => {
 			Promise.resolve({ catalogueId: 'participants', documentType: '', status: 'failed' }),
 		);
 		const message = await expectError(
-			{ catalogueId: 'participants', combination: 'and', clauses: [inClause('study', 'A')] },
+			{ catalogueId: 'participants', combination: 'and', conditions: [inCondition('study', 'A')] },
 			client,
 		);
 		assert.ok(message.includes('is not currently available'));
@@ -414,7 +421,7 @@ suite('build_sqon catalogue resolution', () => {
 			),
 		);
 		const message = await expectError(
-			{ catalogueId: 'participants', combination: 'and', clauses: [inClause('study', 'A')] },
+			{ catalogueId: 'participants', combination: 'and', conditions: [inCondition('study', 'A')] },
 			client,
 		);
 		assert.ok(message.startsWith('Unexpected error while building the sqon:'));
@@ -425,7 +432,7 @@ suite('build_sqon catalogue resolution', () => {
 	test('does not crash on an introspection payload it cannot parse', async () => {
 		const client = stubClient(() => Promise.resolve({ catalogId: 'participants' }));
 		const message = await expectError(
-			{ catalogueId: 'participants', combination: 'and', clauses: [inClause('study', 'A')] },
+			{ catalogueId: 'participants', combination: 'and', conditions: [inCondition('study', 'A')] },
 			client,
 		);
 		assert.ok(message.startsWith('Unexpected error while building the sqon:'));
@@ -433,26 +440,14 @@ suite('build_sqon catalogue resolution', () => {
 });
 
 suite('build_sqon SQON building', () => {
-	test('wraps a single clause in an "and" group, which every query type accepts', async () => {
+	test('folds several "and" conditions into one flat group', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', 'Male')],
-		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'donor.sex', value: ['Male'] } }],
-		});
-	});
-
-	test('folds several "and" clauses into one flat group', async () => {
-		const { output } = await buildSqon({
-			catalogueId: 'participants',
-			combination: 'and',
-			clauses: [
-				inClause('donor.sex', ['Male']),
+			conditions: [
+				inCondition('donor.sex', ['Male']),
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gte', value: 40 },
-				inClause('study', ['A', 'B']),
+				inCondition('study', ['A', 'B']),
 			],
 		});
 		assert.deepEqual(output.sqon, {
@@ -465,11 +460,11 @@ suite('build_sqon SQON building', () => {
 		});
 	});
 
-	test('folds several "or" clauses into one flat group', async () => {
+	test('folds several "or" conditions into one flat group', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'or',
-			clauses: [inClause('donor.sex', ['Male']), inClause('study', ['A'])],
+			conditions: [inCondition('donor.sex', ['Male']), inCondition('study', ['A'])],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'or',
@@ -480,11 +475,11 @@ suite('build_sqon SQON building', () => {
 		});
 	});
 
-	test('leaves a negated clause under its own "not", which is already a group root', async () => {
+	test('leaves a negated condition under its own "not", which is already a group root', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 70, negate: true }],
+			conditions: [{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 70, negate: true }],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'not',
@@ -492,12 +487,12 @@ suite('build_sqon SQON building', () => {
 		});
 	});
 
-	test('negates only the clause it was asked to, not the whole batch', async () => {
+	test('negates only the condition it was asked to, not the whole batch', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
-				inClause('donor.sex', ['Male']),
+			conditions: [
+				inCondition('donor.sex', ['Male']),
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 70, negate: true },
 			],
 		});
@@ -514,23 +509,20 @@ suite('build_sqon SQON building', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', 'A')],
+			conditions: [inCondition('study', 'A')],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'study', value: ['A'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'in', content: { fieldName: 'study', value: ['A'] } });
 	});
 
 	test('keeps "between" bounds as a two-element range', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.age_at_diagnosis', operator: 'between', value: [40, 60] }],
+			conditions: [{ fieldName: 'donor.age_at_diagnosis', operator: 'between', value: [40, 60] }],
 		});
 		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'between', content: { fieldName: 'donor.age_at_diagnosis', value: [40, 60] } }],
+			op: 'between',
+			content: { fieldName: 'donor.age_at_diagnosis', value: [40, 60] },
 		});
 	});
 
@@ -538,27 +530,24 @@ suite('build_sqon SQON building', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.enrolled_on', operator: 'gte', value: '2020-01-01' }],
+			conditions: [{ fieldName: 'donor.enrolled_on', operator: 'gte', value: '2020-01-01' }],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'gte', content: { fieldName: 'donor.enrolled_on', value: '2020-01-01' } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'gte', content: { fieldName: 'donor.enrolled_on', value: '2020-01-01' } });
 	});
 });
 
 suite('build_sqon existingSqon', () => {
-	const wrappedRoot = {
+	const andRootedSqon = {
 		op: 'and',
 		content: [{ op: 'in', content: { fieldName: 'donor.sex', value: ['Male'] } }],
 	};
 
-	test('adds a clause to a SQON returned by an earlier call, and the root stays wrapped', async () => {
+	test('adds a condition to an and-rooted SQON returned by an earlier call', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
-			existingSqon: wrappedRoot,
+			conditions: [inCondition('study', ['A'])],
+			existingSqon: andRootedSqon,
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'and',
@@ -569,35 +558,32 @@ suite('build_sqon existingSqon', () => {
 		});
 	});
 
-	test('widens an earlier "in" clause on the same field instead of ANDing an unsatisfiable second one', async () => {
+	test('widens an earlier "in" condition on the same field instead of ANDing an unsatisfiable second one', async () => {
 		// "also include study B": reduceSqon deliberately no longer merges same-field "in" under
 		// "and" (doing so would silently turn an intersection into a union), so build_sqon has to
-		// widen the existing clause itself rather than relying on normalization to do it.
+		// widen the existing condition itself rather than relying on normalization to do it.
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', 'B')],
+			conditions: [inCondition('study', 'B')],
 			existingSqon: { op: 'in', content: { fieldName: 'study', value: ['A'] } },
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'study', value: ['A', 'B'] } }],
-		});
-		assert.equal(output.filterCount, 1);
+		assert.deepEqual(output.sqon, { op: 'in', content: { fieldName: 'study', value: ['A', 'B'] } });
+		assert.equal(output.conditionCount, 1);
 	});
 
-	// A later clause applies to the whole earlier filter, so it widens a branch only when the call
+	// A later condition applies to the whole earlier filter, so it widens a branch only when the call
 	// combines the same way that filter's root does.
 	test('narrows an "or" built by an earlier call, rather than widening one of its branches', async () => {
 		const { output: first } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'or',
-			clauses: [inClause('study', ['A']), inClause('donor.sex', ['Female'])],
+			conditions: [inCondition('study', ['A']), inCondition('donor.sex', ['Female'])],
 		});
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['B'])],
+			conditions: [inCondition('study', ['B'])],
 			existingSqon: first.sqon,
 		});
 		assert.deepEqual(output.sqon, {
@@ -606,7 +592,7 @@ suite('build_sqon existingSqon', () => {
 		});
 	});
 
-	test('narrows an "or" holding an empty group, rather than widening its clause', async () => {
+	test('narrows an "or" holding an empty group, rather than widening its condition', async () => {
 		const existingSqon = {
 			op: 'or',
 			content: [
@@ -617,7 +603,7 @@ suite('build_sqon existingSqon', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['B'])],
+			conditions: [inCondition('study', ['B'])],
 			existingSqon,
 		});
 		assert.deepEqual(output.sqon, {
@@ -630,7 +616,7 @@ suite('build_sqon existingSqon', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'or',
-			clauses: [inClause('study', ['B'])],
+			conditions: [inCondition('study', ['B'])],
 			existingSqon: {
 				op: 'or',
 				content: [
@@ -648,11 +634,11 @@ suite('build_sqon existingSqon', () => {
 		});
 	});
 
-	test('preserves an existing multi-clause "and" as one branch when combining with "or"', async () => {
+	test('preserves an existing multi-condition "and" as one branch when combining with "or"', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'or',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: {
 				op: 'and',
 				content: [
@@ -680,48 +666,45 @@ suite('build_sqon existingSqon', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: { op: 'and', content: [] },
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'study', value: ['A'] } }],
-		});
-		assert.equal(output.clauseCount, 1);
+		assert.deepEqual(output.sqon, { op: 'in', content: { fieldName: 'study', value: ['A'] } });
+		assert.equal(output.conditionCount, 1);
 	});
 
-	// An empty group means every document, so folding a clause into an existingSqon keeps one wherever
+	// An empty group means every document, so folding a condition into an existingSqon keeps one wherever
 	// removing it would change what the filter matches.
 	const studyA = { op: 'in', content: { fieldName: 'study', value: ['A'] } };
-	const excludesEverything = 'NOT (Study is "A" OR every document) AND Biological Sex is "Male"';
-	const includesEverything = '(Study is "A" OR every document) AND Biological Sex is "Male"';
+	const excludesEverything = 'none of ( Study is "A", ( matches anything ) ) and Biological Sex is "Male"';
+	const includesEverything = '( Study is "A" or ( matches anything ) ) and Biological Sex is "Male"';
 	for (const [description, existingSqon, summary] of [
 		[
-			'an empty and beside a clause under not',
+			'an empty and beside a condition under not',
 			{ op: 'not', content: [studyA, { op: 'and', content: [] }] },
 			excludesEverything,
 		],
 		[
-			'an empty not beside a clause under not',
+			'an empty not beside a condition under not',
 			{ op: 'not', content: [studyA, { op: 'not', content: [] }] },
 			excludesEverything,
 		],
 		[
-			'an empty and beside a clause under or',
+			'an empty and beside a condition under or',
 			{ op: 'or', content: [studyA, { op: 'and', content: [] }] },
 			includesEverything,
 		],
 		[
-			'an empty or beside a clause under or',
+			'an empty or beside a condition under or',
 			{ op: 'or', content: [studyA, { op: 'or', content: [] }] },
 			includesEverything,
 		],
 	] as const) {
-		test(`keeps ${description} when folding a clause into an existingSqon`, async () => {
+		test(`keeps ${description} when folding a condition into an existingSqon`, async () => {
 			const { output } = await buildSqon({
 				catalogueId: 'participants',
 				combination: 'and',
-				clauses: [inClause('donor.sex', ['Male'])],
+				conditions: [inCondition('donor.sex', ['Male'])],
 				existingSqon,
 			});
 			assert.deepEqual(output.sqon, {
@@ -732,14 +715,14 @@ suite('build_sqon existingSqon', () => {
 		});
 	}
 
-	test('describes an empty group inside a filter as every document, not as the absence of a filter', async () => {
+	test('describes an empty group inside a filter as matching anything, not as the absence of a filter', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 			existingSqon: { op: 'or', content: [studyA, { op: 'or', content: [] }] },
 		});
-		assert.equal(output.summary, '(Study is "A" OR every document) AND Biological Sex is "Male"');
+		assert.equal(output.summary, includesEverything);
 	});
 
 	// The alias is normalized before the catalogue check, not just before the fold: an existing SQON
@@ -748,7 +731,7 @@ suite('build_sqon existingSqon', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: { op: '>=', content: { fieldName: 'donor.age_at_diagnosis', value: 40 } },
 		});
 		assert.deepEqual(output.sqon, {
@@ -764,7 +747,7 @@ suite('build_sqon existingSqon', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: { op: 'in', value: ['A'] },
 		});
 		assert.ok(message.includes('existingSqon is not a valid SQON'));
@@ -775,7 +758,7 @@ suite('build_sqon existingSqon', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: { op: 'in', content: { fieldName: 'file.size', value: ['A'] } },
 		});
 		assert.ok(message.startsWith('No SQON was built.'));
@@ -787,58 +770,58 @@ suite('build_sqon existingSqon', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: { op: 'gt', content: { fieldName: 'donor.sex', value: 40 } },
 		});
 		assert.ok(message.includes('existingSqon operator "gt" is not valid for field "donor.sex"'));
 	});
 
-	// The regression this batching exists for: before it, validateClauses returned first and the
-	// existingSqon mismatch only surfaced on a second call, after the clauses had been fixed.
-	test('reports an unusable existingSqon and an invalid clause in the same response', async () => {
+	// The regression this batching exists for: before it, validateConditionInputs returned first and the
+	// existingSqon mismatch only surfaced on a second call, after the conditions had been fixed.
+	test('reports an unusable existingSqon and an invalid condition in the same response', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
+			conditions: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
 			existingSqon: { op: 'in', content: { fieldName: 'file.size', value: ['A'] } },
 		});
 		assert.ok(message.includes('existingSqon references unknown field "file.size"'));
-		assert.ok(message.includes('clauses[0]: '));
+		assert.ok(message.includes('conditions[0]: '));
 		assert.ok(message.includes('rebuild the query for "participants"'));
 	});
 
-	test('reports a structurally invalid existingSqon alongside an invalid clause, not instead of it', async () => {
+	test('reports a structurally invalid existingSqon alongside an invalid condition, not instead of it', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('not.a.field', ['A'])],
+			conditions: [inCondition('not.a.field', ['A'])],
 			existingSqon: { op: 'in', value: ['A'] },
 		});
 		assert.ok(message.includes('existingSqon is not a valid SQON'));
-		assert.ok(message.includes('clauses[0]: unknown field "not.a.field"'));
+		assert.ok(message.includes('conditions[0]: unknown field "not.a.field"'));
 		// The rebuild advice speaks to a SQON built for another catalogue. A value that is not a SQON
 		// at all already carries its own remedy, so pointing at catalogues would be misdirection.
 		assert.ok(!message.includes('rebuild the query'));
 	});
 
-	test('lists existingSqon before the clauses, since a base query from another catalogue has to go first', async () => {
+	test('lists existingSqon before the conditions, since a base query from another catalogue has to go first', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
+			conditions: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
 			existingSqon: { op: 'in', content: { fieldName: 'file.size', value: ['A'] } },
 		});
-		assert.ok(message.indexOf('existingSqon references') < message.indexOf('clauses[0]: '));
+		assert.ok(message.indexOf('existingSqon references') < message.indexOf('conditions[0]: '));
 	});
 
-	test('does not offer the rebuild advice when only the clauses are at fault', async () => {
+	test('does not offer the rebuild advice when only the conditions are at fault', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
-			existingSqon: wrappedRoot,
+			conditions: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
+			existingSqon: andRootedSqon,
 		});
-		assert.ok(message.includes('clauses[0]: '));
+		assert.ok(message.includes('conditions[0]: '));
 		assert.ok(!message.includes('rebuild the query'));
 	});
 });
@@ -846,23 +829,23 @@ suite('build_sqon existingSqon', () => {
 suite('build_sqon text search', () => {
 	const wildcard = (fieldNames: string[], value: string) => ({ fieldNames, operator: 'wildcard', value });
 
-	test('builds a wildcard clause carrying every field it searches', async () => {
+	test('builds a wildcard condition carrying every field it searches', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study', 'donor.sex'], '*A*')],
+			conditions: [wildcard(['study', 'donor.sex'], '*A*')],
 		});
 		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'wildcard', content: { fieldNames: ['study', 'donor.sex'], value: '*A*' } }],
+			op: 'wildcard',
+			content: { fieldNames: ['study', 'donor.sex'], value: '*A*' },
 		});
 	});
 
-	test('negates a wildcard clause, which is how "does not contain" is expressed', async () => {
+	test('negates a wildcard condition, which is how "does not contain" is expressed', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ ...wildcard(['study'], '*A*'), negate: true }],
+			conditions: [{ ...wildcard(['study'], '*A*'), negate: true }],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'not',
@@ -870,11 +853,11 @@ suite('build_sqon text search', () => {
 		});
 	});
 
-	test('folds a wildcard clause alongside scalar clauses in one group', async () => {
+	test('folds a wildcard condition alongside scalar conditions in one group', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male']), wildcard(['study'], '*A*')],
+			conditions: [inCondition('donor.sex', ['Male']), wildcard(['study'], '*A*')],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'and',
@@ -886,12 +869,12 @@ suite('build_sqon text search', () => {
 	});
 
 	// reduceSqon has no merge rule for wildcard, so two text searches on the same fields stay
-	// separate rather than being collapsed the way two `in` clauses would be.
-	test('keeps two wildcard clauses on the same fields separate', async () => {
+	// separate rather than being collapsed the way two `in` conditions would be.
+	test('keeps two wildcard conditions on the same fields separate', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study'], '*A*'), wildcard(['study'], '*B*')],
+			conditions: [wildcard(['study'], '*A*'), wildcard(['study'], '*B*')],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'and',
@@ -902,41 +885,41 @@ suite('build_sqon text search', () => {
 		});
 	});
 
-	test('summarizes a wildcard clause with display names joined by "or"', async () => {
+	test('summarizes a wildcard condition by the display names of every field it searches', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study', 'donor.sex'], '*A*')],
+			conditions: [wildcard(['study', 'donor.sex'], '*A*')],
 		});
-		assert.equal(output.summary, 'Study or Biological Sex matches "*A*"');
+		assert.equal(output.summary, '( Study, Biological Sex ) wildcard "*A*"');
 	});
 
 	test('rejects a wildcard on a field type the catalogue withholds it from', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['donor.age_at_diagnosis'], '*4*')],
+			conditions: [wildcard(['donor.age_at_diagnosis'], '*4*')],
 		});
 		assert.ok(message.includes('operator "wildcard" is not valid for field "donor.age_at_diagnosis"'));
 		assert.ok(message.includes('(type "long")'));
 	});
 
-	test('reports every invalid field in one wildcard clause, as one clause error', async () => {
+	test('reports every invalid field in one wildcard condition, as one condition error', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study', 'not.a.field', 'donor.age_at_diagnosis'], '*A*')],
+			conditions: [wildcard(['study', 'not.a.field', 'donor.age_at_diagnosis'], '*A*')],
 		});
 		assert.ok(message.includes('unknown field "not.a.field"'));
 		assert.ok(message.includes('operator "wildcard" is not valid for field "donor.age_at_diagnosis"'));
-		assert.equal(message.split('clauses[').length - 1, 1, 'one clause should report one error');
+		assert.equal(message.split('conditions[').length - 1, 1, 'one condition should report one error');
 	});
 
 	test('notes that a wildcard value without "*" matches the whole field, not a substring', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study'], 'A')],
+			conditions: [wildcard(['study'], 'A')],
 		});
 		const notes = output.notes as string[];
 		assert.ok(notes.some((note) => note.includes('contain no "*"')));
@@ -946,24 +929,70 @@ suite('build_sqon text search', () => {
 		const withStar = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study'], '*A*')],
+			conditions: [wildcard(['study'], '*A*')],
 		});
 		assert.equal(withStar.output.notes, undefined);
 
 		const withQuestionMark = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [wildcard(['study'], 'A?')],
+			conditions: [wildcard(['study'], 'A?')],
 		});
 		assert.equal(withQuestionMark.output.notes, undefined);
 	});
 
-	test('accepts a wildcard clause inside existingSqon and extends it', async () => {
+	test('notes that a text search listing several fields matches a document when any one of them matches', async () => {
+		const { output } = await buildSqon({
+			catalogueId: 'participants',
+			combination: 'and',
+			conditions: [wildcard(['study', 'donor.sex'], '*A*')],
+		});
+		assert.deepEqual(output.notes, [
+			'A text search listing several fields, such as ( Study, Biological Sex ) wildcard "*A*", matches a document when any one of those fields matches.',
+		]);
+	});
+
+	test('adds no several-field note when each text search lists one field', async () => {
+		const { output } = await buildSqon({
+			catalogueId: 'participants',
+			combination: 'and',
+			conditions: [wildcard(['study'], '*A*'), wildcard(['donor.sex'], '*M*')],
+		});
+		assert.equal(output.notes, undefined);
+	});
+
+	test('notes a several-field text search that arrives in existingSqon', async () => {
+		const { output } = await buildSqon({
+			catalogueId: 'participants',
+			combination: 'and',
+			conditions: [inCondition('donor.sex', ['Male'])],
+			existingSqon: { op: 'wildcard', content: { fieldNames: ['study', 'donor.sex'], value: '*A*' } },
+		});
+		assert.deepEqual(output.notes, [
+			'A text search listing several fields, such as ( Study, Biological Sex ) wildcard "*A*", matches a document when any one of those fields matches.',
+		]);
+	});
+
+	test('adds the several-field note once however many such searches the filter holds', async () => {
+		const { output } = await buildSqon({
+			catalogueId: 'participants',
+			combination: 'or',
+			conditions: [
+				{ ...wildcard(['study', 'donor.sex'], '*A*'), negate: true },
+				wildcard(['donor.sex', 'study'], '*B*'),
+			],
+		});
+		assert.deepEqual(output.notes, [
+			'A text search listing several fields, such as ( Study, Biological Sex ) wildcard "*A*", matches a document when any one of those fields matches.',
+		]);
+	});
+
+	test('accepts a wildcard condition inside existingSqon and extends it', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
 			existingSqon: { op: 'wildcard', content: { fieldNames: ['study'], value: '*A*' } },
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 		});
 		assert.deepEqual(output.sqon, {
 			op: 'and',
@@ -976,38 +1005,32 @@ suite('build_sqon text search', () => {
 });
 
 suite('build_sqon set-membership operators', () => {
-	test('builds an "all" clause requiring every value', async () => {
+	test('builds an "all" condition requiring every value', async () => {
 		// `study` is declared single-valued (`isArray: false`), so `all` with more than one value
 		// would trip the cardinality gate below: use a field confirmed multi-valued instead.
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'biomarkers', operator: 'all', value: ['A', 'B'] }],
+			conditions: [{ fieldName: 'biomarkers', operator: 'all', value: ['A', 'B'] }],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'all', content: { fieldName: 'biomarkers', value: ['A', 'B'] } }],
-		});
-		assert.equal(output.summary, 'Biomarkers includes all of "A" or "B"');
+		assert.deepEqual(output.sqon, { op: 'all', content: { fieldName: 'biomarkers', value: ['A', 'B'] } });
+		assert.equal(output.summary, 'Biomarkers has all of ( "A", "B" )');
 	});
 
-	test('builds a "some-not-in" clause', async () => {
+	test('builds a "some-not-in" condition', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'study', operator: 'some-not-in', value: ['A'] }],
+			conditions: [{ fieldName: 'study', operator: 'some-not-in', value: ['A'] }],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'some-not-in', content: { fieldName: 'study', value: ['A'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'some-not-in', content: { fieldName: 'study', value: ['A'] } });
 	});
 
 	test('rejects negate on "some-not-in", which is already negative', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'study', operator: 'some-not-in', value: ['A'], negate: true }],
+			conditions: [{ fieldName: 'study', operator: 'some-not-in', value: ['A'], negate: true }],
 		});
 		assert.ok(message.includes('double negative'));
 	});
@@ -1017,7 +1040,7 @@ suite('build_sqon set-membership operators', () => {
 			const message = await expectError({
 				catalogueId: 'participants',
 				combination: 'and',
-				clauses: [{ fieldName: 'donor.age_at_diagnosis', operator, value: [40] }],
+				conditions: [{ fieldName: 'donor.age_at_diagnosis', operator, value: [40] }],
 			});
 			assert.ok(
 				message.includes(`operator "${operator}" is not valid for field "donor.age_at_diagnosis"`),
@@ -1028,11 +1051,11 @@ suite('build_sqon set-membership operators', () => {
 });
 
 suite('build_sqon field cardinality gate', () => {
-	test('refuses to guess when two "in" clauses collide on a genuinely multi-valued field', async () => {
+	test('refuses to guess when two "in" conditions collide on a genuinely multi-valued field', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA1'] },
 				{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] },
 			],
@@ -1047,7 +1070,7 @@ suite('build_sqon field cardinality gate', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'donor.legacy_tag', operator: 'in', value: ['A'] },
 				{ fieldName: 'donor.legacy_tag', operator: 'in', value: ['B'] },
 			],
@@ -1064,21 +1087,21 @@ suite('build_sqon field cardinality gate', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] }],
+			conditions: [{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] }],
 			existingSqon: { op: 'in', content: { fieldName: 'biomarkers', value: ['BRCA1'] } },
 		});
 		assert.ok(message.includes('Field "biomarkers" can hold more than one value'));
 	});
 
 	// existingSqon is reduced (via SqonBuilder.from().toValue()) before the gate scans it, not just
-	// normalized. A single-item nested group unwraps to a bare leaf on reduction, the same shape
+	// normalized. A single-item nested group unwraps to a lone condition on reduction, the same shape
 	// addFilterClause folds against later; scanning the raw, pre-reduction shape would miss this
-	// collision entirely, since the gate's top-level scan sees a group, not a leaf, at that point.
+	// collision entirely, since the gate's top-level scan sees a group, not a condition, at that point.
 	test('refuses a collision hiding inside a nested single-item group in existingSqon', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] }],
+			conditions: [{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] }],
 			existingSqon: {
 				op: 'and',
 				content: [
@@ -1089,11 +1112,11 @@ suite('build_sqon field cardinality gate', () => {
 		assert.ok(message.includes('Field "biomarkers" can hold more than one value'));
 	});
 
-	test('reports one collision per field, not once per extra colliding clause', async () => {
+	test('reports one collision per field, not once per extra colliding condition', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA1'] },
 				{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA2'] },
 				{ fieldName: 'biomarkers', operator: 'in', value: ['BRCA3'] },
@@ -1106,67 +1129,58 @@ suite('build_sqon field cardinality gate', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'study', operator: 'in', value: ['A'] },
 				{ fieldName: 'study', operator: 'in', value: ['B'] },
 			],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'study', value: ['A', 'B'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'in', content: { fieldName: 'study', value: ['A', 'B'] } });
 	});
 
-	test('refuses an "all" clause with more than one value on a field declared single-valued', async () => {
+	test('refuses an "all" condition with more than one value on a field declared single-valued', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'study', operator: 'all', value: ['A', 'B'] }],
+			conditions: [{ fieldName: 'study', operator: 'all', value: ['A', 'B'] }],
 		});
 		assert.ok(message.includes('Field "study" is declared single-valued'));
 		assert.ok(message.includes('can never match'));
 	});
 
-	test('refuses an "all" clause with more than one value when cardinality is undeclared', async () => {
+	test('refuses an "all" condition with more than one value when cardinality is undeclared', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.legacy_tag', operator: 'all', value: ['A', 'B'] }],
+			conditions: [{ fieldName: 'donor.legacy_tag', operator: 'all', value: ['A', 'B'] }],
 		});
 		assert.ok(message.includes('Field "donor.legacy_tag"\'s cardinality is not declared'));
 		assert.ok(message.includes('will never match on a single-valued field'));
 	});
 
-	test('allows an "all" clause with more than one value on a field confirmed multi-valued', async () => {
+	test('allows an "all" condition with more than one value on a field confirmed multi-valued', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'biomarkers', operator: 'all', value: ['BRCA1', 'BRCA2'] }],
+			conditions: [{ fieldName: 'biomarkers', operator: 'all', value: ['BRCA1', 'BRCA2'] }],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'all', content: { fieldName: 'biomarkers', value: ['BRCA1', 'BRCA2'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'all', content: { fieldName: 'biomarkers', value: ['BRCA1', 'BRCA2'] } });
 	});
 
-	test('exempts a single-value "all" clause regardless of cardinality', async () => {
+	test('exempts a single-value "all" condition regardless of cardinality', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'study', operator: 'all', value: ['A'] }],
+			conditions: [{ fieldName: 'study', operator: 'all', value: ['A'] }],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'all', content: { fieldName: 'study', value: ['A'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'all', content: { fieldName: 'study', value: ['A'] } });
 	});
 
 	// reduceSqon merges same-field "all" under "and", so the check has to be on the combined total.
-	test('refuses two single-value "all" clauses on the same field that would fold into a multi-value one', async () => {
+	test('refuses two single-value "all" conditions on the same field that would fold into a multi-value one', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'study', operator: 'all', value: ['A'] },
 				{ fieldName: 'study', operator: 'all', value: ['B'] },
 			],
@@ -1174,38 +1188,35 @@ suite('build_sqon field cardinality gate', () => {
 		assert.ok(message.includes('Field "study" is declared single-valued'));
 	});
 
-	test('refuses a single-value "all" clause that would fold against an existing "all" leaf on the same field', async () => {
+	test('refuses a single-value "all" condition that would fold against an existing "all" condition on the same field', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'study', operator: 'all', value: ['B'] }],
+			conditions: [{ fieldName: 'study', operator: 'all', value: ['B'] }],
 			existingSqon: { op: 'all', content: { fieldName: 'study', value: ['A'] } },
 		});
 		assert.ok(message.includes('Field "study" is declared single-valued'));
 	});
 
-	// Two single-value clauses repeating the same value fold to one distinct value (deduplicated),
+	// Two single-value conditions repeating the same value fold to one distinct value (deduplicated),
 	// not two: still satisfiable regardless of cardinality, so this must not be flagged.
-	test('does not flag two single-value "all" clauses naming the same value', async () => {
+	test('does not flag two single-value "all" conditions naming the same value', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'study', operator: 'all', value: ['A'] },
 				{ fieldName: 'study', operator: 'all', value: ['A'] },
 			],
 		});
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'all', content: { fieldName: 'study', value: ['A'] } }],
-		});
+		assert.deepEqual(output.sqon, { op: 'all', content: { fieldName: 'study', value: ['A'] } });
 	});
 
-	test('does not flag a negated single-value "all" clause colliding with an unnegated one, matching the fold', async () => {
+	test('does not flag a negated single-value "all" condition colliding with an unnegated one, matching the fold', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'study', operator: 'all', value: ['A'] },
 				{ fieldName: 'study', operator: 'all', value: ['B'], negate: true },
 			],
@@ -1225,7 +1236,7 @@ suite('build_sqon asterisk in a term-matched value', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['*TP53*'])],
+			conditions: [inCondition('study', ['*TP53*'])],
 		});
 		assert.ok(message.includes('contains "*"'));
 		assert.ok(message.includes('regular expression'));
@@ -1236,7 +1247,7 @@ suite('build_sqon asterisk in a term-matched value', () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A', 'B*'])],
+			conditions: [inCondition('study', ['A', 'B*'])],
 		});
 		assert.ok(message.includes('value "B*"'));
 	});
@@ -1246,7 +1257,7 @@ suite('build_sqon asterisk in a term-matched value', () => {
 			const message = await expectError({
 				catalogueId: 'participants',
 				combination: 'and',
-				clauses: [{ fieldName: 'study', operator, value: ['*A*'] }],
+				conditions: [{ fieldName: 'study', operator, value: ['*A*'] }],
 			});
 			assert.ok(message.includes('contains "*"'), `${operator} should reject an asterisked value`);
 		}
@@ -1258,11 +1269,11 @@ suite('build_sqon asterisk in a term-matched value', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['set_id:abc', '__missing__'])],
+			conditions: [inCondition('study', ['set_id:abc', '__missing__'])],
 		});
 		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'in', content: { fieldName: 'study', value: ['set_id:abc', '__missing__'] } }],
+			op: 'in',
+			content: { fieldName: 'study', value: ['set_id:abc', '__missing__'] },
 		});
 	});
 
@@ -1270,49 +1281,49 @@ suite('build_sqon asterisk in a term-matched value', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldNames: ['study'], operator: 'wildcard', value: '*TP53*' }],
+			conditions: [{ fieldNames: ['study'], operator: 'wildcard', value: '*TP53*' }],
 		});
-		assert.equal(output.filterCount, 1);
+		assert.equal(output.conditionCount, 1);
 	});
 });
 
-suite('build_sqon clause validation', () => {
-	test('builds nothing when a clause is invalid, and asks for the whole batch back', async () => {
+suite('build_sqon condition validation', () => {
+	test('builds nothing when a condition is invalid, and asks for the whole batch back', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
+			conditions: [{ fieldName: 'donor.sex', operator: 'gt', value: 40 }],
 		});
 		assert.ok(message.startsWith('No SQON was built.'));
 		assert.ok(message.includes('resubmit the whole batch'));
 	});
 
-	test('lists every invalid clause in one response so the batch can be fixed in one pass', async () => {
+	test('lists every invalid condition in one response so the batch can be fixed in one pass', async () => {
 		const message = await expectError({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
-				inClause('not.a.field', ['A']),
-				inClause('donor.sex', ['Male']),
+			conditions: [
+				inCondition('not.a.field', ['A']),
+				inCondition('donor.sex', ['Male']),
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: '40' },
 			],
 		});
-		assert.ok(message.includes('clauses[0]: unknown field "not.a.field"'));
-		assert.ok(message.includes('clauses[2]: '));
-		assert.ok(!message.includes('clauses[1]: '));
+		assert.ok(message.includes('conditions[0]: unknown field "not.a.field"'));
+		assert.ok(message.includes('conditions[2]: '));
+		assert.ok(!message.includes('conditions[1]: '));
 	});
 
 	for (const [operator, value] of [
 		['gt', ''],
 		['between', ['', '2024-01-01']],
 	] as const) {
-		test(`reports an empty ${operator} bound on a date field against its clause`, async () => {
+		test(`reports an empty ${operator} bound on a date field against its condition`, async () => {
 			const message = await expectError({
 				catalogueId: 'participants',
 				combination: 'and',
-				clauses: [{ fieldName: 'donor.enrolled_on', operator, value }],
+				conditions: [{ fieldName: 'donor.enrolled_on', operator, value }],
 			});
-			assert.ok(message.includes('clauses[0]: '));
+			assert.ok(message.includes('conditions[0]: '));
 			assert.ok(!message.includes('Unexpected error'));
 		});
 	}
@@ -1324,7 +1335,7 @@ suite('build_sqon response', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 		});
 		assert.doesNotThrow(() => tool.config.outputSchema.parse(output));
 	});
@@ -1333,7 +1344,7 @@ suite('build_sqon response', () => {
 		const { result, output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 		});
 		assert.equal(result.content[0].type, 'text');
 		assert.deepEqual(JSON.parse(result.content[0].text), output);
@@ -1343,7 +1354,7 @@ suite('build_sqon response', () => {
 		const { result } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 		});
 		assert.equal(result.isError, undefined);
 	});
@@ -1352,7 +1363,7 @@ suite('build_sqon response', () => {
 		const result = await invoke(healthyClient, {
 			catalogueId: 'unknown-catalogue',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 		});
 		assert.equal(result.isError, true);
 		assert.equal(result.structuredContent, undefined);
@@ -1362,19 +1373,19 @@ suite('build_sqon response', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
-				inClause('donor.sex', ['Male']),
+			conditions: [
+				inCondition('donor.sex', ['Male']),
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 70, negate: true },
 			],
 		});
-		assert.equal(output.summary, 'Biological Sex is "Male" AND NOT (Age at Diagnosis is greater than 70)');
+		assert.equal(output.summary, 'Biological Sex is "Male" and not ( Age at Diagnosis gt 70 )');
 	});
 
-	test('counts the clauses submitted, including those already in the existing SQON', async () => {
+	test('counts every condition in the built SQON, including those from the existing SQON', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A'])],
+			conditions: [inCondition('study', ['A'])],
 			existingSqon: {
 				op: 'and',
 				content: [
@@ -1383,18 +1394,16 @@ suite('build_sqon response', () => {
 				],
 			},
 		});
-		assert.equal(output.clauseCount, 3);
-		assert.equal(output.filterCount, 3);
+		assert.equal(output.conditionCount, 3);
 	});
 
 	test('adds no note when nothing was merged', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male']), inClause('study', ['A'])],
+			conditions: [inCondition('donor.sex', ['Male']), inCondition('study', ['A'])],
 		});
-		assert.equal(output.clauseCount, 2);
-		assert.equal(output.filterCount, 2);
+		assert.equal(output.conditionCount, 2);
 		assert.ok(!('notes' in output));
 	});
 
@@ -1402,48 +1411,40 @@ suite('build_sqon response', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [
+			conditions: [
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 50 },
 				{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 70 },
 			],
 		});
-		assert.equal(output.clauseCount, 2);
-		assert.equal(output.filterCount, 1);
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'gt', content: { fieldName: 'donor.age_at_diagnosis', value: 70 } }],
-		});
-		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('2 filter clauses reduced to 1'));
-		assert.equal(output.summary, 'Age at Diagnosis is greater than 70');
+		assert.equal(output.conditionCount, 1);
+		assert.deepEqual(output.sqon, { op: 'gt', content: { fieldName: 'donor.age_at_diagnosis', value: 70 } });
+		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('2 conditions reduced to 1'));
+		assert.equal(output.summary, 'Age at Diagnosis gt 70');
 	});
 
-	// YYYY-MM-DD bounds stay mergeable so that narrowing a date across turns reports one filter.
+	// YYYY-MM-DD bounds stay mergeable so that narrowing a date across turns reports one condition.
 	test('reports the merge when a date bound narrows one supplied in an existingSqon', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [{ fieldName: 'donor.enrolled_on', operator: 'gte', value: '2021-06-15' }],
+			conditions: [{ fieldName: 'donor.enrolled_on', operator: 'gte', value: '2021-06-15' }],
 			existingSqon: {
 				op: 'and',
 				content: [{ op: 'gte', content: { fieldName: 'donor.enrolled_on', value: '2020-01-01' } }],
 			},
 		});
-		assert.equal(output.clauseCount, 2);
-		assert.equal(output.filterCount, 1);
-		assert.deepEqual(output.sqon, {
-			op: 'and',
-			content: [{ op: 'gte', content: { fieldName: 'donor.enrolled_on', value: '2021-06-15' } }],
-		});
-		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('2 filter clauses reduced to 1'));
+		assert.equal(output.conditionCount, 1);
+		assert.deepEqual(output.sqon, { op: 'gte', content: { fieldName: 'donor.enrolled_on', value: '2021-06-15' } });
+		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('2 conditions reduced to 1'));
 	});
 
-	// clauseCount has to count what was submitted, not what survived the reduction, or the
-	// "reduced to" note goes silent on exactly the case it exists to explain.
-	test('counts clauses submitted inside an existingSqon that reduces on its own', async () => {
+	// The note has to count what was submitted, not what survived the reduction, or it goes silent
+	// on exactly the case it exists to explain.
+	test('notes a merge inside an existingSqon that reduces on its own', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('donor.sex', ['Male'])],
+			conditions: [inCondition('donor.sex', ['Male'])],
 			existingSqon: {
 				op: 'or',
 				content: [
@@ -1452,8 +1453,7 @@ suite('build_sqon response', () => {
 				],
 			},
 		});
-		assert.equal(output.clauseCount, 3);
-		assert.equal(output.filterCount, 2);
+		assert.equal(output.conditionCount, 2);
 		assert.deepEqual(output.sqon, {
 			op: 'and',
 			content: [
@@ -1461,17 +1461,17 @@ suite('build_sqon response', () => {
 				{ op: 'in', content: { fieldName: 'donor.sex', value: ['Male'] } },
 			],
 		});
-		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('3 filter clauses reduced to 2'));
+		assert.ok(Array.isArray(output.notes) && output.notes[0].includes('3 conditions reduced to 2'));
 	});
 
-	test('summarizes two "in" clauses on one field as the single any-of filter they merge into', async () => {
+	test('summarizes two "in" conditions on one field as the single any-of condition they merge into', async () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'and',
-			clauses: [inClause('study', ['A']), inClause('study', ['B'])],
+			conditions: [inCondition('study', ['A']), inCondition('study', ['B'])],
 		});
-		assert.equal(output.filterCount, 1);
-		assert.equal(output.summary, 'Study is "A" or "B"');
+		assert.equal(output.conditionCount, 1);
+		assert.equal(output.summary, 'Study is one of ( "A", "B" )');
 		assert.ok(Array.isArray(output.notes));
 	});
 
@@ -1479,12 +1479,12 @@ suite('build_sqon response', () => {
 		const { output } = await buildSqon({
 			catalogueId: 'participants',
 			combination: 'or',
-			clauses: [
+			conditions: [
 				{ fieldName: 'study', operator: 'not-in', value: ['X'] },
 				{ fieldName: 'study', operator: 'not-in', value: ['Y'] },
 			],
 		});
-		assert.equal(output.filterCount, 2);
+		assert.equal(output.conditionCount, 2);
 		assert.ok(!('notes' in output));
 	});
 });

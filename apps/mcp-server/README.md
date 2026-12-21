@@ -8,29 +8,29 @@ It serves the Streamable HTTP transport on **v2** of the official [MCP TypeScrip
 
 The server registers five tools that cover the full query lifecycle:
 
-| Tool                   | Purpose                                                                                                                                                                                                                                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_catalogues`      | Returns the catalogues exposed by the connected Arranger.                                                                                                                                                                                |
-| `get_sqon_schema`      | Returns a compact SQON quick reference (grammar, operators, worked examples) plus the full machine-readable SQON JSON Schema.                                                                                                            |
-| `get_catalogue_fields` | Returns field introspection for one catalogue: each field's type, display name, unit, description, and valid operators.                                                                                                                  |
-| `build_sqon`           | Builds a validated SQON from plain field, operator, and value clauses, with a plain-English summary. Builds only; it executes nothing.                                                                                                   |
-| `execute_query`        | Builds, confirms, and executes a SQON-filtered query against a catalogue and returns the matching records. Requires a client that supports elicitation, and refuses one that does not, since the query must be confirmed before it runs. |
+| Tool                   | Purpose                                                                                                                                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_catalogues`      | Returns the catalogues exposed by the connected Arranger.                                                                                                                                                                                  |
+| `get_sqon_schema`      | Returns a compact SQON quick reference (grammar, operators, worked examples) plus the full machine-readable SQON JSON Schema.                                                                                                              |
+| `get_catalogue_fields` | Returns field introspection for one catalogue: each field's type, display name, unit, description, and valid operators.                                                                                                                    |
+| `build_sqon`           | Builds a validated SQON from plain field, operator, and value conditions, with a plain-English summary. Builds only; it executes nothing.                                                                                                  |
+| `execute_query`        | Builds, confirms, and executes a SQON-filtered query against a catalogue and returns the matching documents. Requires a client that supports elicitation, and refuses one that does not, since the query must be confirmed before it runs. |
 
 The intended call order is `list_catalogues` → `get_catalogue_fields` → `build_sqon` → `execute_query`, which is what `SERVER_INSTRUCTIONS` and the `query_arranger` prompt both describe. `build_sqon` covers every operator `modules/sqon` implements: the single-field operators (`in`, `not-in`, `some-not-in`, `all`, `gt`, `gte`, `lt`, `lte`, `between`) with `fieldName`, and `wildcard` text search across several fields with `fieldNames`. Mixed combinators and the planned `fuzzy` operator are not supported, so those still need a hand-written `sqon` passed to `execute_query`.
 
-## Folder Structure
+## Directory Structure
 
 Tests are co-located (`*.test.ts` beside the file they cover) and omitted below.
 
 ```text
 src/
 ├── arranger/
-│   ├── clauseValidation.ts     # validates build_sqon clauses against a catalogue
 │   ├── client.ts               # fetches Arranger introspection endpoints
+│   ├── conditionInputValidation.ts # validates build_sqon conditions against a catalogue
 │   ├── queryBuilder.ts         # utilities for building GQL queries
 │   ├── queryResults.ts         # utilities for compressing GQL query results
 │   ├── queryValidation.ts      # Arranger query validation
-│   ├── sqonSummary.ts          # renders a SQON as plain English, and counts its clauses
+│   ├── sqonSummary.ts          # renders a SQON as plain English, and counts its conditions
 │   ├── types.ts                # response types for introspection payloads
 │   └── validation.ts           # validates the connection to Arranger
 ├── http/

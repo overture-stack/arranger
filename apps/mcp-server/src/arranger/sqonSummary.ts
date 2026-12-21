@@ -1,100 +1,55 @@
-import { isGroupNode, type SqonNode } from '@overture-stack/sqon';
+import { describeSqonAsText, isGroupNode, readSqon, type SqonNode } from '@overture-stack/sqon';
 
-/** The slice of a catalogue's field metadata the summary needs. */
-export type SummaryFields = Record<string, { displayName: string }>;
-
-const formatValue = (value: unknown): string => (typeof value === 'string' ? `"${value}"` : String(value));
-
-const formatValues = (value: unknown): string => (Array.isArray(value) ? value : [value]).map(formatValue).join(' or ');
-
-const describeField = (fieldName: string, fields: SummaryFields): string => fields[fieldName]?.displayName || fieldName;
+/** The slice of a catalogue's field metadata the summary needs: each field's display name and type, by field name. */
+export type SummaryFields = Record<string, { displayName: string; type: string }>;
 
 /**
- * Labels the fields a text-search clause spans. Joined with "or" rather than commas because that
- * is what the clause means: Arranger matches the value against each field independently and the
- * document qualifies when any one of them matches.
+ * Whether the catalogue settles that a field is flat: it lists the field and every field enclosing it, and none of
+ * them is `nested`. Anything it leaves unsettled is not flat, so `not-in` and `some-not-in` keep their own names
+ * wherever they might mean different things.
  */
-const describeFields = (fieldNames: string[], fields: SummaryFields): string =>
-	fieldNames.map((fieldName) => describeField(fieldName, fields)).join(' or ');
+const isFlatFieldIn =
+	(fields: SummaryFields): ((fieldName: string) => boolean) =>
+	(fieldName) => {
+		const steps = fieldName.split('.');
 
-const describeLeaf = (leaf: SqonNode, fields: SummaryFields): string => {
-	const content = leaf.content as { fieldName?: string; fieldNames?: string[]; value: unknown };
-	const { fieldName, fieldNames, value } = content;
-	const label = fieldName !== undefined ? describeField(fieldName, fields) : describeFields(fieldNames ?? [], fields);
-
-	switch (leaf.op) {
-		case 'in':
-			return `${label} is ${formatValues(value)}`;
-		case 'not-in':
-		case 'some-not-in':
-			return `${label} is not ${formatValues(value)}`;
-		case 'all':
-			return `${label} includes all of ${formatValues(value)}`;
-		case 'gt':
-			return `${label} is greater than ${formatValue(value)}`;
-		case 'gte':
-			return `${label} is at least ${formatValue(value)}`;
-		case 'lt':
-			return `${label} is less than ${formatValue(value)}`;
-		case 'lte':
-			return `${label} is at most ${formatValue(value)}`;
-		case 'between': {
-			const [min, max] = Array.isArray(value) ? value : [];
-			return `${label} is between ${formatValues(min)} and ${formatValues(max)}`;
-		}
-		case 'wildcard':
-			return `${label} matches ${formatValue(value)}`;
-		default:
-			// Unreachable for a SQON that passed SqonSchema, but keeps the summary total.
-			return `${label} ${leaf.op} ${formatValues(value)}`;
-	}
-};
-
-const describeNode = (node: SqonNode, fields: SummaryFields, depth: number): string => {
-	if (!isGroupNode(node)) {
-		return describeLeaf(node, fields);
-	}
-
-	// An empty group means every document; only at the root does it mean no filter at all.
-	if (node.content.length === 0) {
-		return depth === 0 ? 'no filters (matches every document)' : 'every document';
-	}
-
-	const parts = node.content.map((child) => describeNode(child, fields, depth + 1));
-
-	// A `not` negates each child, so without a pivot it excludes a document matching any of them; a
-	// pivoted one excludes a document where one nested object meets them all.
-	if (node.op === 'not') {
-		return `NOT (${parts.join(node.pivot && node.pivot !== '.' ? ' AND ' : ' OR ')})`;
-	}
-
-	const joined = parts.join(node.op === 'or' ? ' OR ' : ' AND ');
-	return depth === 0 ? joined : `(${joined})`;
-};
+		return steps.every((_step, position) => {
+			const type = fields[steps.slice(0, position + 1).join('.')]?.type;
+			return typeof type === 'string' && type !== 'nested';
+		});
+	};
 
 /**
- * Renders a SQON as one plain-English line for the model to read back before the query runs.
+ * Renders a SQON as one line of plain English for the model to read back before the query runs, worded as
+ * `describeSqonAsText` words it for every consumer, with each field and pivot path labelled by its display name.
  *
- * Describes the final SQON rather than the clauses that produced it: `reduceSqon` merges clauses
- * on the same field and operator, so the filters that come out are not always the clauses that
- * went in, and the summary has to describe what will actually be queried.
+ * Describes the final SQON rather than the conditions that produced it: `reduceSqon` merges conditions on the same field
+ * and operator, so the summary has to describe what will actually be queried. A root group holding nothing matches
+ * every document, and says so.
  *
  * @param sqon - The built SQON.
- * @param fields - Catalogue field metadata, used to prefer display names over field names.
+ * @param fields - Catalogue field metadata: display names label fields, and types settle which fields are flat.
  * @example
  * ```ts
  * summarizeSqon(sqon, fields);
- * // 'Study is "A" or "B" AND Biological Sex is "Male" AND NOT (Age is greater than 70)'
+ * // 'Study is one of ( "A", "B" ) and Biological Sex is "Male" and not ( Age gt 70 )'
  * ```
  * @returns A plain-English summary of the provided SQON.
+ * @throws {SqonReadError} when `sqon` is outside SQON's schema.
  */
-export const summarizeSqon = (sqon: SqonNode, fields: SummaryFields = {}): string => describeNode(sqon, fields, 0);
+export const summarizeSqon = (sqon: SqonNode, fields: SummaryFields = {}): string =>
+	isGroupNode(sqon) && sqon.content.length === 0
+		? 'no filters (matches every document)'
+		: describeSqonAsText(readSqon(sqon), {
+				fieldLabel: (fieldName) => fields[fieldName]?.displayName || fieldName,
+				isFlatField: isFlatFieldIn(fields),
+			});
 
 /**
- * Counts the leaf filter clauses in a SQON. Used to detect that `reduceSqon` merged clauses, so
- * the response can say so instead of silently returning fewer filters than the caller submitted.
+ * Counts the conditions in a SQON. Used to detect that `reduceSqon` merged conditions, so
+ * the response can say so instead of silently returning fewer conditions than the caller submitted.
  * @param sqon - The built SQON.
- * @returns The number of leaf filter clauses in the SQON.
+ * @returns The number of conditions in the SQON.
  */
-export const countFilterClauses = (sqon: SqonNode): number =>
-	isGroupNode(sqon) ? sqon.content.reduce((total, child) => total + countFilterClauses(child), 0) : 1;
+export const countFilterConditions = (sqon: SqonNode): number =>
+	isGroupNode(sqon) ? sqon.content.reduce((total, child) => total + countFilterConditions(child), 0) : 1;

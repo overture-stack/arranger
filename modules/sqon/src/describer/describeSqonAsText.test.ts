@@ -58,7 +58,7 @@ suite('describeSqonAsText', () => {
 			[
 				'an empty group among conditions',
 				{ content: [female, { content: [], op: 'and' }], op: 'or' },
-				'donor.sex is F or ( )',
+				'donor.sex is F or ( matches anything )',
 			],
 			[
 				'a nested or',
@@ -201,7 +201,11 @@ suite('describeSqonAsText', () => {
 				{ content: [alive, { content: [female, over90], op: 'or' }], op: 'not' },
 				'none of ( donor.status is alive, ( donor.sex is F or donor.age >= 90 ) )',
 			],
-			['a not of an empty or', { content: [{ content: [], op: 'or' }], op: 'not' }, 'not ( ( ) )'],
+			[
+				'a not of an empty or',
+				{ content: [{ content: [], op: 'or' }], op: 'not' },
+				'not ( ( matches anything ) )',
+			],
 			[
 				'a pivoted and at the root',
 				{ content: [donorsAlive, donorsFemale], op: 'and', pivot: 'donors' },
@@ -221,7 +225,7 @@ suite('describeSqonAsText', () => {
 			[
 				'an empty pivoted group',
 				{ content: [female, { content: [], op: 'or', pivot: 'donors' }], op: 'and' },
-				'donor.sex is F and ( )',
+				'donor.sex is F and ( matches anything )',
 			],
 			[
 				'a pivot that is a path',
@@ -242,7 +246,7 @@ suite('describeSqonAsText', () => {
 			[
 				'an empty not beside a condition',
 				{ content: [condition('a', ['1']), { content: [], op: 'not' }], op: 'and' },
-				'a is 1 and ( )',
+				'a is 1 and ( matches anything )',
 			],
 			[
 				'a pivoted not holding a condition outside its path',
@@ -369,6 +373,29 @@ suite('describeSqonAsText', () => {
 			assert.equal(inNothing, 'status is one of ( )');
 			assert.equal(notInNothing, 'status is none of ( )');
 			assert.equal(asWritten, 'specimens.tissue not-in ( )');
+		});
+	});
+
+	suite('a group with no nodes', () => {
+		test('reads as matching everything, never as the empty list of a leaf with no values', () => {
+			// Given an and of an in with no values, which matches nothing, and an empty or, which matches everything
+			// When it is described as text
+			const text = textOf({ content: [condition('status', []), { content: [], op: 'or' }], op: 'and' });
+
+			// Then the two read differently
+			assert.equal(text, 'status is one of ( ) and ( matches anything )');
+		});
+
+		test('takes its words from those given, such as a translation', () => {
+			// Given an or of a condition and an empty and, and words replacing those for an empty group
+			// When it is described as text
+			const text = textOf(
+				{ content: [female, { content: [], op: 'and' }], op: 'or' },
+				{ words: { matchesEverything: 'correspond à tout' } },
+			);
+
+			// Then the empty group's brackets hold the words given
+			assert.equal(text, 'donor.sex is "F" or ( correspond à tout )');
 		});
 	});
 
@@ -556,6 +583,17 @@ suite('describeSqonAsText', () => {
 			assert.equal(text, 'not all of ( p.a is one of ( 1, 2 ), p.b is 3 ) on the same p item');
 		});
 
+		test('keeps the default for a word given as blank text, so no words drop out', () => {
+			// Given an or of a condition and an empty and, and words giving the or and the empty group's words as blank text
+			const sqon: TestNode = { content: [condition('a', ['1']), { content: [], op: 'and' }], op: 'or' };
+
+			// When it is described with them
+			const text = textOf(sqon, { words: { matchesEverything: '', or: '  ' } });
+
+			// Then each falls back to its default, so the empty group never reads as an empty list of values
+			assert.equal(text, 'a is "1" or ( matches anything )');
+		});
+
 		test('words every phrase and group with SQON_DESCRIPTION_WORDS by default', () => {
 			// Given one SQON holding every phrase that has words, and every group
 			const sqon: TestNode = {
@@ -571,6 +609,7 @@ suite('describeSqonAsText', () => {
 					{ content: [condition('p.k', ['1']), condition('p.l', ['1'])], op: 'not', pivot: 'p' },
 					{ content: [condition('p.m', ['1'])], op: 'not', pivot: 'p' },
 					{ content: { fieldName: 'p.n', value: ['x', 'y'] }, op: 'all', pivot: 'p' },
+					{ content: [], op: 'or' },
 				],
 				op: 'and',
 			};
@@ -594,6 +633,7 @@ suite('describeSqonAsText', () => {
 					`${words.notAllOf} ( p.k ${words.is} "1", p.l ${words.is} "1" ) ${words.onTheSameItem.replace('{path}', 'p')}`,
 					`${words.not} ( p.m ${words.is} "1" ) ${words.onAnyItem.replace('{path}', 'p')}`,
 					`p.n ${words.hasAllOf} ( "x", "y" ) ${words.onTheSameItem.replace('{path}', 'p')}`,
+					`( ${words.matchesEverything} )`,
 				].join(` ${words.and} `),
 			);
 		});

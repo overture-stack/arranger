@@ -147,15 +147,15 @@ describe('SQONViewer', () => {
 			expect(shownText({ op: 'not', content: [] })).toBe(emptyMessage);
 		});
 
-		it('shows an empty group among conditions as empty brackets, since it matches everything', () => {
+		it('shows an empty group among conditions as matching everything, within its brackets', () => {
 			// Given an `or` of a condition and an empty group
 			const sqon = { op: 'or', content: [inFilter('donor.sex', ['F']), { op: 'and', content: [] }] };
 
 			// When it is shown
 			const text = shownText(sqon);
 
-			// Then the condition shows, and the empty group after it, in brackets with nothing in them
-			expect(text).toBe('Clear donor.sex is F or ( )');
+			// Then the condition shows, and the empty group after it, saying it matches anything
+			expect(text).toBe('Clear donor.sex is F or ( matches anything )');
 		});
 	});
 
@@ -553,13 +553,13 @@ describe('SQONViewer', () => {
 			expect(text).toBe('Clear none of ( donor.status is alive, ( donor.sex is F or donor.age >= 90 ) )');
 		});
 
-		it('shows an empty not as empty brackets, since an empty group matches every document', () => {
+		it('shows an empty not as matching everything, since an empty group matches every document', () => {
 			// Given an `and` of a condition and an empty `not`
 			// When it is shown
 			const text = shownText({ op: 'and', content: [female, { op: 'not', content: [] }] });
 
-			// Then the `not` shows as an empty group, with no words
-			expect(text).toBe('Clear donor.sex is F and ( )');
+			// Then the `not` shows as an empty group, with no words of its own
+			expect(text).toBe('Clear donor.sex is F and ( matches anything )');
 		});
 
 		it('shows a pivoted not holding a condition outside its path as a not of each side', () => {
@@ -576,8 +576,8 @@ describe('SQONViewer', () => {
 			// When it is shown
 			const text = shownText({ op: 'not', content: [{ op: 'or', content: [] }] });
 
-			// Then the empty group keeps its own brackets within the `not`'s, as "none of ( )" would say every document
-			expect(text).toBe('Clear not ( ( ) )');
+			// Then the empty group keeps its own brackets within the `not`'s, so the `not` reads as matching nothing
+			expect(text).toBe('Clear not ( ( matches anything ) )');
 		});
 	});
 
@@ -618,8 +618,8 @@ describe('SQONViewer', () => {
 			// When it is shown
 			const text = shownText(sqon);
 
-			// Then its brackets stand empty, with no pivot named
-			expect(text).toBe('Clear donor.sex is F and ( )');
+			// Then it shows as matching everything, with no pivot named
+			expect(text).toBe('Clear donor.sex is F and ( matches anything )');
 		});
 
 		it('names the pivot as written', () => {
