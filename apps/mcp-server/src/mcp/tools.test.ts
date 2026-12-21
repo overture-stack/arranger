@@ -199,4 +199,12 @@ suite('SERVER_INSTRUCTIONS', () => {
 	test('forbids writing a SQON from memory', () => {
 		assert.ok(SERVER_INSTRUCTIONS.includes('Never write a SQON filter from memory'));
 	});
+
+	test('says results and counts may cover only what the caller is allowed to see', () => {
+		assert.ok(
+			SERVER_INSTRUCTIONS.includes(
+				"Results and counts may cover only what you're allowed to see, not the whole catalogue.",
+			),
+		);
+	});
 });

@@ -2,7 +2,7 @@
  * Research goals against the synthetic catalogue, each with the reference calls a correct run makes.
  *
  * The first five are ordinary requests. The `hard` ones are added for S4: they push `build_sqon` into
- * many clauses, mixed combinators and negation, where malformed calls are most likely.
+ * many conditions, mixed combinators and negation, where malformed calls are most likely.
  */
 import { BUILT_SQON, type Goal } from './conversation.ts';
 
@@ -23,7 +23,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'donor.biological_sex', operator: 'in', value: ['Female'] },
 						{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 60 },
 					],
@@ -43,7 +43,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'diagnosis.cancer_type', operator: 'in', value: ['Lung', 'Breast'] },
 						{ fieldName: 'donor.is_smoker', operator: 'in', value: [true] },
 					],
@@ -70,7 +70,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'donor.vital_status', operator: 'in', value: ['Deceased'] },
 						{ fieldName: 'treatment.treatment_type', operator: 'not-in', value: ['Chemotherapy'] },
 					],
@@ -90,7 +90,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'diagnosis.date_of_diagnosis', operator: 'gte', value: '2015-01-01' },
 						{ fieldName: 'diagnosis.date_of_diagnosis', operator: 'lte', value: '2020-12-31' },
 						{ fieldName: 'donor.age_at_diagnosis', operator: 'lt', value: 40 },
@@ -111,7 +111,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [{ fieldName: 'donor.biological_sex', operator: 'in', value: ['Male'] }],
+					conditions: [{ fieldName: 'donor.biological_sex', operator: 'in', value: ['Male'] }],
 				},
 			},
 			{
@@ -126,7 +126,7 @@ export const GOALS: Goal[] = [
 		],
 	},
 	{
-		id: 'hard-many-clauses',
+		id: 'hard-many-conditions',
 		hard: true,
 		prompt: 'Find female smokers with lung cancer, diagnosed between ages 40 and 65, alive, treated with both surgery and radiation, from study LUNG-01 or LUNG-02, diagnosed on or after 2018-06-01.',
 		expectedFields: [
@@ -146,7 +146,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'donor.biological_sex', operator: 'in', value: ['Female'] },
 						{ fieldName: 'donor.is_smoker', operator: 'in', value: [true] },
 						{ fieldName: 'diagnosis.cancer_type', operator: 'in', value: ['Lung'] },
@@ -174,7 +174,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'or',
-					clauses: [
+					conditions: [
 						{ fieldName: 'donor.age_at_diagnosis', operator: 'gt', value: 75 },
 						{ fieldName: 'donor.age_at_diagnosis', operator: 'lt', value: 18 },
 					],
@@ -194,7 +194,7 @@ export const GOALS: Goal[] = [
 				arguments: {
 					catalogueId: 'participants',
 					combination: 'and',
-					clauses: [
+					conditions: [
 						{ fieldName: 'donor.biological_sex', operator: 'in', value: ['Male'] },
 						{ fieldName: 'donor.age_at_diagnosis', operator: 'between', value: [30, 50], negate: true },
 						{

@@ -161,11 +161,11 @@ suite('integration-tests/mcp-server', { concurrency: false }, () => {
 				await esClient.indices.refresh({ index: esIndex });
 			}
 
-			// Pre-create the sets index: in multicatalogue mode every catalogue router runs
+			// Pre-create the sets index: in multicatalogue mode every catalogue's GraphQL router runs
 			// `initializeSets` concurrently at startup, and when the index is missing the
 			// creation race leaves the losing catalogue's GraphQL endpoint permanently
 			// responding 500 (see tech-debt). Sets are disabled in this suite, so an empty
-			// index is enough to make every router's existence check pass.
+			// index is enough to make every GraphQL router's existence check pass.
 			await esClient.indices.create({ index: setsIndex, body: {} });
 
 			console.log('\n  Success!');

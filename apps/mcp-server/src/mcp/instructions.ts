@@ -15,7 +15,7 @@
  * Keep it short. It competes for attention with the host's own system prompt. Anything longer or
  * more procedural belongs in the `query_arranger` prompt, which is opt-in per turn.
  */
-export const SERVER_INSTRUCTIONS = `This server exposes the data catalogues of one Overture Arranger instance, so you can search and summarize the records in them: filtered document searches (hits), per-field summaries (aggregations), or both.
+export const SERVER_INSTRUCTIONS = `This server exposes the data catalogues of one Overture Arranger instance, so you can search and summarize the documents in them: filtered document searches (hits), per-field summaries (aggregations), or both.
 
 A catalogue is one searchable collection of documents (files, participants, samples, and so on), with its own index and its own set of fields. Filters are written as SQON (Serializable Query Object Notation), Arranger's JSON filter format.
 
@@ -40,4 +40,5 @@ If the goal maps to more than one plausible query, ask which was meant instead o
 
 - \`execute_query\` validates the SQON, every field name, and every operator against the catalogue before anything reaches Arranger, and reports the specific problem when it rejects a call. Treat a rejection as a signal to re-read the field metadata, not to resend the same shape.
 - \`execute_query\` always shows the user the generated GraphQL query and asks them to confirm before it runs. A client that cannot present that request is refused rather than served unconfirmed, so there is no path on which the query runs unseen.
-- An approval covers one exact query. Answering the confirmation re-invokes \`execute_query\` with the same arguments; changing them between the question and the answer produces a different query than the one approved, and the call is refused.`;
+- An approval covers one exact query. Answering the confirmation re-invokes \`execute_query\` with the same arguments; changing them between the question and the answer produces a different query than the one approved, and the call is refused.
+- Results and counts may cover only what you're allowed to see, not the whole catalogue.`;

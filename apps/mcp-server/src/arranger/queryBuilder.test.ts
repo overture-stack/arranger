@@ -208,7 +208,7 @@ suite('buildArrangerGraphQLQuery name sanitization', () => {
 		assert.ok(!request.query.includes('ca19-9_level'));
 	});
 
-	test('sanitizes both the container and the leaf of a hyphenated dot path', () => {
+	test('sanitizes both the container and the scalar field of a hyphenated dot path', () => {
 		const request = buildArrangerGraphQLQuery(
 			baseInput({ fields: ['donor-info.age-at-diagnosis'], fieldTypes: awkwardFieldTypes }),
 		);

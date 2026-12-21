@@ -33,8 +33,8 @@ const context: CatalogueQueryContext = {
 };
 
 // The shared half of the field-and-operator rules, used by both `validateSqonFields` (for
-// `execute_query`'s SQON walk and `build_sqon`'s `existingSqon`) and `validateClauses` (for
-// `build_sqon`'s clauses). It reports why a pairing is invalid and leaves the wording to the
+// `execute_query`'s SQON walk and `build_sqon`'s `existingSqon`) and `validateConditionInputs` (for
+// `build_sqon`'s conditions). It reports why a pairing is invalid and leaves the wording to the
 // caller, because the two phrase the same finding differently on purpose.
 suite('checkFieldOperator', () => {
 	test('returns undefined for a field and operator the catalogue accepts', () => {
@@ -87,7 +87,7 @@ suite('validateSqon', () => {
 		assert.ok(!result.valid && result.errors.some((error) => error.startsWith('Invalid SQON')));
 	});
 
-	test('rejects a filter clause on an unknown field', () => {
+	test('rejects a condition on an unknown field', () => {
 		const sqon = { op: 'in', content: { fieldName: 'not.a.field', value: ['x'] } };
 		const result = validateSqon(sqon, context);
 		assert.equal(result.valid, false);
@@ -110,7 +110,7 @@ suite('validateSqon', () => {
 		assert.equal(result.valid, true);
 	});
 
-	test('validates filter clauses nested inside combination operators', () => {
+	test('validates conditions nested inside groups', () => {
 		const sqon = {
 			op: 'and',
 			content: [
@@ -123,26 +123,26 @@ suite('validateSqon', () => {
 		assert.ok(!result.valid && result.errors.some((error) => error.includes('"between" is not valid')));
 	});
 
-	test('accepts a wildcard clause on a field whose type permits it, even when introspection advertises the legacy "filter" operator', () => {
+	test('accepts a wildcard condition on a field whose type permits it, even when introspection advertises the legacy "filter" operator', () => {
 		const sqon = { op: 'wildcard', content: { fieldNames: ['donor.sex'], value: 'fem*' } };
 		const result = validateSqon(sqon, context);
 		assert.equal(result.valid, true);
 	});
 
-	test('accepts the legacy "filter" alias as a wildcard clause', () => {
+	test('accepts the legacy "filter" alias as a wildcard condition', () => {
 		const sqon = { op: 'filter', content: { fieldNames: ['donor.sex'], value: 'fem*' } };
 		const result = validateSqon(sqon, context);
 		assert.equal(result.valid, true);
 	});
 
-	test('rejects a wildcard clause on a field whose type does not permit it', () => {
+	test('rejects a wildcard condition on a field whose type does not permit it', () => {
 		const sqon = { op: 'wildcard', content: { fieldNames: ['donor.age_at_diagnosis'], value: '4*' } };
 		const result = validateSqon(sqon, context);
 		assert.equal(result.valid, false);
 		assert.ok(!result.valid && result.errors.some((error) => error.includes('"wildcard" is not valid')));
 	});
 
-	test('validates every field named by a wildcard filter clause', () => {
+	test('validates every field named by a wildcard condition', () => {
 		const sqon = { op: 'wildcard', content: { fieldNames: ['donor.sex', 'bad.field'], value: 'blood' } };
 		const result = validateSqon(sqon, context);
 		assert.equal(result.valid, false);
@@ -165,7 +165,7 @@ suite('validateSqon', () => {
 });
 
 suite('validateSqonFields', () => {
-	test('returns no errors for a SQON whose every leaf fits the catalogue', () => {
+	test('returns no errors for a SQON whose every condition fits the catalogue', () => {
 		const sqon = { op: 'in', content: { fieldName: 'donor.sex', value: ['Female'] } };
 		assert.deepEqual(validateSqonFields(SqonSchema.parse(sqon), context), []);
 	});
@@ -191,7 +191,7 @@ suite('validateSqonFields', () => {
 		assert.ok(errors[0].startsWith('existingSqon operator "gt" is not valid for field "donor.sex"'));
 	});
 
-	test('reports one error per invalid leaf across nested combinations', () => {
+	test('reports one error per invalid condition across nested groups', () => {
 		const sqon = {
 			op: 'and',
 			content: [
@@ -204,7 +204,7 @@ suite('validateSqonFields', () => {
 });
 
 suite('validateHitsFields', () => {
-	test('accepts known leaf fields', () => {
+	test('accepts known scalar fields', () => {
 		assert.deepEqual(validateHitsFields(['id', 'donor.sex'], context), []);
 	});
 

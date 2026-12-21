@@ -187,9 +187,13 @@ export const canonicalJson = (value: unknown): string =>
 			: inner,
 	);
 
-/** Whether a `build_sqon` call's clauses use exactly the goal's expected fields. */
+/** Whether a `build_sqon` call's conditions use exactly the goal's expected fields. */
 export const fieldsMatch = (args: Record<string, unknown>, expected: string[]) =>
-	[...new Set(((args.clauses as { fieldName?: string }[] | undefined) ?? []).map((clause) => clause.fieldName))]
+	[
+		...new Set(
+			((args.conditions as { fieldName?: string }[] | undefined) ?? []).map((condition) => condition.fieldName),
+		),
+	]
 		.sort()
 		.join() === [...new Set(expected)].sort().join();
 

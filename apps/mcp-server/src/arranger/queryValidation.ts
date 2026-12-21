@@ -23,8 +23,8 @@ export type SqonValidationResult = { valid: true; sqon: SqonNode } | { valid: fa
 
 /**
  * Why one field cannot carry one operator, with the detail each reason needs to be explained.
- * Deliberately not a message: `build_sqon` reports clause problems as lowercase fragments
- * completing a `clauses[i]: ` prefix, while `execute_query` reports whole sentences led by the name
+ * Deliberately not a message: `build_sqon` reports condition problems as lowercase fragments
+ * completing a `conditions[i]: ` prefix, while `execute_query` reports whole sentences led by the name
  * of the input being checked, so the two phrase the same finding differently on purpose.
  */
 export type FieldOperatorProblem =
@@ -33,7 +33,7 @@ export type FieldOperatorProblem =
 
 /**
  * Checks one field name against one canonical operator, using the catalogue's own field list and
- * per-type operator rules. Shared by `execute_query`'s SQON walk and `build_sqon`'s clause
+ * per-type operator rules. Shared by `execute_query`'s SQON walk and `build_sqon`'s condition
  * validation, which both need exactly this pair of checks in exactly this order and previously
  * carried their own copy.
  * @param fieldName - Dot-notation field name, as catalogue introspection keys it.
@@ -62,34 +62,34 @@ export const checkFieldOperator = (
 	return undefined;
 };
 
-/** Field types that represent containers rather than queryable leaf values. */
+/** Field types that represent containers rather than queryable scalar fields. */
 const CONTAINER_FIELD_TYPES = new Set(['nested', 'object']);
 
-const COMBINATION_OPS = new Set<string>(SQON_COMBINATION_OPS);
+const GROUP_OPS = new Set<string>(SQON_COMBINATION_OPS);
 
-const isSqonGroup = (node: SqonNode): node is SqonNode & { content: SqonNode[] } => COMBINATION_OPS.has(node.op);
+const isSqonGroup = (node: SqonNode): node is SqonNode & { content: SqonNode[] } => GROUP_OPS.has(node.op);
 
 /**
- * Validates a leaf filter clause's field name(s) and operator against the catalogue context.
+ * Validates a condition's field name(s) and operator against the catalogue context.
  * Operator aliases (e.g. `>=` → `gte`, `filter` → `wildcard`) are normalized to their canonical
  * form before checking. The catalogue's introspected operator lists are normalized the same way,
- * so a catalogue that still advertises the legacy `filter` operator accepts `wildcard` clauses.
- * @param leaf - The filter clause to validate: a non-combination node, whose `content` carries
- * `fieldNames` for a `wildcard` clause and `fieldName` for every other operator.
+ * so a catalogue that still advertises the legacy `filter` operator accepts `wildcard` conditions.
+ * @param condition - The condition to validate: a node that is not a group, whose `content` carries
+ * `fieldNames` for a `wildcard` condition and `fieldName` for every other operator.
  * @param context - Catalogue fields and per-type operator rules from introspection.
- * @param errors - Accumulator the messages are appended to. Every field named by the clause is
- * checked, so one clause can contribute more than one message.
+ * @param errors - Accumulator the messages are appended to. Every field named by the condition is
+ * checked, so one condition can contribute more than one message.
  * @param subject - How the SQON being validated is named in every message, so a caller validating
  * one specific input (e.g., `existingSqon`) can point at it rather than at "SQON" in general.
  */
-const validateFilterClause = (
-	leaf: SqonNode,
+const validateCondition = (
+	condition: SqonNode,
 	context: CatalogueQueryContext,
 	errors: string[],
 	subject: string,
 ): void => {
-	const canonicalOp = normalizeSqonOp(leaf.op as SqonAcceptedOp);
-	const content = leaf.content as { fieldName?: string; fieldNames?: string[] };
+	const canonicalOp = normalizeSqonOp(condition.op as SqonAcceptedOp);
+	const content = condition.content as { fieldName?: string; fieldNames?: string[] };
 	const fieldNames = canonicalOp === 'wildcard' ? (content.fieldNames ?? []) : [content.fieldName ?? ''];
 
 	for (const fieldName of fieldNames) {
@@ -107,7 +107,7 @@ const validateFilterClause = (
 };
 
 /**
- * Validates an already-parsed SQON semantically: every leaf's field name(s) and operator against
+ * Validates an already-parsed SQON semantically: every condition's field name(s) and operator against
  * the catalogue's fields and per-type operator rules. Structural validity is the caller's problem,
  * which is what separates this from `validateSqon`: a caller holding a `SqonNode` it has already
  * parsed (and possibly normalized) gets a plain error list rather than a result union whose
@@ -116,7 +116,7 @@ const validateFilterClause = (
  * @param context - Catalogue fields and operator rules from introspection.
  * @param options.subject - How the SQON is named in each message. Defaults to `SQON`; pass the
  * name of the specific input being checked when the caller validates more than one thing.
- * @returns One message per invalid leaf; empty when every leaf is valid.
+ * @returns One message per invalid condition; empty when every condition is valid.
  */
 export const validateSqonFields = (
 	sqon: SqonNode,
@@ -128,7 +128,7 @@ export const validateSqonFields = (
 		if (isSqonGroup(node)) {
 			node.content.forEach(visit);
 		} else {
-			validateFilterClause(node, context, errors, subject);
+			validateCondition(node, context, errors, subject);
 		}
 	};
 	visit(sqon);
@@ -177,7 +177,7 @@ export const validateSqon = (rawSqon: unknown, context: CatalogueQueryContext): 
 
 /**
  * Validates dot-notation field names requested for the hits selection. Fields must exist in
- * the catalogue and must be leaf fields: container fields (`object`, `nested`) cannot be
+ * the catalogue and must be scalar fields: container fields (`object`, `nested`) cannot be
  * selected directly; their child fields must be requested instead.
  * @param fields - Dot-notation field names (e.g. `donor.age_at_diagnosis`).
  * @param context - Catalogue fields from introspection.
