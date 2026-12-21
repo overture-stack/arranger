@@ -93,7 +93,7 @@ The server refuses to start, under `access_enforcement.startup_refused`:
 
 ### With access enforcement on
 
-The Usher adapter enforces access on every catalogue with an `auth.json` while Usher's settings are present: Usher's Bridge resolves each request's credential, and the catalogue's router filters each read by the Bridge's result for that catalogue. Each such catalogue's `auth.json` holds under its one key, `auth`, that catalogue's registration with the Bridge: its resource field, and each category it defines as the SQON condition a record meets to carry it, or `{ "kind": "open" }` for a catalogue open by configuration. An `auth` key in any other file of the catalogue's folder, or an `auth.json` holding anything beside it, refuses startup, so each catalogue's rules come from one file. A template is in the [search server's `configTemplates`](https://github.com/overture-stack/arranger/tree/main/apps/search-server/configTemplates). Each registration is checked when the server starts, as [Checking each catalogue at startup](#checking-each-catalogue-at-startup) describes.
+The Usher adapter enforces access on every catalogue with an `auth.json` while Usher's settings are present: Usher's Bridge resolves each request's credential, and the catalogue's router filters each read by the Bridge's result for that catalogue. Each such catalogue's `auth.json` holds under its one key, `auth`, that catalogue's registration with the Bridge: its resource field, and each category it defines as the category condition, a SQON, a record meets to carry it, or `{ "kind": "open" }` for a catalogue open by configuration. An `auth` key in any other file of the catalogue's folder, or an `auth.json` holding anything beside it, refuses startup, so each catalogue's rules come from one file. A template is in the [search server's `configTemplates`](https://github.com/overture-stack/arranger/tree/main/apps/search-server/configTemplates). Each registration is checked when the server starts, as [Checking each catalogue at startup](#checking-each-catalogue-at-startup) describes.
 
 The Bridge reads these variables:
 
@@ -116,14 +116,14 @@ Before the server listens, the Usher adapter checks every enforced catalogue tha
 | Step | Refused when |
 | --- | --- |
 | The registration | It breaks a rule of Usher's registration format |
-| The index mapping | The resource field is not a keyword outside any nested mapping, or a field a category's condition reads is absent, nested, or not a keyword, date or numeric field, or a condition's value is not in its field's form |
-| The index | Some record holds more than one value in the resource field, the search engine refuses a condition's query, or the search engine fails to answer any of these checks |
+| The index mapping | The resource field is not a keyword outside any nested mapping, or a field a category condition reads is absent, nested, or not a keyword, date or numeric field, or a category condition's value is not in its field's form |
+| The index | Some record holds more than one value in the resource field, the search engine refuses a category condition's query, or the search engine fails to answer any of these checks |
 
-Each reason names the catalogue and the field or category at fault, never a value from a condition or a record. Three events are logged beside these:
+Each reason names the catalogue and the field or category at fault, never a value from a category condition or a record. Three events are logged beside these:
 
-- **`access_enforcement.condition_refused`**, at error, once for each condition the search engine refuses, carrying the engine's explanation, which can quote a value from the condition, so it stays in the server's log;
+- **`access_enforcement.category_condition_refused`**, at error, once for each category condition the search engine refuses, carrying the engine's explanation, which can quote a value from the category condition, so it stays in the server's log;
 - **`access_enforcement.startup_check_failed`**, at error, once for each check the search engine fails to answer, carrying the check and the engine's cause, which can quote a value, so it stays in the server's log;
-- **`access_enforcement.category_matches_no_record`**, at warn, for a category whose condition matches no record, a resource's own category counted within that resource. Startup proceeds.
+- **`access_enforcement.category_matches_no_record`**, at warn, for a category whose category condition matches no record, a resource's own category counted within that resource. Startup proceeds.
 
 A category declared absent is not checked against the index. The [adapter's README](https://github.com/overture-stack/arranger/blob/main/modules/usher-adapter/README.md#what-startup-checks) lists every rule.
 
@@ -135,7 +135,7 @@ The names are the search engine's action names; where access is granted in anoth
 | --- | --- | --- |
 | Search (`indices:data/read/search`) | `POST <index>/_search` | To serve reads, and at startup to count the records and the values they hold in the resource field |
 | Reading the mapping (`indices:admin/mappings/get`) | `GET <index>/_mapping` | To build the catalogue's schema, which every deployment needs, to read its [`usher` value](#an-indexs-usher-value), on every index an alias covers, and to check each registration's fields against it |
-| Validating a query (`indices:admin/validate/query`) | `POST <index>/_validate/query` | To check, at startup, that the search engine accepts each category's condition; only access control needs it |
+| Validating a query (`indices:admin/validate/query`) | `POST <index>/_validate/query` | To check, at startup, that the search engine accepts each category condition; only access control needs it |
 
 With saved sets enabled, it also needs these on the sets index, since a saved set belongs to the principal who saved it only where the index records how each set was saved:
 

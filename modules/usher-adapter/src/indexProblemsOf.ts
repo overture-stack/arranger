@@ -193,9 +193,9 @@ const validationProblemOf = async (
 			// The explanation can quote a value, so it reaches this server's log alone, never the refusal.
 			logger.error(
 				categoryFieldsOf(catalogueId, check, validation.explanation),
-				ACCESS_CONTROL_EVENTS.conditionRefused,
+				ACCESS_CONTROL_EVENTS.categoryConditionRefused,
 			);
-			return `${whereOf(catalogueId, check)}: the search engine refuses the query its condition compiles to; its explanation is logged as ${ACCESS_CONTROL_EVENTS.conditionRefused}`;
+			return `${whereOf(catalogueId, check)}: the search engine refuses the query its category condition compiles to; its explanation is logged as ${ACCESS_CONTROL_EVENTS.categoryConditionRefused}`;
 	}
 };
 

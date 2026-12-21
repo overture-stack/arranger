@@ -12,8 +12,8 @@ import type { DenialKind } from './types.js';
  * `ACCESS_CONTROL_EVENTS`, so a renamed event fails the suites instead of changing with them.
  */
 export const EVENTS = {
+	categoryConditionRefused: 'access_enforcement.category_condition_refused',
 	categoryMatchesNoRecord: 'access_enforcement.category_matches_no_record',
-	conditionRefused: 'access_enforcement.condition_refused',
 	denied: 'access_enforcement.denied',
 	permitted: 'access_enforcement.permitted',
 	startupCheckFailed: 'access_enforcement.startup_check_failed',

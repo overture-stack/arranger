@@ -552,7 +552,7 @@ suite('the adapter at startup', () => {
 			// When the adapter verifies it
 			await refusalOf(accessControl.verify({ [NAMED_CATALOGUE]: indexOf(INDEX_MAPPING, probe) }));
 
-			// Then one condition_refused event per condition carries its catalogue, its category, the resource
+			// Then one category_condition_refused event per category condition carries its catalogue, its category, the resource
 			// of a resource's own, and the engine's explanation
 			const explanation = `failed to parse [${ENGINE_VALUE}]`;
 			assert.deepEqual(
@@ -563,22 +563,22 @@ suite('the adapter at startup', () => {
 					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.anyone', explanation },
 						level: 'error',
-						message: EVENTS.conditionRefused,
+						message: EVENTS.categoryConditionRefused,
 					},
 					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.community-governed', explanation },
 						level: 'error',
-						message: EVENTS.conditionRefused,
+						message: EVENTS.categoryConditionRefused,
 					},
 					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.controlled', explanation },
 						level: 'error',
-						message: EVENTS.conditionRefused,
+						message: EVENTS.categoryConditionRefused,
 					},
 					{
 						fields: { catalogue: NAMED_CATALOGUE, category: 'global.signed_in', explanation },
 						level: 'error',
-						message: EVENTS.conditionRefused,
+						message: EVENTS.categoryConditionRefused,
 					},
 					{
 						fields: {
@@ -588,7 +588,7 @@ suite('the adapter at startup', () => {
 							resourceId: 'REEF_ARCHIVE',
 						},
 						level: 'error',
-						message: EVENTS.conditionRefused,
+						message: EVENTS.categoryConditionRefused,
 					},
 				],
 			);

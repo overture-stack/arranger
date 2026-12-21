@@ -1528,7 +1528,7 @@ suite("startup checks against the catalogue's own index", { concurrency: false }
 			const errors = lines.filter(({ level }) => level === 'error');
 			assert.deepEqual(
 				errors.map(({ fields, level, message }) => [message, level, fields['catalogue'], fields['category']]),
-				[[EVENTS.conditionRefused, 'error', CATALOGUE, 'global.embargoed']],
+				[[EVENTS.categoryConditionRefused, 'error', CATALOGUE, 'global.embargoed']],
 			);
 			assert.ok(String(errors[0]?.fields['explanation'] ?? '').length > 0, JSON.stringify(lines));
 		});
