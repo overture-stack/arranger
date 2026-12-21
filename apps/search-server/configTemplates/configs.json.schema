@@ -190,7 +190,7 @@
 			"headers": ["Authorization"]
 		},
 
-		// List of remote notes to include in network aggregation search
+		// List of remote nodes to include in network search
 		"remoteNodes": [
 			{
 				"graphqlUrl": "http://localhost:5051/graphql",
@@ -208,7 +208,7 @@
 			}
 		],
 
-		// Optionally, include the local catalog in the network aggregation search
+		// Optionally, include the local catalogue in the network search
 		"localNode": { "displayName": "Local Port 5050", "nodeId": "local-5050" }
 	},
 

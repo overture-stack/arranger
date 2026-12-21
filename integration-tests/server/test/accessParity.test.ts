@@ -4,6 +4,7 @@ import path from 'path';
 
 import dotenv from 'dotenv';
 
+import { denyAllFilter } from '../../../modules/graphql-router/src/accessControl/serverSideFilters.fixture.js';
 import { includeEverything } from '../../../modules/graphql-router/src/index.js';
 import {
 	asUisSend,
@@ -267,6 +268,34 @@ suite('a facet that does not filter itself keeps the access filter on its own fi
 		});
 	}
 
+	// Resources A and B are permitted: A holds p1 (x), p2 (y) and p7 (z), and B holds p3 (x), p4 and p8 (y).
+	for (const [description, filters, expected] of [
+		['a client filter on the same field, as a bare root', clause('in', 'resource', ['A']), ['A:3', 'B:3']],
+		['a negated client filter on the same field', group('not', [clause('in', 'resource', ['A'])]), ['A:3', 'B:3']],
+		[
+			'an or of the same field and another',
+			group('or', [clause('in', 'resource', ['C']), clause('in', 'category', ['y'])]),
+			['A:1', 'B:1'],
+		],
+	] as [string, Sqon, string[]][]) {
+		test(`buckets only the permitted resources, counting no more than the request's hits, given ${description}`, async () => {
+			// Given an access filter permitting resources A and B, and a facet on the resource field not filtering itself
+			// When the facet and the hits are requested with the same client filter
+			const [{ resource }, { total }] = await Promise.all([
+				facetsOf(started, filters, false),
+				hitsOf(started, filters),
+			]);
+
+			// Then it buckets only A and B, each counting no more than the request's hits, at the counts the records give
+			const buckets = resource.map(({ doc_count, key }) => `${key}:${doc_count}`).sort();
+			assert.ok(
+				resource.every(({ doc_count, key }) => ['A', 'B'].includes(key) && doc_count <= total),
+				`${JSON.stringify(resource)} against ${total} hits`,
+			);
+			assert.deepEqual(buckets, expected);
+		});
+	}
+
 	test('with no client filter, counts every permitted record under its resource', async () => {
 		const { resource } = await facetsOf(started, null, false);
 
@@ -316,6 +345,42 @@ suite('a facet that does not filter itself keeps the access filter on its own fi
 			// Then it counts only the permitted records' files
 			assert.deepEqual(files__file_type, expected);
 		});
+	}
+});
+
+suite('a facet under an access filter that denies everything counts nothing', { concurrency: false }, () => {
+	const esIndex = 'testing-access-facets-denied';
+	const setsIndex = 'testing-access-facets-denied-sets';
+	let started: Served;
+
+	before(async () => {
+		await seed(esIndex, RECORDS);
+		started = await startCatalogue(esIndex, setsIndex, denyAllFilter('resource') as Filter);
+	});
+
+	after(async () => {
+		await started?.close();
+		await dropIndices(esClient, esIndex, setsIndex);
+	});
+
+	for (const [description, filters] of [
+		['no client filter', null],
+		[
+			"a client filter on the facets' own fields, so they count apart from the search query",
+			asUisSend(clause('in', 'resource', ['A'])),
+		],
+		['a client filter on a nested facet field', clause('in', 'files.file_type', ['bam'])],
+	] as [string, Sqon | null][]) {
+		for (const filterThemselves of [false, true]) {
+			test(`every facet is empty, given ${description}, filtering themselves ${filterThemselves}`, async () => {
+				// Given an access filter matching no record
+				// When the facets are requested
+				const facets = await facetsOf(started, filters, filterThemselves);
+
+				// Then none counts anything, including a facet counted apart from the search query
+				assert.deepEqual(facets, { category: [], files__file_type: [], resource: [] });
+			});
+		}
 	}
 });
 

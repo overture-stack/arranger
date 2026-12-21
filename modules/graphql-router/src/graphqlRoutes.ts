@@ -271,7 +271,9 @@ const createSchema = <Context extends ArrangerBaseContext>({
 const noSchemaHandler =
 	(endpoint = 'unspecified'): RequestHandler =>
 	(_req, res) => {
-		console.log(`  - Something went wrong initialising a GraphQL endpoint: ${endpoint}`);
+		console.error('graphql.schema_unavailable', 'Something went wrong initializing a GraphQL endpoint.', {
+			endpoint,
+		});
 
 		return res.json({
 			error: 'Schema is undefined. Make sure your server has a valid GraphQL Schema.',
@@ -696,9 +698,7 @@ export const createSchemasFromConfigs = async <Context extends ArrangerBaseConte
 
 		if (networkConfigsObj) {
 			enableDebug &&
-				console.debug(
-					'    DEBUG: `network` config provided for network aggregation. Adding network search to the gql schema...',
-				);
+				console.debug('    DEBUG: `network` config provided. Adding network search to the gql schema...');
 
 			// TODO: This initial setup assumes that the config only references the local catalogue,
 			//       needs to be updated for a multi-catalogue setup with the local catalogue info provided in the function arguments

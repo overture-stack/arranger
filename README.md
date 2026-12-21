@@ -10,7 +10,7 @@ Arranger is a versatile, model-agnostic data discovery API for OpenSearch and El
 
 ## Documentation
 
-Technical resources for those working with or contributing to the project live in the `/docs` folder of this repository, and are also published, fully rendered, on our [official documentation site](https://docs.overture.bio/develop/Arranger/overview).
+Technical resources for those working with or contributing to the project live in the `/docs` directory of this repository, and are also published, fully rendered, on our [official documentation site](https://docs.overture.bio/develop/Arranger/overview).
 
 - **[Arranger Overview](./docs/overview.md)**
 - [**Setting up the Development Environment**](./docs/setup.md)

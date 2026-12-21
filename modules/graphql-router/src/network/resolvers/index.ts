@@ -6,8 +6,8 @@ import type {
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
 import { type AggregationsQueryVariables } from '#mapping/resolveAggregations.js';
+import { assertApplicableFilterIsSqon } from '#mapping/utils/assertFilterIsSqon.js';
 import compileFilter from '#mapping/utils/compileFilter.js';
-import { InvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 import {
 	aggregationPipeline,
 	CONNECTION_STATUS,
@@ -16,7 +16,6 @@ import {
 import { createResponse } from '#network/resolvers/response.js';
 import { resolveInfoToMap } from '#network/utils/gql.js';
 import { filterNodesByNodeId } from '#network/utils/nodeFilter.js';
-import { convertToSqon } from '#network/utils/sqon.js';
 import type { GetServerSideFilterFn } from '@overture-stack/arranger-types/configs';
 
 import type { ArrangerBaseContext, Resolver } from '#types.js';
@@ -88,33 +87,26 @@ export const createResolvers = <Context extends ArrangerBaseContext>(params: {
 		}, {});
 
 		const requestedFieldsMap = resolveInfoToMap(info, 'aggregations');
-		/*
-		 * Checks validity of SQON
-		 * For now we will pass through the non SQON object to the pipeline.
-		 * We can throw an error if the SQON is found to be incorrectly formed.
-		 *
-		 * // TODO: resolve Arranger / SQONBuilder SQON outer wrapper conflict
-		 * {"content": [{...}], "op": "and"}
-		 */
-		if ('filters' in args) {
-			const result = convertToSqon(args.filters);
-			if (!result.success) {
-				throw new InvalidFilterError('The filter must be a valid SQON.', { cause: result.data });
-			}
-		}
+
+		assertApplicableFilterIsSqon({
+			clientSideFilter: args.filters,
+			disableClientFilters: context.disableClientFilters,
+		});
 		const { nodesFilter, ...remainingArgs } = args;
+
+		const networkServerSideFilter = evaluateFilterCallback({ context, getServerSideFilter, readPath: 'network' });
 
 		// Remote nodes receive this as an ordinary client SQON, so a cooperating Arranger ANDs it with
 		// its own access-control filter and the result is the intersection both sides intended. That
 		// makes it defence in depth rather than enforcement: a remote that ignores the SQON, or is
 		// misconfigured, applies nothing and this node cannot tell. See `.dev/tech-debt.md` for what
 		// remains, particularly that merged aggregation buckets carry no per-node provenance.
-		const queryVariables = {
+		const remoteQueryVariables = {
 			...remainingArgs,
 			filters: compileFilter({
 				clientSideFilter: remainingArgs.filters,
 				disableClientFilters: context.disableClientFilters,
-				serverSideFilter: evaluateFilterCallback({ context, getServerSideFilter, readPath: 'network' }),
+				serverSideFilter: networkServerSideFilter,
 			}),
 		};
 
@@ -128,8 +120,10 @@ export const createResolvers = <Context extends ArrangerBaseContext>(params: {
 			customizeRemoteRequest: remoteNodes.customizeRemoteRequest,
 			context,
 			localNodes: filteredLocalNodes,
-			queryVariables,
+			localQueryVariables: remainingArgs,
+			networkServerSideFilter,
 			remoteNodes: filteredRemoteNodes,
+			remoteQueryVariables,
 			requestedAggregationFields: requestedFieldsMap,
 			graphqlResolveInfo: info,
 		});

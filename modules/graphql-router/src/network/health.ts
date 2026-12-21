@@ -27,7 +27,7 @@ export const gqlHealthCheck = async (url: string): Promise<keyof typeof CONNECTI
 		if (pong.data.data?.__typename) {
 			return CONNECTION_STATUS.OK;
 		} else {
-			throw new Error('no data object returned from GQL server __typname query');
+			throw new Error('no data object returned from GraphQL server __typename query');
 		}
 	} catch (error) {
 		console.error(error);

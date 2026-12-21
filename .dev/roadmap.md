@@ -147,6 +147,62 @@ Done when: `buildCatalogueIntrospection.ts` no longer contains its own operator-
 
 _Aligns with `sqon-builder` monorepo integration; if/when `sqon-builder` merges into `modules/sqon`, this work should be done first or alongside to avoid tripling the implementations._
 
+### Make a `not` holding several nodes mean one thing
+
+_Priority: low. Recorded for when a writer hits it; no design yet._
+
+A list under `not` changes meaning with a pivot: unpivoted, `not[A, B]` means none of them; pivoted, it means no single nested item meets all of them. Reading is covered, since `docs/reference/04-sqon-in-detail.md` states both and `describeSqon` words each as "none of" or "not all of ... on the same/any item". Writing is not: a person writing SQON JSON, or a model building one, has to know the list flips. The cost is highest where a filter applies with no reader in the loop, such as a deployment's own `getServerSideFilter`.
+
+Three proposals, each touching the compiler, Usher's SQON evaluator and the docs:
+
+- **A `not` holds exactly one node**, written `not[or[A, B]]` or `not[and[A, B]]`. Readers accept the old form with a deprecation warning and rewrite it, meaning kept: unpivoted to `not[or[...]]`, pivoted to `not[and[...]]` carrying the pivot.
+- **A list under `not` always means none of them**, pivoted too, and "not all" takes a nested `and`. A pivoted `not` holding several nodes changes meaning, so readers refuse or warn on that shape for a transition, naming `not[and[...]]` with the pivot for the old meaning.
+- **Explicit `not-any` and `not-all` group operators**, so the writer states the meaning.
+
+Usher already writes the first for itself: category conditions refuse a `not` holding several conditions and any pivot, the Bridge builds every `not` around one child, and its evaluator reads only a one-entry `not`. A single-node `not` without a pivot means the same under all three proposals, so none forecloses anything for Usher.
+
+Done when: one proposal is chosen with Usher and the OHCRN Platform, and the compiler, the reader, Usher's evaluator and the docs agree on it.
+
+### Publish SQON's meaning as a conformance suite
+
+_Priority: medium. Prerequisite for SQON as a standalone standard._
+
+What a SQON means is stated executably only in `modules/sqon/src/testing/peripherals/modelledSearchEngine.ts`, a test peripheral. A standard, its paper and every implementation (Arranger's compiler, Usher's evaluator, `describeSqon`) need one shared statement to be checked against.
+
+Done when: SQON ships its meaning as cases of a SQON, a document and the expected verdict, in a form any implementation can run, and Arranger's compiler, Usher's evaluator and `describeSqon` each run them.
+
+### A language section in the SQON README
+
+_Priority: medium. Documentation; standalone._
+
+`modules/sqon/README.md` opens on builder patterns and never states the language itself: node shapes, what each operator means, `some-not-in` in prose, or what a range with an empty bound list means. `docs/reference/04-sqon-in-detail.md` covers more but is Arranger's. A standard needs the language stated where the package is.
+
+Done when: the README states every node shape and operator meaning, with the edge cases a writer meets, and Arranger's reference points to it for the language.
+
+### SQON's API names and builder, ready to stand alone
+
+_Priority: low. Needs a design pass and deprecation aliases._
+
+The identifiers contradict the README's own Terms table: group and combination, leaf, field filter and filter clause, `op` and `operator`, `SqonFieldFilterKey` naming an operator, `ScalarFilter` and `TextFilter` without the prefix. `pivot` also names Solr's pivot faceting, an unrelated feature a faceted-search reader may expect, so a standalone SQON should weigh a name its readers will not confuse. The builder also has no pivot on its leaf methods, no way to remove a `wildcard` leaf, no `matchEverything` beside `matchNothing`, and no read that reports a refusal without throwing.
+
+Done when: one name per concept across the API, with the old names deprecated, and the builder covers every node SQON can express.
+
+### Untie SQON from Arranger and its engines
+
+_Priority: low. Part of SQON leaving Arranger._
+
+`RANGE_APPLICABLE_TYPES` is a partial list of Elasticsearch types; the JSON Schema's `$id` is versioned by the package rather than by the language; README links are relative paths that break on npm; and comments cite Elasticsearch, OpenSearch and Arranger docs.
+
+Done when: SQON's language version is its own, the package names no engine or Arranger path, and engine-specific type rules live with the engines.
+
+### A stated policy on unknown keys
+
+_Priority: low. Design call; matters most for access filters._
+
+SQON accepts any extra key on every node and content object, so a key that names nothing SQON knows passes silently. A filter that must mean exactly what it states, such as an access filter, needs those keys refused.
+
+Done when: SQON states a policy on unknown keys (refused, reserved under a prefix, or refused in a strict mode), and readers of access filters apply it.
+
 ### Network aggregation as a separate concern
 
 _Priority: medium. Currently coupled to graphql-router, should be its own bounded layer._
@@ -626,7 +682,7 @@ The `modules/components` package carries significant legacy weight and has accum
 
 _Priority: medium._
 
-`recompose` is abandoned and calls `React.createFactory()`, removed in React 19. `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files that used it and are reachable from the package root, no longer do, so the package root loads on React 19. What is left: `recompose` in `Tabs.jsx` and `Arranger/MatchBox.jsx` (neither reachable from the package root; MatchBox is held for further work), `component-component` in 10 files (7 of them in `AdvancedSqonBuilder/`), and 16 class components.
+`recompose` is abandoned and calls `React.createFactory()`, removed in React 19. `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files that used it and are reachable from the package root, no longer do, so the package root loads on React 19. `Tabs.jsx` and `Arranger/MatchBox.jsx` now use React hooks in place of `recompose`, which is no longer installed with the components (neither is reachable from the package root; both are inactive and kept for reactivation). What is left: `component-component` in 10 files (7 of them in `AdvancedSqonBuilder/`), and 16 class components.
 
 [Detail: the confirmed compatibility risk and per-pattern file inventory](docs/atlas/roadmap/components-modernization.md#components-module-modernization)
 

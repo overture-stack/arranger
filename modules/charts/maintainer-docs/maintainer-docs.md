@@ -281,8 +281,8 @@ The core provider manages global chart state and data fetching:
 - `registerChart(queryProps)`: Adds chart to global query
 - `deregisterChart({fieldName, isNetworkAggregation})`: Removes chart from global query
 - `getChartData(fieldName)`: Returns `ChartsGQLResult` (Arranger GQL Response data and state) for a specific field from the main document aggregations
-- `getNetworkChartData(fieldName)`: Returns `ChartsGQLResult` (Arranger GQL Response data and state) for a specific field from network aggregations
-- `getNetworkNodesData()`: Returns `ChartsGQLResult` (Arranger GQL Response data and state) containing the list of network nodes with their hit counts, names, statuses, and errors
+- `getNetworkChartData(fieldName)`: Returns `ChartsGQLResult` (Arranger GQL Response data and state) for a specific field from network search
+- `getNetworkNodesData()`: Returns `ChartsGQLResult` (Arranger GQL Response data and state) containing the list of remote and local nodes with their hit counts, names, statuses, and errors
 - `requireNetworkSearch()`: Signals that a network query is needed. call this from any chart component that depends on network data so the provider knows to fetch it. The provider does not have a mechanism to disable this, and duplicate calls cause no change in behaviour.
 
 ### ChartsThemeProvider
@@ -452,7 +452,7 @@ const myMapper: SunburstMappingFn = (key) => lookupMap[key];
 
 ## Component Breakdown: NetworkNodesChart
 
-Displays federated network node data as a bar chart. Unlike `BarChart`, this component does not take a `fieldName`: it queries the network nodes endpoint directly, showing one bar per remote node with hit counts.
+Displays network search's node data as a bar chart. Unlike `BarChart`, this component does not take a `fieldName`: it queries network search's `nodes` directly, showing one bar per remote node with hit counts.
 
 ### Consumer Interface
 
@@ -471,12 +471,12 @@ Displays federated network node data as a bar chart. Unlike `BarChart`, this com
 
 ### Validation and Registration Flow
 
-1. **No field registration**: Does not register a GQL field. Instead, calls `requireNetworkSearch()` on mount to signal the provider to include the network nodes query.
+1. **No field registration**: Does not register a GQL field. Instead, calls `requireNetworkSearch()` on mount to signal the provider to include network search's `nodes` query.
 2. **Data source**: Reads from `getNetworkNodesData()`: the `network.nodes` portion of the GQL response, not document aggregations.
 
 ### View Rendering
 
-Each network node becomes a bar with:
+Each remote or local node becomes a bar with:
 
 - `key`: `nodeId`
 - `label`: `network.node.name`

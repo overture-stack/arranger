@@ -20,6 +20,15 @@ suite('sqon/operators', () => {
 		assert.equal(isSqonOpAlias('unknown'), false);
 	});
 
+	test('isSqonOpAlias answers false for a name every object inherits', () => {
+		// Given names found on every object through its prototype, none of them an alias
+		const inheritedNames = ['__proto__', 'constructor', 'hasOwnProperty', 'toString', 'valueOf'];
+
+		// When each is checked
+		// Then none is an alias
+		inheritedNames.forEach((name) => assert.equal(isSqonOpAlias(name), false, name));
+	});
+
 	test('normalizeSqonOp keeps canonical ops unchanged', () => {
 		assert.equal(normalizeSqonOp('in'), 'in');
 		assert.equal(normalizeSqonOp('gte'), 'gte');

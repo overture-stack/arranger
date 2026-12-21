@@ -6,21 +6,21 @@ Detail layer for the corresponding [`.dev/roadmap.md`](../../../roadmap.md) entr
 
 ## Components module modernization
 
-_Priority: medium. The `recompose` risk was confirmed, not just a style concern; as of 3.1 the files the package root reaches no longer use it._
+_Priority: medium. The `recompose` risk was confirmed, not just a style concern; as of 3.1 nothing under `src/` uses it, and it is no longer installed with the components._
 
-The components package still uses patterns that predate React hooks: `recompose` (an HOC composition library), `component-component` (a render-prop state machine), and class-based components throughout. These are no longer idiomatic React and make the codebase harder to read, test, and extend.
+The components package still uses patterns that predate React hooks: `component-component` (a render-prop state machine) and class-based components throughout. These are no longer idiomatic React and make the codebase harder to read, test, and extend.
 
-**`recompose` is a confirmed, not just theoretical, compatibility risk.** It's abandoned (`0.30.0`, last published 2023-03-03, no updates since) and calls `React.createFactory()` internally. That function was deprecated in React 16.9 and is **removed entirely** in React 19 (confirmed against React's own official upgrade guide: "React.createFactory is no longer exported"), not merely warned about. `package.json`'s `peerDependencies` already advertises `"react": "^17.0.0 || ^18.0.0 || ^19.0.0"`; any consumer that actually upgrades to React 19 today would hit a hard crash in every one of the 4 files below, despite the peer range claiming support. Removing `recompose` specifically (not the other two patterns) is what closes this gap. As of 3.1, `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files the package root reaches, no longer use `recompose`.
+**`recompose` is a confirmed, not just theoretical, compatibility risk.** It's abandoned (`0.30.0`, last published 2023-03-03, no updates since) and calls `React.createFactory()` internally. That function was deprecated in React 16.9 and is **removed entirely** in React 19 (confirmed against React's own official upgrade guide: "React.createFactory is no longer exported"), not merely warned about. `package.json`'s `peerDependencies` already advertises `"react": "^17.0.0 || ^18.0.0 || ^19.0.0"`; a consumer upgrading to React 19 would have hit a hard crash in each of the 4 files that used it, despite the peer range claiming support. Removing `recompose` specifically (not the other two patterns) closes this gap. As of 3.1, `Query.jsx` and `QuickSearch/QuickSearchQuery.js`, the two files the package root reaches, no longer use `recompose`; `Tabs.jsx` and `Arranger/MatchBox.jsx` now use React hooks in its place, so `recompose` is no longer installed with the components.
 
 **Confirmed scope, by grep:**
 
-- `recompose`: 2 files left, `Tabs.jsx` and `Arranger/MatchBox.jsx`, neither reachable from the package root. `Query.jsx` and `QuickSearch/QuickSearchQuery.js` no longer use it as of 3.1.
+- `recompose`: none left under `src/`. `Tabs.jsx` and `Arranger/MatchBox.jsx` moved to hooks, neither reachable from the package root. `Query.jsx` and `QuickSearch/QuickSearchQuery.js` no longer use it as of 3.1. `stories/Table.jsx`, one of the orphaned Storybook 3 stories, still imports `compose` and `withState` from it, which no longer resolve.
 - `component-component`: 10 files, concentrated in one directory; 7 of the 10 are in `AdvancedSqonBuilder/` (`index.jsx`, `SqonEntry.js`, `sqonPieces/FieldOp.jsx`, `sqonPieces/BooleanOp.jsx`, `filterComponents/BooleanFilter.jsx`, `filterComponents/RangeFilter.js`, `filterComponents/TermFilter.jsx`); the rest are `AdvancedFacetView/index.jsx`, `State.js`, and `utils/ExtendedMappingProvider.jsx`. Migrating `AdvancedSqonBuilder` alone closes most of this.
 - Class components: 21 files. Not confined to obviously-legacy code: alongside `Query.jsx`, `State.js`, and `AdvancedFacetView/*`, the pattern also cuts through the theme engine (`ThemeContext/index.tsx`, `Table/helpers/context.tsx`, `DataContext/index.tsx`) and the Aggs family (`aggregations/RangeAgg.jsx`, `aggregations/DatesAgg.jsx`, `aggregations/AggsState.ts`); code that's otherwise already modernized in other respects.
 
 Scope:
 
-- Remove `recompose` and `component-component`; replace HOC and render-prop patterns with hooks
+- Remove `component-component`; replace render-prop patterns with hooks (`recompose` is already removed)
 - Convert remaining class components to function components
 - Simplify the aggregations components, which have accumulated redundant abstractions over time (multiple layers of HOC wrapping that add indirection without adding value)
 

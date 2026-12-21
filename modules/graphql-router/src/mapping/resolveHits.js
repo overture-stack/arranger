@@ -4,6 +4,7 @@ import { JSONPath } from 'jsonpath-plus';
 import { chunk, isObject, flattenDeep } from 'lodash-es';
 
 import { evaluateFilterCallback } from '#accessControl/filterCallback.js';
+import { serverSideFilterFor } from '#accessControl/networkServerSideFilter.js';
 // import { ENV_CONFIG } from '#config/index.js';
 import { buildQuery, isESValueSafeJSInt } from '#middleware/index.js';
 import {
@@ -16,6 +17,7 @@ import {
 } from '#middleware/utils/nestingPrefix.js';
 import { setFilterResolverFor } from '#sets/resolveSetFilters.js';
 
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
 import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
@@ -286,7 +288,7 @@ export const hitsToEdges = ({
 				{ results: [], warnings: [] },
 			),
 		)
-		.catch((err) => console.log('err', err));
+		.catch((err) => console.error('hits.edges_failed', err));
 };
 
 export const applyResultsWindow = (first, maxResultsWindow) =>
@@ -297,7 +299,7 @@ export const applyResultsWindow = (first, maxResultsWindow) =>
  *
  * @param {object} args
  * @param {Function} args.getServerSideFilter the filter callback each read applies.
- * @param {object} args.Parallel the worker pool hits are mapped in.
+ * @param {object} [args.Parallel] the worker pool hits are mapped in, needed only for a page larger than one chunk.
  * @param {Function} [args.getRequester] the host's answer to who made a request; with it, a saved set is resolved
  *   under the sets connection's rule before the filter compiles.
  * @param {string[]} [args.requiredSourceFields] stored fields every hit carries, whichever the client selected,
@@ -320,12 +322,8 @@ export default ({
 	 * @param {any} context
 	 * @param {any} info
 	 */
-	async (
-		obj,
-		{ first = 10, offset = 0, filters, score, sort, searchAfter, trackTotalHits = true },
-		context,
-		info,
-	) => {
+	async (obj, args, context, info) => {
+		const { first = 10, offset = 0, filters, score, sort, searchAfter, trackTotalHits = true } = args;
 		const fields = getFields(info);
 		const nestedFieldNames = type.nested_fieldNames;
 		const nestingPrefix = type.config?.[configOptionalProperties.NESTING_PREFIX];
@@ -337,9 +335,13 @@ export default ({
 
 		const { esClient } = context;
 		const { extendedFields } = type;
-		const serverSideFilter = evaluateFilterCallback({ context, getServerSideFilter, readPath: 'hits' });
+		const serverSideFilter = serverSideFilterFor({
+			args,
+			serverSideFilter: evaluateFilterCallback({ context, getServerSideFilter, readPath: 'hits' }),
+		});
 
 		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: filters, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({
 			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
 			nestingPrefix,

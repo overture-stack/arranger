@@ -7,7 +7,7 @@
 					"additionalProperties": {},
 					"properties": {
 						"fieldName": {
-							"description": "Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.",
+							"description": "Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.",
 							"minLength": 1,
 							"type": "string"
 						},
@@ -42,7 +42,7 @@
 					"additionalProperties": {},
 					"properties": {
 						"fieldName": {
-							"description": "Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.",
+							"description": "Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.",
 							"minLength": 1,
 							"type": "string"
 						},
@@ -99,7 +99,7 @@
 					"additionalProperties": {},
 					"properties": {
 						"fieldName": {
-							"description": "Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.",
+							"description": "Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.",
 							"minLength": 1,
 							"type": "string"
 						},
@@ -167,7 +167,7 @@
 					"additionalProperties": {},
 					"properties": {
 						"fieldName": {
-							"description": "Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.",
+							"description": "Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.",
 							"minLength": 1,
 							"type": "string"
 						},

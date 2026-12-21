@@ -25,7 +25,7 @@ const FieldNameSchema = zod
 	.string()
 	.min(1)
 	.describe(
-		'Dotted path of the field this clause tests, such as donor.age. The key is fieldName: a clause that uses the key `field` instead names no field.',
+		'Dotted path of the field this condition tests, such as donor.age. The key is fieldName: a condition that uses the key `field` instead names no field.',
 	);
 
 export const InLikeFilterSchema = zod.looseObject({
@@ -108,6 +108,16 @@ export const SqonNodeSchema: zod.ZodType<SqonNode, SqonNode> = zod.lazy(() =>
 );
 
 /**
+ * A group's own shape, its children unchecked: `readSqon` checks each child as a node of its own, so
+ * checking a group never descends. Absent from the package root, as the structural schemas above are.
+ */
+export const SqonGroupShapeSchema = zod.looseObject({
+	content: zod.array(zod.unknown()),
+	op: GroupOpSchema,
+	pivot: PivotSchema,
+});
+
+/**
  * Checks nesting depth before `schema` parses, so an over-deep value fails validation instead of
  * overflowing the recursion. `safeParse` is documented never to throw, but the recursive descent
  * escapes as a `RangeError` on untrusted input of about 25KB. The pipe short-circuits, so the
@@ -120,7 +130,7 @@ const withDepthGuard = <Output>(schema: zod.ZodType<Output, Output>): zod.ZodTyp
 			if (!checkSqonDepth(value)) {
 				ctx.addIssue({
 					code: 'custom',
-					message: `SQON exceeds the maximum nesting depth of ${SQON_MAX_DEPTH}, counted in JSON levels (roughly twice the number of nested filter combinations).`,
+					message: `SQON exceeds the maximum nesting depth of ${SQON_MAX_DEPTH}, counted in JSON levels (about twice the number of nested groups).`,
 				});
 			}
 		})

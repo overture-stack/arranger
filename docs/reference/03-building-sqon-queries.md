@@ -22,8 +22,8 @@ That works until you need something that a simple key-value map cannot express:
 
 A SQON replaces the flat map with a tree of explicit conditions. Each node in the tree is one of two things:
 
-- a **filter clause**: a single field-level condition: *age is between 20 and 50*
-- a **combination**: an AND, OR, or NOT that joins other nodes: *this clause AND that clause*
+- a **condition**: a single test on one field: _age is between 20 and 50_
+- a **group**: an AND, OR, or NOT that joins other nodes: _this condition AND that condition_
 
 The same query expressed as a SQON:
 
@@ -38,13 +38,13 @@ The same query expressed as a SQON:
 }
 ```
 
-The outer `and` is a combination. Each item in `content` is a filter clause. A SQON can also be a single filter clause with no combination wrapper when you only need one condition.
+The outer `and` is a group. Each item in `content` is a condition. A SQON can also be a single condition with no group around it when you only need one.
 
 ---
 
 ## Choosing an operator
 
-Every filter clause needs an operator. The table below maps what you want to express to which operator to use, then shows the shape of the resulting clause.
+Every condition needs an operator. The table below maps what you want to express to which operator to use, then shows the shape of the resulting condition.
 
 ### Membership operators: for categorical and keyword fields
 
@@ -63,14 +63,14 @@ Every filter clause needs an operator. The table below maps what you want to exp
 
 **`in` vs `not-in` vs wrapping in `not`**
 
-`not-in` is the right choice for excluding values: it maps directly to an Elasticsearch `must_not` terms query and expresses the intent clearly. Reserve the combination-level `not` operator for negating a whole sub-SQON or an operator that has no built-in negated form (range operators, for example). Using `not { in: [...] }` where `not-in` would do is technically equivalent but harder to read.
+`not-in` is the right choice for excluding values: it maps directly to an Elasticsearch `must_not` terms query and expresses the intent clearly. Reserve a `not` group for negating a whole sub-SQON or an operator that has no built-in negated form (range operators, for example). Using `not { in: [...] }` where `not-in` would do is technically equivalent but harder to read.
 
 **`not-in` vs `some-not-in`: identical on a flat field, opposite quantifiers on a nested one**
 
 On a field with no nesting, `not-in` and `some-not-in` compile to the same query: there is only one
 value to check, so "at least one" and "none" collapse into the same thing. The distinction only
 exists for a multi-valued field nested under a repeating object (an array of sub-documents), where
-each clause quantifies over the nested items differently:
+each condition quantifies over the nested items differently:
 
 - `not-in`: **at least one** nested item's value is outside the list (existential). A document with
   one matching item and one non-matching item still passes.
@@ -78,7 +78,7 @@ each clause quantifies over the nested items differently:
   even one matching item is excluded.
 
 **To express "every nested item's value is in the list"** (universal containment, the opposite of
-`some-not-in`), wrap `not-in` in a combination-level `not`: `not(not-in(field, values))`. This only
+`some-not-in`), wrap `not-in` in a `not` group: `not(not-in(field, values))`. This only
 gives that meaning on a nested field; on a flat field the query still emits a double negation
 (`must_not` around `must_not` around the `terms` clause) rather than being rewritten to a plain
 `terms` query, but the two negations cancel and match the same documents as `in` would
@@ -113,11 +113,11 @@ there is nothing to quantify over there.
 { "op": "wildcard", "content": { "fieldNames": ["gene_name", "gene_synonym"], "value": "*TP53*" } }
 ```
 
-Note the property name: `fieldNames` (plural array), not `fieldName`. This is the only operator where a filter clause targets multiple fields. Use `*` in the value for substring patterns: `*TP53*` matches anywhere in the string, `TP53*` anchors to the start, `*TP53` anchors to the end.
+Note the property name: `fieldNames` (plural array), not `fieldName`. This is the only operator where a condition targets multiple fields. Use `*` in the value for substring patterns: `*TP53*` matches anywhere in the string, `TP53*` anchors to the start, `*TP53` anchors to the end.
 
 ### Negating a condition without a built-in negated form
 
-Range operators have no negated variant. To say "age is not greater than 70", wrap the filter clause in a `not` combination:
+Range operators have no negated variant. To say "age is not greater than 70", wrap the condition in a `not` group:
 
 ```json
 {
@@ -132,7 +132,7 @@ Range operators have no negated variant. To say "age is not greater than 70", wr
 
 ## Combining conditions
 
-Conditions join under `and`, `or`, or `not` combinations. The combination's `content` is an array of child nodes: each child can itself be a filter clause or another combination.
+Conditions join under `and`, `or`, or `not` groups. A group's `content` is an array of child nodes: each child can itself be a condition or another group.
 
 **AND: all conditions must hold**
 
@@ -158,7 +158,7 @@ Conditions join under `and`, `or`, or `not` combinations. The combination's `con
 }
 ```
 
-The `in` operator already accepts multiple values in one clause, so the above simplifies to `in: ["Ontario", "Quebec"]`. OR combinations become useful when the conditions span different fields or involve different operator types.
+The `in` operator already accepts multiple values in one condition, so the above simplifies to `in: ["Ontario", "Quebec"]`. OR groups become useful when the conditions span different fields or involve different operator types.
 
 **NOT: negate a sub-SQON**
 
@@ -171,7 +171,7 @@ The `in` operator already accepts multiple values in one clause, so the above si
 }
 ```
 
-Combinations nest freely. A clause inside an `or` can itself be an `and` of several conditions.
+Groups nest freely. A node inside an `or` can itself be an `and` of several conditions.
 
 ---
 
@@ -202,11 +202,11 @@ const sqon = SqonBuilder
   .toValue();
 ```
 
-Chained calls combine under `and` by default. Each call adds a new filter clause to the current SQON.
+Chained calls combine under `and` by default. Each call adds a new condition to the current SQON.
 
 ### Explicit AND, OR, and NOT
 
-When you need OR combinations or NOT wrappers, use the combination methods:
+When you need OR groups or NOT wrappers, use the group methods:
 
 ```typescript
 // OR: participants from Ontario or Quebec
@@ -236,14 +236,16 @@ function addAgeFilter(existing: SqonNode, minAge: number): SqonNode {
 
 ### Removing and replacing filters
 
+`removeFilter`, `removeExactFilter` and `setFilter` act only on the conditions at the root: the members of a root `and` without a pivot, or a root that is a single condition. A root `or`, `not` or pivoted group is left whole; to change a condition inside one, rebuild that group.
+
 ```typescript
-// Remove all filters on a field
+// Remove every condition on a field from the root's conditions
 const withoutAge = SqonBuilder.from(sqon).removeFilter('age').toValue();
 
-// Remove only the 'in' filter on a specific field
+// Remove only the 'in' condition on a specific field
 const withoutStatus = SqonBuilder.from(sqon).removeFilter('status', 'in').toValue();
 
-// Replace a filter (add if absent, update if present: same field and operator)
+// Replace a condition (add if absent, update if present: same field and operator)
 const updated = SqonBuilder.from(sqon).setFilter('province', 'in', ['Ontario']).toValue();
 ```
 
@@ -251,7 +253,7 @@ const updated = SqonBuilder.from(sqon).setFilter('province', 'in', ['Ontario']).
 
 ## Building queries incrementally
 
-For interfaces where users add filter clauses one at a time: a faceted search panel, a form that adds conditions: you want to accumulate a SQON across calls rather than rebuilding it from scratch each time.
+For interfaces where users add conditions one at a time: a faceted search panel, a form that adds conditions: you want to accumulate a SQON across calls rather than rebuilding it from scratch each time.
 
 `addFilterClause` from `@overture-stack/sqon` is designed for this pattern:
 
@@ -260,17 +262,17 @@ import { addFilterClause } from '@overture-stack/sqon';
 import type { SqonNode } from '@overture-stack/sqon';
 ```
 
-Each call takes a description of one filter clause, optionally a SQON to combine it into, and returns the updated SQON:
+Each call takes a description of one condition, optionally a SQON to combine it into, and returns the updated SQON:
 
 ```typescript
-// First clause: no existing SQON yet
+// First condition: no existing SQON yet
 let sqon: SqonNode = addFilterClause({
   fieldName: 'province',
   operator: 'in',
   value: ['Ontario'],
 });
 
-// Second clause: pass the previous result as existing
+// Second condition: pass the previous result as existing
 sqon = addFilterClause({
   fieldName: 'age',
   operator: 'gte',
@@ -279,7 +281,7 @@ sqon = addFilterClause({
   combination: 'and',
 });
 
-// Text search clause
+// Text search condition
 sqon = addFilterClause({
   fieldNames: ['gene_name', 'gene_synonym'],
   operator: 'wildcard',
@@ -289,7 +291,7 @@ sqon = addFilterClause({
 });
 ```
 
-The function discriminates between `ScalarFilter` (one field, any non-text operator) and `TextFilter` (one or more fields, `wildcard`) by the property name: `fieldName` for scalar, `fieldNames` for text. It also handles negation: pass `negate: true` to wrap the new clause in a `not` combination before merging.
+The function discriminates between `ScalarFilter` (one field, any non-text operator) and `TextFilter` (one or more fields, `wildcard`) by the property name: `fieldName` for scalar, `fieldNames` for text. It also handles negation: pass `negate: true` to wrap the new condition in a `not` group before merging.
 
 ---
 
@@ -297,13 +299,14 @@ The function discriminates between `ScalarFilter` (one field, any non-text opera
 
 `SqonBuilder` runs `reduceSqon` internally after every operation. This canonicalizes the SQON by:
 
-- **Unwrapping single-item combinations.** A single filter clause under `and` becomes the clause itself, with no wrapper.
-- **Flattening same-op combinations.** Adding an `and` clause to an existing `and` SQON extends the same `and`, rather than nesting a new `and` inside it.
-- **Merging duplicate field filters.** If two filters target the same field with the same operator under the same combination, they may be reduced to one. Whether they are depends on the combination, because the same merge is correct under one operator and wrong under another. **Nothing is ever merged under `not`**, for any operator.
-  - `in`: merged under `or` only: `in: ['A']` OR `in: ['B']` is identical to `in: ['A', 'B']`. Under `and` the two filters are kept separate, because the search engine evaluates them as an intersection (a document must satisfy both) and unioning their values would widen the result instead of narrowing it
-  - `not-in`, `some-not-in`, `all`: merged under `and` only: under `or`, these operators have independent semantics and are kept as separate nodes
-  - `gt`, `gte`, `lt`, `lte`: the tighter bound wins under `and`; the looser bound wins under `or`. This applies when both bounds are numbers, both are `YYYY-MM-DD` dates, or the two are identical. Any other pair, such as quoted numbers, date math, other date formats or datetimes, is kept as two separate nodes, because how a string bound sorts depends on the field's mapping, and applying both gives the same result. Merging only saves a clause: a bound in any date format is accepted, and reaches the search engine unchanged
-  - `between`: always kept as separate nodes
+- **Unwrapping single-item groups.** A single condition under `and` becomes the condition itself, with no wrapper.
+- **Flattening same-op groups.** Adding an `and` group to an existing `and` SQON extends the same `and`, rather than nesting a new `and` inside it.
+- **Merging duplicate conditions.** If two conditions target the same field with the same operator under the same group, they may be reduced to one. Whether they are depends on the group's operator, because the same merge is correct under one operator and wrong under another. **Nothing is ever merged under `not`**, for any operator.
+    - `in`: merged under `or` only: `in: ['A']` OR `in: ['B']` is identical to `in: ['A', 'B']`. Under `and` the two conditions are kept separate, because the search engine evaluates them as an intersection (a document must satisfy both) and unioning their values would widen the result instead of narrowing it
+    - `some-not-in`, and `all` without a pivot: merged under `and` only: under `or`, these operators have independent semantics and are kept as separate nodes
+    - `not-in`, and `all` with a pivot: never merged: on a nested field, each such condition may be met by a different nested item, and the reducer cannot tell a nested field from a flat one
+    - `gt`, `gte`, `lt`, `lte`: the tighter bound wins under `and`; the looser bound wins under `or`. This applies when both bounds are numbers, both are `YYYY-MM-DD` dates, or the two are identical. Any other pair, such as quoted numbers, date math, other date formats or datetimes, is kept as two separate nodes, because how a string bound sorts depends on the field's mapping, and applying both gives the same result. Merging only saves a condition: a bound in any date format is accepted, and reaches the search engine unchanged
+    - `between`: always kept as separate nodes
 
 The output of `.toValue()` reflects these reductions. If you pass a SQON to the builder and chain a condition on the same field, you may get a different node count than you constructed: that is the reducer doing its job. Use the output as the authoritative form.
 
@@ -340,12 +343,14 @@ SqonBuilder.not(SqonBuilder.notIn('status', ['active']).toValue()).toValue()
 
 Use `not-in` directly for value exclusion. Reserve `not { ... }` for negating operators that have no built-in negated form, such as range conditions.
 
-**Assuming value order matters in `in` filters**
+**Assuming value order matters in `in` conditions**
 
-`reduceSqon` deduplicates values within a single filter's array and may merge two filters on the same field into one. The resulting value order is not guaranteed. Do not write code that depends on value order within a filter's `value` array.
+`reduceSqon` deduplicates values within a single condition's array and may merge two conditions on the same field into one. The resulting value order is not guaranteed. Do not write code that depends on value order within a condition's `value` array.
 
 ---
 
 ## Going deeper
 
 The [SQONs in Detail](./04-sqon-in-detail.md) reference covers everything not needed for everyday use: operator aliases, the `pivot` property for nested field queries, accepted value shapes and their edge cases, and the rules for what Arranger currently tolerates in passthrough extra keys.
+
+To read a SQON in code, one node at a time, with each node's place in the tree and every operator alias in its canonical form, use `readSqon` from `@overture-stack/sqon`: see [Reading a SQON node by node](https://github.com/overture-stack/arranger/blob/main/modules/sqon/README.md#reading-a-sqon-node-by-node) in its README.

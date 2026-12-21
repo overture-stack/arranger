@@ -67,9 +67,9 @@ function normalizeFilters(filter) {
 	const { op, content } = filter;
 
 	if (!op) {
-		throw new InvalidFilterError('Each filter node must name its operator in op.');
+		throw new InvalidFilterError('Each SQON node must name its operator in op.');
 	} else if (!content) {
-		throw new InvalidFilterError('Each filter node must carry its content.');
+		throw new InvalidFilterError('Each SQON node must carry its content.');
 	}
 
 	const { value } = content;

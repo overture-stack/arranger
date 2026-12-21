@@ -146,7 +146,7 @@ const arrangerRouter = async <Context extends ArrangerBaseContext>({
 
 		if (hasConfigs) {
 			process.emitWarning(
-				`arrangerRouter: "configsSource" is not read, and is deprecated: the router builds from \`configs\`. See ${MIGRATION_GUIDE_URL}#arranger-server-package`,
+				`arrangerRouter: "configsSource" is not read, and is deprecated: the GraphQL router builds from \`configs\`. See ${MIGRATION_GUIDE_URL}#arranger-server-package`,
 				{ code: 'ARRANGER_CONFIGS_SOURCE', type: 'DeprecationWarning' },
 			);
 		} else {

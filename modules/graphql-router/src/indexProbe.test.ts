@@ -249,7 +249,7 @@ suite('IndexProbe.validate', () => {
 
 		// Then it is not valid, for the compiler's reason, and the engine was never asked
 		assert.deepEqual(validation, {
-			explanation: 'Each filter node must name an operator SQON defines, such as and, or, not, in or gte.',
+			explanation: 'Each SQON node must name an operator SQON defines, such as and, or, not, in or gte.',
 			valid: false,
 		});
 		assert.deepEqual(engine.validations, []);

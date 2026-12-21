@@ -53,7 +53,7 @@ Extraction is explicit: call `.toValue()` to get the underlying `SqonNode`.
 ### `reduce` ported and grounded in Zod types
 
 `reduceSQON` from `sqon-builder` was ported as `reduceSqon` in `src/builder/reduce.ts`. The
-algorithm merges duplicate filters under the same combination (e.g. two `gt` on `and` collapses to
+algorithm merges duplicate conditions under the same group (e.g. two `gt` on `and` collapses to
 the larger value), unwraps single-item wrappers, and removes an empty `and` directly under an `and`,
 where it changes nothing. Every other empty group stays where it is, since an empty group matches
 every document.
@@ -66,14 +66,14 @@ internal types.
 `reduceSqon`'s single-item unwrap (ported from `sqon-builder`, not new here) means
 `SqonBuilder.and([oneFilter]).toValue()` returns `oneFilter` itself, not
 `{ op: 'and', content: [oneFilter] }`. A real incident: a consumer's SQON-rendering component
-assumed the top level was always a combination (`sqon.content.map(...)`, with no shape check) and
-crashed as soon as a caller built its first filter through `SqonBuilder` instead of a hand-written
-object literal, since a lone filter collapses to a bare leaf and `content` stops being an array.
+assumed the top level was always a group (`sqon.content.map(...)`, with no shape check) and
+crashed as soon as a caller built its first condition through `SqonBuilder` instead of a hand-written
+object literal, since a group holding one condition collapses to that condition and `content` stops being an array.
 
 This isn't a bug to route around case by case: `asCombination(node, op = 'and')` is exported for
-exactly this, wrap a node in a combination if it isn't already one, without ever unwrapping a
+exactly this, wrap a node in a group if it isn't already one, without ever unwrapping a
 single-item result the way builder methods do. Prefer it over a hand-rolled
-`{ op: 'and', content: [node] }` literal wherever a stable, always-a-combination shape is the actual
+`{ op: 'and', content: [node] }` literal wherever a stable, always-a-group shape is the actual
 requirement.
 
 ### What was not ported
@@ -111,10 +111,14 @@ Key differences:
   the builder.
 - All operators are available: `notIn`, `someNotIn`, `all`, `gte`, `lte`, `between`, `wildcard`.
 - `sqon-builder`'s `isArrayFilter`/`isGreaterThanFilter`/`isCombination`-style type-guard functions
-  aren't ported one-for-one, but the same two-way shape distinction they existed for (combination
-  vs. field-based leaf) is exported as `isGroupNode`/`isFieldFilter`. Discriminating further, by
+  aren't ported one-for-one, but the same two-way shape distinction they existed for (group
+  vs. condition naming its field with `fieldName`) is exported as `isGroupNode`/`isFieldFilter`. Discriminating further, by
   specific operator, means checking `node.op` against the exported `sqonFieldOperatorProperties`
   constants directly; there's no schema-level type for e.g. "range-like ops only".
-- Leaf and combination nodes carry an optional `pivot` field (an ES/OpenSearch nested-path scoping
-  concept). It has no meaning outside an ES/OS query context; a consumer targeting a different data
-  store (e.g. building raw SQL from a SQON) can ignore it.
+- Conditions and groups carry an optional `pivot` field (an ES/OpenSearch nested-path scoping
+  concept). It changes what the conditions under it mean, so a consumer targeting a different data
+  store (e.g. building raw SQL from a SQON) that cannot honour it must refuse a SQON carrying one
+  rather than ignore it.
+- A pivot given to a chained `.and(content, pivot)` or `.or(content, pivot)` scopes `content` only,
+  beside the conditions the builder already holds. To hold several conditions to one nested item,
+  pass them together in one call.

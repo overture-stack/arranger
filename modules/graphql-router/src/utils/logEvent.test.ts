@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, suite, test } from 'node:test';
 
+import { SqonReadError } from '@overture-stack/sqon';
+
 import { logEvent, serializeError } from './logEvent.js';
 
 const LEVELS = ['error', 'info', 'warn'] as const;
@@ -80,6 +82,25 @@ suite('serializeError', () => {
 		assert.deepEqual(serializeError(error), {
 			cause: { message: 'bound unparseable', name: 'RangeError' },
 			message: 'search failed',
+			name: 'Error',
+		});
+	});
+
+	test("keeps what a SQON check found, its problem and location, beside a SqonReadError's name and message", () => {
+		const refusal = new SqonReadError('Every node needs an op.', {
+			location: ['content', 1, 'op'],
+			problem: 'operator',
+		});
+		const error = new Error("The filter does not follow SQON's schema.", { cause: refusal });
+
+		assert.deepEqual(serializeError(error), {
+			cause: {
+				location: ['content', 1, 'op'],
+				message: 'Every node needs an op.',
+				name: 'SqonReadError',
+				problem: 'operator',
+			},
+			message: "The filter does not follow SQON's schema.",
 			name: 'Error',
 		});
 	});

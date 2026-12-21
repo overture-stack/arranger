@@ -43,7 +43,7 @@ export const resolveExtendedFields = ({
 			`Could not extend the index mapping for catalogue "${label}".\n` +
 				`  Its facet, table and field display configuration falls back to the raw file contents and may be incomplete.\n` +
 				`  This also reaches the GraphQL schema: \`isArray\` decides whether a field is published as [String] or String,\n` +
-				`  so clients may see a different field type than they expect.\n` +
+				`  so callers may see a different field type than they expect.\n` +
 				`  Filtering is unaffected: nested-field handling is read from the mapping.\n` +
 				`  Cause: ${message}`,
 		);

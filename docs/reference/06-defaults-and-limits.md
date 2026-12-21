@@ -1,9 +1,9 @@
 # Defaults and Limits
 
-Arranger applies default values when a query argument, download request, or environment variable is left unset. Most of these defaults are enforced in resolver and middleware code rather than declared on the GraphQL schema itself, which means they are **not visible through introspection**: a client, code generator, or AI agent that only inspects the schema will not discover them. This page is the single reference for all of them.
+Arranger applies default values when a query argument, export request, or environment variable is left unset. Most of these defaults are enforced in resolver and middleware code rather than declared on the GraphQL schema itself, which means they are **not visible through introspection**: a client application, code generator, or AI agent that only inspects the schema will not discover them. This page is the single reference for all of them.
 
 :::caution
-Omitting an argument does not mean "use everything" or "no limit applies." It means the default below applies. A real integration was caught by this: a stats query that didn't set `first` on a `hits` connection was silently truncated to 10 records.
+Omitting an argument does not mean "use everything" or "no limit applies." It means the default below applies. A real integration was caught by this: a stats query that didn't set `first` on a `hits` connection was silently truncated to 10 documents.
 :::
 
 ## Query pagination
@@ -24,7 +24,9 @@ Omitting an argument does not mean "use everything" or "no limit applies." It me
 | `aggregations.cardinality` | `precision_threshold` | `40000`                   | Trades memory for accuracy on distinct-value estimates. Set explicitly for fields with unusually high or low cardinality.  |
 | `aggregations.top_hits`  | `size`                | `1`                         | Number of sample documents returned per bucket. Set `size` to sample more than one.                                        |
 
-## Downloads (CSV/TSV export)
+<a id="downloads-csvtsv-export"></a>
+
+## Exports (TSV and JSON)
 
 | Behaviour  | Default                                             | Notes                                                                                          |
 | ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |

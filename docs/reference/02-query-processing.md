@@ -5,7 +5,7 @@ When a user applies filters in a search interface, the request flows through fou
 1. **UI Components** translate user interactions into SQON (Serializable Query Object Notation) filters
 2. **GraphQL** serves as the communication layer, combining SQON filters with field selections, pagination, and sorting parameters
 3. **Arranger Server** translates the GraphQL query into an Elasticsearch query
-4. **Elasticsearch** executes the query and returns results, which flow back through Arranger to the client
+4. **Elasticsearch** executes the query and returns results, which flow back through Arranger to the caller
 
 This pipeline separates client-side applications from backend Elasticsearch servers. For the concrete request and response shape (the endpoint, `hits`, and `aggregations`), see the [GraphQL API](./graphql-api.md) reference.
 
@@ -51,7 +51,7 @@ The following example demonstrates the query processing pipeline:
 }
 ```
 
-This SQON filters for records where:
+This SQON filters for documents where:
 
 - Primary site is "Brain" **AND**
 - Stage is "Stage IV" **AND**
@@ -59,7 +59,7 @@ This SQON filters for records where:
 
 </details>
 
-The client sends the SQON to Arranger as part of a GraphQL request:
+The caller sends the SQON to Arranger as part of a GraphQL request:
 
 <details>
 <summary><b>B) View the GraphQL query with embedded SQON</b></summary>
@@ -107,13 +107,13 @@ The client sends the SQON to Arranger as part of a GraphQL request:
 
 **Key Components:**
 
-- **SQON Filter** (lines 4-29): The filter logic passed as a query variable
-- **`filters: $sqon`** (line 2): The GraphQL query parameter that receives the filter
-- **Pagination** (lines 24-25): `first` and `offset` control how many records to fetch and where to start
-- **Sorting** (line 26): Order of results (empty in this example)
+- **SQON Filter** (lines 8-33): The filter logic passed as a query variable
+- **`filters: $sqon`** (line 4): The GraphQL query parameter that receives the filter
+- **Pagination** (lines 34-35): `first` and `offset` control how many documents to fetch and where to start
+- **Sorting** (line 36): Order of results (empty in this example)
 
 :::tip
-This example sets `first: 20` explicitly. If `first` is omitted entirely, it defaults to 10, along with a number of other non-obvious defaults for aggregations and downloads; see [Defaults and Limits](./06-defaults-and-limits.md) for the full list.
+This example sets `first: 20` explicitly. If `first` is omitted entirely, it defaults to 10, along with a number of other non-obvious defaults for aggregations and exports; see [Defaults and Limits](./06-defaults-and-limits.md) for the full list.
 :::
 
 </details>
@@ -175,7 +175,7 @@ This translation happens automatically ensuring users never need to interact dir
 At a high level:
 
 - a SQON is made of **operations**
-- those operations can be **leaf filters** or **boolean groups**
+- those operations can be **conditions** or **groups**
 - in Arranger, the SQON is sent as part of a GraphQL request
 - which in turn is translated into an Elasticsearch query
 
@@ -216,11 +216,11 @@ This means:
 SQON solves a fundamental challenge in data applications: **how to define and communicate filters between different parts of a system**. Traditional approaches use flat lists of filters, which are simple but limited. SQON provides a more powerful solution by supporting **nested boolean logic** (combining AND, OR, and NOT operations) while remaining easy to work with.
 
 1. **Serialization**: SQONs can be stored, transmitted, or encoded into URLs
-2. **Nested boolean logic**: SQONs can express combinations that flat filters cannot
-3. **Separation of concerns**: clients define filters once, while Arranger handles backend-specific query translation
+2. **Nested boolean logic**: SQONs can express nested groups that flat filters cannot
+3. **Separation of concerns**: client applications define filters once, while Arranger handles backend-specific query translation
 
 :::tip
-If you want the full SQON reference, including operators, aliases, pivot behavior, accepted value shapes, and edge cases, continue to [SQONs in detail](./04-sqon-in-detail.md).
+If you want the full SQON reference, including operators, aliases, pivot behaviour, accepted value shapes, and edge cases, continue to [SQONs in detail](./04-sqon-in-detail.md).
 :::
 
 :::info **Need Help?**

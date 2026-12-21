@@ -11,6 +11,7 @@ import {
 	clause,
 	dropIndices,
 	type Filter,
+	group,
 	readersFor,
 	searchClientFromEnv,
 	seedIndex,
@@ -79,6 +80,8 @@ const HITS = `query ($filters: JSON) { ${DOCUMENT_TYPE} { hits(first: 100, filte
 const SAVE_SET = `mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TYPE}, sqon: $sqon, path: "name") { size } }`;
 const SAVE_SET_WITH_ID = `mutation ($sqon: JSON!) { saveSet(type: ${DOCUMENT_TYPE}, sqon: $sqon, path: "name") { setId size } }`;
 
+const BUCKET_TERM_COUNTS = `query ($filter: JSON) { ${DOCUMENT_TYPE} { aggregations { resource { buckets { key filter_by_term(filter: $filter) } } } } }`;
+
 const as = (served: Served, requester?: string): Target => ({
 	base: served.base,
 	headers: requester ? { [REQUESTER_HEADER]: requester } : {},
@@ -135,6 +138,18 @@ const answersTo = async (target: Target, filters: Sqon): Promise<Answer> => {
 	};
 };
 
+/** Each `resource` bucket's key, with how many documents its `filter_by_term` counted under `filter`. */
+const termCountsFor = async (target: Target, filter: Sqon): Promise<Record<string, number | undefined>> => {
+	const { buckets } = (await graphql(target, BUCKET_TERM_COUNTS, { filter })).record.aggregations.resource;
+
+	return Object.fromEntries(
+		buckets.map(({ filter_by_term, key }: { filter_by_term?: { doc_count?: number }; key: string }) => [
+			key,
+			filter_by_term?.doc_count,
+		]),
+	);
+};
+
 suite('a set_id filter under getRequester', { concurrency: false }, () => {
 	const routers: Record<string, Served> = {};
 	let ownSetId = '';
@@ -181,6 +196,41 @@ suite('a set_id filter under getRequester', { concurrency: false }, () => {
 
 		assert.deepEqual(other, missing);
 		assert.equal(other.hits && (other.hits as { total: number }).total, 0);
+	});
+
+	test("a facet counted apart from the search query counts another principal's set exactly as a missing id", async () => {
+		const narrowedTo = (setId: string): Sqon =>
+			group('and', [clause('in', 'resource', ['A']), clause('in', 'name', [`set_id:${setId}`])]);
+
+		const other = await facetsOf(as(routers.owned, R2), narrowedTo(ownSetId), false);
+		const missing = await facetsOf(as(routers.owned, R2), narrowedTo(MISSING_SET_ID), false);
+
+		assert.deepEqual(other, missing);
+		assert.deepEqual(other, { resource: [] });
+	});
+
+	test("a facet counted apart from the search query counts the reader's own set's records", async () => {
+		const narrowed = group('and', [clause('in', 'resource', ['A']), clause('in', 'name', [`set_id:${ownSetId}`])]);
+
+		assert.deepEqual(await facetsOf(as(routers.owned, R1), narrowed, false), {
+			resource: [
+				{ doc_count: 1, key: 'A' },
+				{ doc_count: 1, key: 'B' },
+				{ doc_count: 1, key: 'C' },
+			],
+		});
+	});
+
+	test("a bucket's filter_by_term naming another principal's set counts exactly as one naming a missing id", async () => {
+		const other = await termCountsFor(as(routers.owned, R2), setFilter(ownSetId));
+		const missing = await termCountsFor(as(routers.owned, R2), setFilter(MISSING_SET_ID));
+
+		assert.deepEqual(other, missing);
+		assert.deepEqual(other, { A: 0, B: 0, C: 0 });
+	});
+
+	test("a bucket's filter_by_term naming the reader's own set counts the set's records in each bucket", async () => {
+		assert.deepEqual(await termCountsFor(as(routers.owned, R1), setFilter(ownSetId)), { A: 1, B: 1, C: 1 });
 	});
 
 	test('a set recording no catalogue, owned by the reader, answers as a missing id on hits and is not listed', async () => {

@@ -1,15 +1,20 @@
+import { SqonReadError } from '@overture-stack/sqon';
+
 /** The console method each router event is written with. */
 export type EventLevel = 'error' | 'info' | 'warn';
 
 /**
  * An error as a log line carries it: its name and message, the error it was caused by in the same form, and its
- * stack only when the caller asks for it. A chain of causes deeper than the log keeps ends in `causeTruncated`.
+ * stack only when the caller asks for it. A chain of causes deeper than the log keeps ends in `causeTruncated`. A
+ * `SqonReadError` also keeps what the check found, its `location` and `problem`, which hold no value from the SQON.
  */
 export type SerializedError = {
 	cause?: unknown;
 	causeTruncated?: true;
+	location?: readonly (number | string)[];
 	message: string;
 	name: string;
+	problem?: string;
 	stack?: string;
 };
 
@@ -23,8 +28,10 @@ const serializeAtDepth = (error: Error, stack: boolean, depth: number): Serializ
 					cause: error.cause instanceof Error ? serializeAtDepth(error.cause, false, depth + 1) : error.cause,
 				}
 			: { causeTruncated: true as const })),
+	...(error instanceof SqonReadError && { location: error.location }),
 	message: error.message,
 	name: error.name,
+	...(error instanceof SqonReadError && { problem: error.problem }),
 	...(stack && error.stack !== undefined && { stack: error.stack }),
 });
 

@@ -47,7 +47,7 @@ function App() {
 							fieldName="gender"
 							maxBars={10}
 							theme={{
-								axisBottom: { legend: 'Records' },
+								axisBottom: { legend: 'Documents' },
 								axisLeft: { legend: 'Gender' },
 							}}
 							handlers={{ onClick: (data) => console.log(data) }}
@@ -78,7 +78,7 @@ Manages chart registration, query building, and data fetching for every chart be
 
 - `debugMode` (boolean, default `false`): verbose logging to the browser console
 - `loadingDelay` (number, default `50`): milliseconds to hold the loading state, which stops a fast response from flashing the loader
-- `disableIncludeMissing` (boolean, default `false`): drop the `__missing__` bucket by querying with `include_missing: false`, so records with no value for the field are excluded
+- `disableIncludeMissing` (boolean, default `false`): drop the `__missing__` bucket by querying with `include_missing: false`, so documents with no value for the field are excluded
 
 ### ChartsThemeProvider
 
@@ -132,7 +132,7 @@ A horizontal bar chart of one field's buckets.
 	fieldName="primary_site"
 	maxBars={15}
 	theme={{
-		axisBottom: { legend: 'Records' },
+		axisBottom: { legend: 'Documents' },
 		axisLeft: { legend: 'Primary site' },
 		sortByKey: ['Brain', 'Lung', 'Breast', '__missing__'],
 	}}
@@ -181,7 +181,7 @@ Categories are ordered by total, largest first. `SunburstChart` accepts a `theme
 
 ### NetworkNodesChart
 
-A bar chart of the nodes in a [federated search](./federated-search.md) network, one bar per node showing its hit count. It takes no `fieldName`: it reads the `network.nodes` part of the response rather than a field aggregation, and asks the provider to include the network query on mount.
+A bar chart of the nodes in [network search](./federated-search.md), one bar per node showing its hit count. It takes no `fieldName`: it reads the `network.nodes` part of the response rather than a field aggregation, and asks the provider to include the network query on mount.
 
 **Props:**
 
@@ -235,7 +235,7 @@ Ranges are `{ key, from, to }`, with `from` inclusive and `to` exclusive:
 
 - **One chart per field, per provider.** Registration is keyed by field name, so if two charts under the same `ChartsProvider` request the same field, the second registration is ignored and both render the first one's data. Two charts on one field with different `ranges` is therefore not supported: put them under separate providers.
 - **Colours are stable.** Each bucket key keeps its colour as data changes, and the assignment is cached in `sessionStorage` under `arranger-charts-<fieldName>`, so it survives a remount within the browser session.
-- **Records with no value** appear as a bucket labelled `No Data` (`__missing__` in `sortByKey` and in the raw data). Set `disableIncludeMissing` on the provider to leave them out.
+- **Documents with no value** appear as a bucket labelled `No Data` (`__missing__` in `sortByKey` and in the raw data). Set `disableIncludeMissing` on the provider to leave them out.
 - **Counts of 0 still draw a bar.** A zero-count bucket renders a minimum-width bar whose tooltip reads `Too few` rather than `0`.
 - **Tooltips are styleable.** The built-in tooltip carries `tooltip-container`, `tooltip-label` (with a `data-label` attribute), and `tooltip-data` class hooks; the `Top N of M` badge carries `top-chart-bar-items-count`. Passing a custom tooltip component is not supported yet.
 

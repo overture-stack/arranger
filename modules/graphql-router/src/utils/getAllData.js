@@ -10,6 +10,7 @@ import { AccessControlQueryTooLargeError } from '#accessControl/AccessControlErr
 import { isIncludeEverythingFilter } from '#accessControl/includeEverything.js';
 import { resolveServerSideFilter } from '#accessControl/resolveServerSideFilter.js';
 import fallbackConfigs from '#config/index.js';
+import { assertApplicableFilterIsSqon } from '#mapping/utils/assertFilterIsSqon.js';
 import compileFilter from '#mapping/utils/compileFilter.js';
 import { isInvalidFilterError } from '#middleware/buildQuery/InvalidFilterError.js';
 import { buildQuery, isESValueSafeJSInt } from '#middleware/index.js';
@@ -297,17 +298,20 @@ export default async ({
 	// field listed, and nothing raised. Absent is a wiring fault, not "nothing nested".
 	if (!Array.isArray(configs.nested_fieldNames)) {
 		throw new Error(
-			`Cannot build a download query for "${configs.name}": its configs carry no \`nested_fieldNames\`. ` +
+			`Cannot build an export query for "${configs.name}": its configs carry no \`nested_fieldNames\`. ` +
 				'That list comes from the index mapping via `addMappingsToTypes`, and every filter on a nested field ' +
 				'needs it to compile as a nested query.',
 		);
 	}
+
+	const disableClientFilters = configs.config?.[configOptionalProperties.DISABLE_FILTERS] ?? false;
 
 	// Export is a read path like any other, so the access-control filter has to be composed here
 	// too. Without this the caller's SQON reaches Elasticsearch alone and the export returns every
 	// document the query matches, whatever the deployment's filter says.
 	// The export's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
 	try {
+		assertApplicableFilterIsSqon({ clientSideFilter: sqon, disableClientFilters });
 		assertListedRootFields({
 			fieldNames: exportSort.map(({ fieldName }) => fieldName),
 			nestingPrefix,
@@ -335,7 +339,7 @@ export default async ({
 	});
 	const compiledFilter = compileFilter({
 		clientSideFilter: sqon,
-		disableClientFilters: configs.config?.[configOptionalProperties.DISABLE_FILTERS] ?? false,
+		disableClientFilters,
 		serverSideFilter,
 	});
 	const resolvedSets = await resolveSets(compiledFilter);

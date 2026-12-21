@@ -8,7 +8,7 @@ Regenerates the committed fixtures pinning the `GET /introspection/sqon` respons
 
 ### Why the fixtures exist
 
-The endpoint is a published contract: REST clients read it, and the MCP Server returns it verbatim
+The endpoint is a published contract: callers read it over REST, and the MCP Server returns it verbatim
 from `get_sqon_schema`. Nothing in this repository validates data against the JSON Schema it carries,
 and its most important consumer is an LLM reading it to learn how to write a SQON. These fixtures and
 their tests are the only thing that notices when it moves.
@@ -38,7 +38,7 @@ Expect that when you touch the inputs the response is built from:
   all reach the emitted JSON Schema.
 - `modules/sqon/src/operators/`, which becomes `aliases` and `operators`.
 - `modules/sqon/src/jsonSchema/`, which builds the schema and sets `$id`.
-- [`../src/introspection/sqonDetails.ts`](../src/introspection/sqonDetails.ts), the response envelope.
+- [`../src/introspection/sqonDetails.ts`](../src/introspection/sqonDetails.ts), which builds the rest of the response around the schema.
 - `modules/sqon`'s `zod` or `zod-to-json-schema` versions. A dependency bump can move the output with
   no code change of ours, which is exactly what these fixtures exist to catch.
 

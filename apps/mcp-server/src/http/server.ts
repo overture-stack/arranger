@@ -47,6 +47,26 @@ const REQUEST_PATH_BASE = 'http://request.invalid';
 export const hostAsUrlAuthority = (host: string): string =>
 	host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 
+/** The event name of every line reporting what the MCP handler refused or reported. */
+export const HANDLER_REPORTED_EVENT = 'mcp.handler_reported';
+
+/**
+ * Fields for the warn line that reports a request the MCP handler refused or reported: its event name and the SDK's
+ * message. The stack goes to the debug line instead, so an ordinary refusal, such as a browser GET on the endpoint,
+ * writes one parseable line rather than a multi-line block.
+ *
+ * The message carries request metadata only, such as tool and prompt names, resource URIs and protocol versions,
+ * while no tool declares `x-mcp-header`. A tool that does puts its argument values into the SDK's mismatch message,
+ * so its arguments must be kept out of the logs, the debug line's `err` included, before it ships.
+ *
+ * @param err - The error the handler reported.
+ * @returns The log fields for the warn line.
+ */
+export const handlerReportedFields = (err: Error): { event: string; message: string } => ({
+	event: HANDLER_REPORTED_EVENT,
+	message: err.message,
+});
+
 /** Body of the liveness answer, matching the search server's ping route so both apps read the same. */
 const PING_MESSAGE = 'Reporting for duty...';
 
@@ -108,7 +128,13 @@ export const startMcpHttpServer = async (
 		// Reporting only: the handler has already answered. The common case here is a 2025-era
 		// client being turned away, which is expected traffic rather than a fault of ours, so this
 		// is a warning. Genuine handler failures surface in the response either way.
-		onerror: (err) => logger.warn({ err }, 'MCP handler rejected or reported a request'),
+		onerror: (err) => {
+			logger.warn(handlerReportedFields(err), 'MCP handler rejected or reported a request');
+			logger.debug(
+				{ err, event: HANDLER_REPORTED_EVENT },
+				'MCP handler rejected or reported a request, with stack',
+			);
+		},
 	});
 	const serve = toNodeHandler(handler, {
 		onerror: (err) => logger.error({ err }, 'MCP transport adapter error'),

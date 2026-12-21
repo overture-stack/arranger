@@ -2,9 +2,9 @@ import type { FilterReadPath } from '@overture-stack/arranger-types/configs';
 
 /**
  * Access control could not be evaluated for a request: a filter callback threw or returned a thenable;
- * its filter was absent, or held an empty combination, an `all` with no values, a range with no bound,
- * an exclusion with no value list, a clause naming no field, or an entry that is not a SQON node; or no
- * filter could be resolved at all.
+ * its filter was absent, broke SQON's schema, or held an empty combination, an `all` with no values, a
+ * range with no bound, an exclusion with no value list, a clause naming no field, or an entry that is not
+ * a SQON node; or no filter could be resolved at all.
  * It is a refusal to serve the request, distinct from a bad request and from a search-engine fault. The GraphQL
  * endpoint and network search's node `errors` answer it with fixed text, logging `message` and
  * `cause` on the server only, and an integration catching it from `getAllData` or `dataStream`
@@ -164,7 +164,7 @@ export const denialAnswerOf = (
 export const ACCESS_ENFORCEMENT_QUERY_TOO_LARGE_CODE = 'ACCESS_ENFORCEMENT_QUERY_TOO_LARGE';
 
 /**
- * The search engine refused a read as larger than it accepts once the catalogue's access filter was applied.
+ * The search engine refused a read as larger than it accepts once the catalogue's server-side filter was applied.
  * Its `message` is fixed text naming the catalogue, written for the client. The GraphQL endpoint answers it
  * with `ACCESS_ENFORCEMENT_QUERY_TOO_LARGE_CODE` and the export route with a 500, each logging
  * `access_enforcement.query_too_large` with the catalogue, the read path and the engine's clause limit, and an
@@ -173,7 +173,7 @@ export const ACCESS_ENFORCEMENT_QUERY_TOO_LARGE_CODE = 'ACCESS_ENFORCEMENT_QUERY
 export class AccessControlQueryTooLargeError extends Error {
 	override name = 'AccessControlQueryTooLargeError';
 
-	/** The catalogue whose access filter the refused read applied. */
+	/** The catalogue whose server-side filter the refused read applied. */
 	readonly catalogue: string;
 
 	/** The engine's clause limit, or undefined where its refusal names none. */
@@ -198,7 +198,7 @@ export class AccessControlQueryTooLargeError extends Error {
 		readPath: FilterReadPath;
 	}) {
 		super(
-			`The search engine refused this request to catalogue "${catalogue}" as larger than it accepts once the catalogue's access filter was applied.`,
+			`The search engine refused this request to catalogue "${catalogue}" as larger than it accepts once the catalogue's server-side filter was applied.`,
 			{ cause },
 		);
 		this.catalogue = catalogue;

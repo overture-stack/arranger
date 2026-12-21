@@ -156,7 +156,7 @@ const resolversWith = ({
 		maxConcurrentSearches,
 		narrowed: true,
 		Parallel: undefined as never,
-		setsScope: { type: 'record' } as never,
+		setsScope: { catalogue: 'record', ownIndex: true },
 		setsType: setsType as never,
 	}) as Record<string, any>;
 
@@ -218,7 +218,7 @@ suite('createScopedSetsResolvers size of a listed set', () => {
 			getServerSideFilter: ((context: { filter: unknown }) => context.filter) as never,
 			narrowed: true,
 			Parallel: undefined as never,
-			setsScope: { type: 'record' } as never,
+			setsScope: { catalogue: 'record', ownIndex: true },
 			setsType: setsType as never,
 		}) as Record<string, any>;
 

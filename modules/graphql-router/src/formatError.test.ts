@@ -100,7 +100,10 @@ const SERVER_PROBLEM_MESSAGE = 'The request failed because of a problem on the s
 const UNAVAILABLE_MESSAGE =
 	'The server cannot apply its access control to this request yet. Try the request again later.';
 const CLAUSE_LIMIT_RULE = 'The filter must compile to no more clauses than the search engine accepts.';
-const INVALID_OPERATOR_RULE = 'Each filter node must name an operator SQON defines, such as and, or, not, in or gte.';
+const INVALID_OPERATOR_RULE = 'Each SQON node must name an operator SQON defines, such as and, or, not, in or gte.';
+/** The rule `readSqon` names for a root whose operator SQON does not define, as every read path answers it. */
+const UNKNOWN_ROOT_OPERATOR_RULE =
+	"A SQON node's op must name one of SQON's operators or their aliases, and the op of the root does not.";
 const SECRET_DETAIL = 'token service unreachable at 10.0.0.5';
 const ENGINE_FAILURE = 'engine unavailable at 10.0.0.9';
 const UNAVAILABLE_DETAIL = 'token service paused at 10.0.0.5';
@@ -502,7 +505,7 @@ suite("formatError masks filter callback failures on the router's read paths", (
 			// Then the client sees only the fixed text, and the server log says where the empty combination is
 			assertMasked(graphQLErrorsOf(response), 'content[1]');
 			assert.ok(
-				lines.some((line) => line.includes("empty 'or' combination at content[1]")),
+				lines.some((line) => line.includes("empty 'or' group at content[1]")),
 				`expected the log to place the empty combination, got ${JSON.stringify(lines)}`,
 			);
 		});
@@ -694,7 +697,7 @@ const loggedEvents = (calls: ConsoleCall[], event: string): unknown[][] =>
 		});
 
 const QUERY_TOO_LARGE_MESSAGE =
-	'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s access filter was applied.';
+	'The search engine refused this request to catalogue "donor" as larger than it accepts once the catalogue\'s server-side filter was applied.';
 
 /**
  * Each kind of denial, with the code a GraphQL client is answered with, the router's text and the level its
@@ -898,7 +901,7 @@ suite("network search answers each node's failure as the GraphQL endpoint answer
 			details: [],
 			name: 'local node',
 			reads: 2,
-			text: "A filter's pivot must name a nested field of this catalogue; it requires the filter's conditions to hold for the same nested object.",
+			text: "A pivot must name a nested field of this catalogue, since a pivoted group or condition is tested one item of that field at a time.",
 		});
 	});
 
@@ -1158,7 +1161,7 @@ suite("a request's own mistake keeps its message", () => {
 		// Then the client is told the rule, as its own mistake
 		assert.deepEqual(
 			graphQLErrorsOf(response).errors.map(({ extensions, message }) => [extensions?.code, message]),
-			[['BAD_USER_INPUT', INVALID_OPERATOR_RULE]],
+			[['BAD_USER_INPUT', UNKNOWN_ROOT_OPERATOR_RULE]],
 		);
 	});
 
@@ -1179,10 +1182,15 @@ suite("a request's own mistake keeps its message", () => {
 		// Then the client is told the rule, as its own mistake, and the log carries what the SQON check found
 		assert.deepEqual(
 			graphQLErrorsOf(response).errors.map(({ extensions, message }) => [extensions?.code, message]),
-			[['BAD_USER_INPUT', 'The filter must be a valid SQON.']],
+			[['BAD_USER_INPUT', UNKNOWN_ROOT_OPERATOR_RULE]],
 		);
 		assert.ok(
-			lines.some((line) => line.includes('graphql.invalid_request') && line.includes('invalid_union')),
+			lines.some(
+				(line) =>
+					line.includes('graphql.invalid_request') &&
+					line.includes('SqonReadError') &&
+					line.includes('"problem":"operator"'),
+			),
 			JSON.stringify(lines),
 		);
 	});

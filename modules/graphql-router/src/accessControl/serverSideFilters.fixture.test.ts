@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { suite, test } from 'node:test';
 
+import { readSqon } from '@overture-stack/sqon';
+
 import compileFilter from '#mapping/utils/compileFilter.js';
 import buildQuery from '#middleware/buildQuery/index.js';
 
+import { requireServerSideFilter } from './requireServerSideFilter.js';
 import {
 	allowAllFilter,
 	denyAllFilter,
@@ -72,6 +75,33 @@ const clauseOn = (query: unknown, fieldName: string): Clause | undefined =>
 const callerFilter = { op: 'in', content: { fieldName: 'donor', value: ['DO1'] } };
 
 const restrictToStudyA = restrictingFilter({ fieldName: 'study', values: ['STUDY-A'] });
+
+suite("accessControl/serverSideFilters fixture filters follow SQON's schema", () => {
+	const FIXTURE_FILTERS: [string, unknown][] = [
+		['allowAllFilter', allowAllFilter({})],
+		['denyAllFilter', denyAllFilter('study')({})],
+		[
+			'provenanceCeilingFilter',
+			provenanceCeilingFilter({
+				permitted: ['STUDY-A'],
+				provenanceField: 'requiredResources',
+				resourceField: 'study',
+				withheld: ['STUDY-B'],
+			})({}),
+		],
+		['restrictingFilter', restrictToStudyA({})],
+	];
+
+	for (const [description, filter] of FIXTURE_FILTERS) {
+		test(`${description} passes the server-side filter's check as given`, () => {
+			// Given the fixture's filter
+			// When the schema reads it and the server-side filter's check requires it
+			// Then both accept it, and the check returns the same value
+			assert.doesNotThrow(() => readSqon(filter));
+			assert.equal(requireServerSideFilter(filter), filter);
+		});
+	}
+});
 
 suite('accessControl/serverSideFilters fixture', () => {
 	suite('restrictingFilter', () => {
@@ -149,10 +179,10 @@ suite('accessControl/serverSideFilters fixture', () => {
 	suite('nested fields', () => {
 		/**
 		 * The record path composes sibling nested clauses as `must`. Asserted rather than assumed,
-		 * because the known `should`-for-`must` defect is on the aggregation path
-		 * (`injectNestedFiltersToAggs`), and OR where AND was intended is an over-disclosure for an
-		 * access predicate. This pins the record path as correct so a later reconciliation of the two
-		 * mechanisms cannot quietly bring the aggregation behaviour across.
+		 * because a facet's filter at a nested level joins a client's sibling unpivoted conditions with
+		 * `or` (`filterAtLevel`), and OR where AND was intended is an over-disclosure for an access
+		 * predicate. The access filter is composed whole and never read by that rule; this pins the
+		 * record path so the facet rule cannot quietly reach it.
 		 */
 		const nestedAcl = {
 			op: 'and',

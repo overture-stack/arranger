@@ -21,7 +21,7 @@ import noopFn from '#utils/noops.js';
 
 export { InvalidExportRequestError };
 
-const SERVER_FAULT_TEXT = 'The download failed because of a problem on the server, not in the request.';
+const SERVER_FAULT_TEXT = 'The export failed because of a problem on the server, not in the request.';
 
 // The form parser refuses a body with a 4xx status and a type naming the rule it broke.
 const BODY_RULES = new Map([

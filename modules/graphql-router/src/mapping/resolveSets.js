@@ -29,6 +29,7 @@ import { chunksOf, setValuesFieldOf, setValuesTermsOf } from '#sets/setValues.js
 import { logEvent } from '#utils/logEvent.js';
 import { MIGRATION_GUIDE_URL } from '#utils/migrationGuide.js';
 
+import { assertApplicableFilterIsSqon } from './utils/assertFilterIsSqon.js';
 import compileFilter from './utils/compileFilter.js';
 import { catalogueSearch } from './utils/esSearch.js';
 
@@ -446,6 +447,7 @@ export const saveSet =
 		}
 
 		// The client's own filter and sort are checked before they are merged or resolved (see assertListedRootFields).
+		assertApplicableFilterIsSqon({ clientSideFilter: sqon, disableClientFilters: context.disableClientFilters });
 		assertListedRootFields({
 			fieldNames: (sort ?? []).map(({ fieldName }) => fieldName),
 			nestingPrefix,
