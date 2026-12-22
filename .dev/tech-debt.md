@@ -583,6 +583,15 @@ Either way, an LLM using either surface has no way to know a listed catalogue is
 **Fix:** Return the decline as `isError: true` with text that leads with the outcome and states what to do next, such as "Not run: the user declined this query. No data was returned. Do not state a result. Ask whether to change the query or stop." Then rerun the decline scenario on both models.
 **Standalone:** yes
 
+### `execute_query` results need a bound on their total size
+
+**File:** `apps/mcp-server/src/arranger/client.ts` (the search server response read); `apps/mcp-server/src/mcp/executeQueryTool.ts` (`successResult`); `apps/mcp-server/src/server.ts` (`createMcpServer`)
+**Severity:** medium (fix before the MCP server is deployed for shared use)
+**Kind:** missing resource limit
+**Issue:** A result's total size has to be bounded in bytes at each step that holds it whole: reading the search server's response, and building the tool result. The bounds on hit and bucket counts are separate (the "`execute_query` aggregations return every bucket up to Elasticsearch's limit" and "`MAX_AGGREGATION_SIZE` is a default rather than a maximum" entries) and do not bound bytes. A response the SDK fails to send also has to be logged.
+**Fix:** Read the search server's response against a byte limit, with a default an operator can change, and refuse past it before parsing. Check the serialized result against a second limit with `Buffer.byteLength`, allowing for the JSON-RPC message carrying the result twice, and keep that limit below the size a single string can hold once the message is serialized. Past it, return a tool error that tells the model how to narrow the request: a lower `first`, fewer fields (especially nested or long-text fields), or fewer aggregation fields with a narrower filter. Set `onerror` on the server `createMcpServer` builds (`server.server.onerror`), so that a response the SDK fails to send is logged. Add both limits to `apps/mcp-server/.env.schema`. Test each limit with a stubbed search server returning a body past it, checking that the caller gets the narrowing error.
+**Standalone:** yes
+
 ### `execute_query` aggregations return every bucket up to Elasticsearch's limit
 
 **File:** `apps/mcp-server/src/arranger/queryBuilder.ts` (the `buckets` selection); `apps/mcp-server/src/mcp/executeQueryTool.ts` (input schema)
@@ -1111,16 +1120,16 @@ Related and smaller, in the same expression: `topHits?.__arguments?.[1]?.size ||
 **Kind:** access control and correctness
 **Issue:** A pivoted group is tested one item of its path at a time, as [Pivot](../docs/reference/04-sqon-in-detail.md#pivot) defines, on every read path, the server-side filter included, and hits, facets and `describeSqon`'s words agree on it. The compiler must produce these shapes, where `p` and `p.q` are nested paths and `r` is another:
 
-| Rule | SQON | Compiles to |
-| --- | --- | --- |
-| A pivot on a path inside another holds its conditions to one item of that inner path | `and(p.q)[p.q.a, p.q.b]` | `nested(p){ nested(p.q){ must[a, b] } }` |
-| A condition on the path inside an unpivoted child group counts toward the item under test | `and(p)[p.b, not[p.a]]` | `nested(p){ must[b, must_not[a]] }` |
-| A child group holding conditions on and off the path is tested per item | `and(p)[or[p.a, b], p.c]` | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]` |
-| The same under a `not` | `not(p)[p.a, or[p.b, c]]` | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
-| A group that can be met with no item is also met where the path holds none | `and(p)[not[p.a]]` | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]` |
-| An `all` on the path is held to the item under test | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }` |
-| Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]` | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }` |
-| Under a pivoted `and`, each condition on another nested path is tested on the document as a whole | `and(p)[p.a, r.x, r.y]` | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]` |
+| Rule                                                                                                                             | SQON                          | Compiles to                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------- |
+| A pivot on a path inside another holds its conditions to one item of that inner path                                             | `and(p.q)[p.q.a, p.q.b]`      | `nested(p){ nested(p.q){ must[a, b] } }`                             |
+| A condition on the path inside an unpivoted child group counts toward the item under test                                        | `and(p)[p.b, not[p.a]]`       | `nested(p){ must[b, must_not[a]] }`                                  |
+| A child group holding conditions on and off the path is tested per item                                                          | `and(p)[or[p.a, b], p.c]`     | `should[ nested(p){must[a, c]}, must[b, nested(p){c}] ]`             |
+| The same under a `not`                                                                                                           | `not(p)[p.a, or[p.b, c]]`     | `must_not[ should[ nested(p){must[a, b]}, must[c, nested(p){a}] ] ]` |
+| A group that can be met with no item is also met where the path holds none                                                       | `and(p)[not[p.a]]`            | `should[ nested(p){must_not[a]}, must_not[nested(p){match_all}] ]`   |
+| An `all` on the path is held to the item under test                                                                              | `and(p)[p.b, all p.m [x, y]]` | `nested(p){ must[b, m=x, m=y] }`                                     |
+| Conditions on a path below the pivot's are met within the item under test, each by any item of that path unless a pivot names it | `and(p)[p.q.a, p.q.b]`        | `nested(p){ must[nested(p.q){a}, nested(p.q){b}] }`                  |
+| Under a pivoted `and`, each condition on another nested path is tested on the document as a whole                                | `and(p)[p.a, r.x, r.y]`       | `must[ nested(p){a}, nested(r){x}, nested(r){y} ]`                   |
 
 `some-not-in` reads every item of its path and counts as off the path, so a pivot never changes how it compiles.
 **Fix:** In `getGroupFilter`, compile a pivoted group by the rule: split each child into its conditions on and off the path, and hold those on the path to one nested query on the pivot's path. Ship the first and the seventh rows together, so a SQON holding two `p.q` conditions to one `p.q` item keeps a way to say so. Pin each row in `pivotedGroups.test.js`. Move the shared model, `modules/sqon/src/testing/peripherals/modelledSearchEngine.ts`, into a private workspace package; add `fast-check` to the GraphQL router's development dependencies; place a property test of `normalizeFilters` beside it, checking that its rewrites keep meaning; and add a differential property test running `buildQuery`'s output through a modelled engine against the model. Add hits and facet counts to `integration-tests/server/test/pivotedNot.test.ts` on records whose items meet the conditions separately, and on a record with no items, and check `facetFilters.ts` against each row. Ship a migration section with it, since the compiled meaning of these shapes changes.
